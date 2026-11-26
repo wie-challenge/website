@@ -15,8 +15,14 @@ provider.
 ## Before any capacity decision
 
 Use the standalone [deployment availability qualification](deployment-availability-qualification.md)
-workstream and its [executable prototype evidence](ai-p2.1-executable-prototype-evidence.md).
-The initial prototype is not production qualified. The existing D5 attestation, artifact digest, replay protection, exact-release
+workstream, [P2.1 prototype evidence](ai-p2.1-executable-prototype-evidence.md), and
+[P2.2/P2.3 native qualification evidence](ai-p2.2-p2.3-native-qualification-evidence.md).
+The executable prototype remains disposable and is not production qualified. The initial
+four native load cases have now been run once each. Both deployment-and-backup cases failed
+the website p95 limit, and assistant load added a further 12.8% p95 over the matched
+deployment control. Do not start the 20-trial matrix until the latency impact is diagnosed
+and corrected and the release-bound backup path is qualified. The existing D5 attestation,
+artifact digest, replay protection, exact-release
 authorization, migration approval and verified backup requirements remain mandatory. A
 blue-green prototype is not a replacement for those gates or for the existing production
 deployment helper.

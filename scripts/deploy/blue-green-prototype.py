@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import socket
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -176,6 +177,32 @@ class Controller:
         manifest = json.loads(manifest_path.read_text())
         if manifest.get("sha") != sha:
             raise DeployError("release manifest source SHA mismatch")
+        if self.c.get("qualification_mode") is True:
+            marker_path = Path(self.c.get("qualification_mode_marker", "/etc/nasj/qualification-mode"))
+            receipt_root = Path(self.c.get("qualification_receipt_dir", "/etc/nasj/qualification-receipts"))
+            try:
+                marker_stat = marker_path.lstat()
+            except FileNotFoundError as error:
+                raise DeployError("disposable qualification mode marker missing") from error
+            if socket.gethostname() != "nasj-staging" or marker_path.is_symlink() or marker_stat.st_uid != 0 or marker_stat.st_mode & 0o077:
+                raise DeployError("qualification mode is restricted to root-owned nasj-staging state")
+            auth = receipt_root / sha
+            if auth.is_symlink() or not auth.is_file():
+                raise DeployError("qualification release receipt missing")
+            auth_stat = auth.stat()
+            if auth_stat.st_uid != 0 or auth_stat.st_mode & 0o077:
+                raise DeployError("qualification receipt must be root-owned and mode 0600")
+            receipt = json.loads(auth.read_text())
+            if not (
+                receipt.get("purpose") == "disposable-ai-p2-source-integration"
+                and receipt.get("authorized") is True
+                and receipt.get("source_sha") == sha
+                and receipt.get("artifact_sha256") == digest
+                and receipt.get("website_pr_270_head") == "40e22d8db183c2d447667fc05deb4f14e58acb0b"
+                and receipt.get("ai_backend_pr_3_head") == "6c581fc9074d01a816041f8616627a1674a8940c"
+            ):
+                raise DeployError("qualification source, feature revision, or package digest mismatch")
+            return release, digest
         auth = Path(self.c["receipt_dir"]) / sha
         if auth.is_symlink() or not auth.is_file():
             raise DeployError("D5 release authorization receipt missing")
@@ -355,14 +382,20 @@ class Controller:
         self.unit(f"nasj-api@{old_slot}.service", "start")
         self.unit(f"nasj-web@{old_slot}.service", "start")
         self.wait_ready(SLOTS[old_slot]["api"], SLOTS[old_slot]["web"])
+        traffic_switched_epoch = None
+        drain_seconds = 0.0
         if pending.get("route_changed"):
             draining = self.switch_route(old_slot)
+            drain_started = time.monotonic()
+            traffic_switched_epoch = time.time()
             self.drain_pids(draining)
+            drain_seconds = time.monotonic() - drain_started
         else:
             self.route_file(old_slot)
             self.atomic_link(Path(self.c["route_dir"]) / f"routes-{old_slot}.conf", Path(self.c["nginx_active_link"]))
             self.nginx(["-t"])
             self.nginx_reload_or_start()
+            traffic_switched_epoch = time.time()
         self.wait_ready(SLOTS[old_slot]["api"], SLOTS[old_slot]["web"], public=True)
         if pending.get("worker_changed"):
             self.stop_worker(new_slot)
@@ -372,10 +405,11 @@ class Controller:
                 raise DeployError("rollback worker failed to become ready")
         self.unit(f"nasj-api@{new_slot}.service", "stop", check=False)
         self.unit(f"nasj-web@{new_slot}.service", "stop", check=False)
-        self.save_state({"active_slot": old_slot, "releases": pending["releases"], "last_result": "rolled_back", "old_release": pending["old_release"], "candidate_release": pending["candidate_release"], "drain_seconds": pending.get("drain_seconds")})
+        self.save_state({"active_slot": old_slot, "releases": pending["releases"], "last_result": "rolled_back", "old_release": pending["old_release"], "candidate_release": pending["candidate_release"], "drain_seconds": round(drain_seconds, 3), "traffic_switched_epoch": traffic_switched_epoch})
         old_manifest = json.loads((Path(pending["old_release"]) / ".release.json").read_text())
         old_digest = (Path(pending["old_release"]) / ".artifact-sha256").read_text().strip()
-        self.save_d5_state(pending["candidate_release"], old_manifest["sha"], old_digest)
+        if self.c.get("qualification_mode") is not True:
+            self.save_d5_state(pending["candidate_release"], old_manifest["sha"], old_digest)
         self.pending_path.unlink(missing_ok=True)
 
     def recover(self) -> None:
@@ -449,6 +483,7 @@ class Controller:
             self.set_phase(state, "routing")
             traffic_started = time.monotonic()
             self.switch_route(new_slot, state["old_nginx_workers"])
+            state["traffic_switched_epoch"] = time.time()
             self.set_phase(state, "traffic_switched")
             self.wait_ready(SLOTS[new_slot]["api"], SLOTS[new_slot]["web"], public=True)
             state["traffic_switch_seconds"] = round(time.monotonic() - traffic_started, 3)
@@ -469,7 +504,8 @@ class Controller:
             state["releases"] = {**current["releases"], new_slot: sha}
             state["last_result"] = "deployed"
             self.save_state(state)
-            self.save_d5_state(str(previous_path), sha, digest)
+            if self.c.get("qualification_mode") is not True:
+                self.save_d5_state(str(previous_path), sha, digest)
             self.pending_path.unlink(missing_ok=True)
             print(f"DEPLOY_READY slot={new_slot} sha={sha} drain_seconds={state['drain_seconds']}")
         except Exception:
