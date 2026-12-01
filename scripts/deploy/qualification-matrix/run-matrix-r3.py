@@ -324,7 +324,7 @@ def run(resume=False):
             require(state.get("last_result") == "rolled_back"
                     and remote("curl", "-fsS", "http://127.0.0.1:8088/api/health/ready")
                     and "no alarms" in remote("sudo", "rabbitmq-diagnostics", "-q", "alarms").lower()
-                    and remote("sudo", "test", "!", "-e", f"{STATE}/pending.json"),
+                    and remote("sudo", "bash", "-c", f"test ! -e {STATE}/pending.json && echo clear"),
                     f"rollback validation failed after {run_id}")
             trial_row["rollback_validated"] = True
         completed.append(trial_row)
@@ -357,7 +357,7 @@ def run(resume=False):
         if resume:
             state = json.loads(remote("sudo", "cat", f"{STATE}/state.json"))
             require(state.get("last_result") in {"deployed", "rolled_back"}
-                    and remote("sudo", "test", "!", "-e", f"{STATE}/pending.json")
+                    and remote("sudo", "bash", "-c", f"test ! -e {STATE}/pending.json && echo clear")
                     and remote("curl", "-fsS", "http://127.0.0.1:8088/api/health/ready"),
                     "guest deployment state is not settled for matrix resumption")
             active_slot = state["active_slot"]
