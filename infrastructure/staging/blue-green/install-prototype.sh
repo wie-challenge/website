@@ -9,6 +9,7 @@ repo_root=$(cd "$source_root/../../.." && pwd)
 install -d -o root -g root -m 0700 /etc/nasj-bluegreen /var/lib/nasj-bluegreen /run/nasj-bluegreen
 install -o root -g root -m 0755 "$repo_root/scripts/deploy/blue-green-prototype.py" /usr/local/sbin/nasj-bluegreen-prototype
 install -o root -g root -m 0755 "$repo_root/scripts/deploy/measure-blue-green.py" /usr/local/bin/measure-blue-green.py
+install -o root -g root -m 0755 "$repo_root/scripts/deploy/qualification-resource-policy.py" /usr/local/bin/qualification-resource-policy.py
 install -o root -g root -m 0755 "$source_root/nasj-bluegreen-web" /usr/local/libexec/nasj-bluegreen-web
 install -o root -g root -m 0755 "$source_root/nasj-bluegreen-worker" /usr/local/libexec/nasj-bluegreen-worker
 install -o root -g root -m 0644 "$source_root/nginx.conf" /etc/nasj-bluegreen/nginx.conf

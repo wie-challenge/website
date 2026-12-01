@@ -94,6 +94,22 @@ class Controller:
         if Path(self.c["d5_pending_marker"]).exists():
             raise DeployError("D5 deployment has a pending marker; operator recovery required")
 
+    def check_qualification_resources(self) -> None:
+        """Fail closed before disposable deployment if storage or broker is unhealthy."""
+        if self.c.get("qualification_mode") is not True:
+            return
+        try:
+            stats = os.statvfs(self.root)
+            free_bytes = stats.f_bavail * stats.f_frsize
+            free_inodes = stats.f_favail
+            alarms = self.run(["rabbitmq-diagnostics", "-q", "alarms"], check=False, timeout=10)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise DeployError("qualification resource checks unavailable") from error
+        if free_bytes < 5 * 1024**3 or free_inodes < 10000:
+            raise DeployError(f"qualification deployment storage insufficient: free_bytes={free_bytes} free_inodes={free_inodes}")
+        if alarms.returncode or "no alarms" not in (alarms.stdout + alarms.stderr).lower():
+            raise DeployError("qualification broker alarm or alarm status unavailable")
+
     def read_state(self, pending: bool = False) -> dict | None:
         path = self.pending_path if pending else self.state_path
         try:
@@ -318,8 +334,45 @@ class Controller:
         for pid in master.stdout.split():
             if pid.isdigit():
                 children = self.run(["pgrep", "-P", pid], check=False)
-                old_workers.extend(child for child in children.stdout.split() if child.isdigit())
+                for child in children.stdout.split():
+                    if not child.isdigit():
+                        continue
+                    try:
+                        command = Path(f"/proc/{child}/cmdline").read_bytes()
+                    except OSError:
+                        continue
+                    if command.startswith(b"nginx: worker process"):
+                        old_workers.append(child)
         return old_workers
+
+    @staticmethod
+    def process_start_ticks(pid: str) -> int | None:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            return int(stat[stat.rfind(")") + 2:].split()[19])
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def drain_diagnostics(self, phase: str, pids: list[str], deadline: float | None = None) -> None:
+        """Retain process and socket metadata without request bodies or credentials."""
+        workers = []
+        for pid in pids:
+            if not str(pid).isdigit():
+                continue
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text()
+                fields = stat[stat.rfind(")") + 2:].split()
+                workers.append({"pid": int(pid), "state": fields[0], "start_ticks": int(fields[19])})
+            except (OSError, ValueError, IndexError):
+                workers.append({"pid": int(pid), "gone": True})
+        sockets = self.run(["ss", "-Htnp"], check=False, timeout=3)
+        # Keep only loopback listener/upstream connections and process IDs.
+        lines = [line for line in sockets.stdout.splitlines() if re.search(r"127\.0\.0\.1:(?:8088|3100|3101|3102|3103)\b", line)]
+        entry = {"phase": phase, "epoch": time.time(), "remaining_seconds": max(0, deadline - time.monotonic()) if deadline is not None else None, "workers": workers, "sockets": lines}
+        path = self.state_dir / "qualification-drain-diagnostics.jsonl"
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "a") as output:
+            output.write(json.dumps(entry, sort_keys=True) + "\n")
 
     def switch_route(self, slot: str, old_workers: list[str] | None = None) -> list[str]:
         old_workers = self.active_nginx_workers() if old_workers is None else old_workers
@@ -351,27 +404,48 @@ class Controller:
     def drain(self, old_slot: str) -> float:
         pending = self.read_state(pending=True) or {}
         old_pids = pending.get("old_nginx_workers", [])
+        identities = pending.get("old_nginx_worker_start_ticks", {})
         deadline = time.monotonic() + float(self.c.get("drain_timeout", 30))
         started = time.monotonic()
+        last_capture = 0.0
         while time.monotonic() < deadline:
+            if time.monotonic() - last_capture >= 1:
+                self.drain_diagnostics("draining", old_pids, deadline)
+                last_capture = time.monotonic()
             still = []
             for pid in old_pids:
-                if Path(f"/proc/{pid}").exists():
+                current = self.process_start_ticks(pid)
+                expected = identities.get(str(pid))
+                if current is not None and (expected is None or current == expected):
                     still.append(pid)
             if not still:
                 self.unit(f"nasj-api@{old_slot}.service", "stop", check=False)
                 self.unit(f"nasj-web@{old_slot}.service", "stop", check=False)
                 return time.monotonic() - started
             time.sleep(0.25)
+        self.drain_diagnostics("drain_failed", old_pids, deadline)
         raise DeployError("old Nginx workers did not drain; old app slot retained")
 
-    def drain_pids(self, pids: list[str]) -> None:
+    def drain_pids(self, pids: list[str], identities: dict[str, int | None] | None = None) -> None:
         deadline = time.monotonic() + float(self.c.get("drain_timeout", 30))
+        identities = identities or {}
+        last_capture = 0.0
         while time.monotonic() < deadline:
-            if not any(Path(f"/proc/{pid}").exists() for pid in pids):
+            if time.monotonic() - last_capture >= 1:
+                self.drain_diagnostics("rollback_draining", pids, deadline)
+                last_capture = time.monotonic()
+            if not any((current := self.process_start_ticks(pid)) is not None and (identities.get(pid) is None or current == identities[pid]) for pid in pids):
                 return
             time.sleep(0.25)
+        self.drain_diagnostics("rollback_drain_failed", pids, deadline)
         raise DeployError("Nginx workers serving the previous slot did not drain")
+
+    def rollback_worker_generations(self, pending: dict) -> tuple[list[str], list[str], dict[str, int | None]]:
+        workers = self.active_nginx_workers()
+        original = pending.get("old_nginx_worker_start_ticks", {})
+        identities = {pid: self.process_start_ticks(pid) for pid in workers}
+        draining = [pid for pid in workers if original.get(pid) is None or identities[pid] != original[pid]]
+        return workers, draining, {pid: identities[pid] for pid in draining}
 
     def rollback(self, pending: dict) -> None:
         old_slot = pending["old_slot"]
@@ -385,10 +459,14 @@ class Controller:
         traffic_switched_epoch = None
         drain_seconds = 0.0
         if pending.get("route_changed"):
-            draining = self.switch_route(old_slot)
+            # Original workers can finish streams on the restored slot; drain
+            # candidate generations before stopping the candidate services.
+            workers, draining, identities = self.rollback_worker_generations(pending)
+            self.drain_diagnostics("rollback_before_reload", workers)
+            self.switch_route(old_slot, draining)
             drain_started = time.monotonic()
             traffic_switched_epoch = time.time()
-            self.drain_pids(draining)
+            self.drain_pids(draining, identities)
             drain_seconds = time.monotonic() - drain_started
         else:
             self.route_file(old_slot)
@@ -444,6 +522,7 @@ class Controller:
     def deploy(self, sha: str) -> None:
         self.ensure_no_d5_pending()
         self.recover()
+        self.check_qualification_resources()
         current = self.read_state()
         if not current or current.get("active_slot") not in SLOTS:
             raise DeployError("bootstrap active slot first; refusing an implicit live adoption")
@@ -479,6 +558,8 @@ class Controller:
             state["candidate_readiness_seconds"] = ready_times["total_ready_seconds"]
             self.set_phase(state, "candidate_ready")
             state["old_nginx_workers"] = self.active_nginx_workers()
+            state["old_nginx_worker_start_ticks"] = {pid: self.process_start_ticks(pid) for pid in state["old_nginx_workers"]}
+            self.drain_diagnostics("before_reload", state["old_nginx_workers"])
             state["route_changed"] = True
             self.set_phase(state, "routing")
             traffic_started = time.monotonic()
@@ -488,15 +569,19 @@ class Controller:
             self.wait_ready(SLOTS[new_slot]["api"], SLOTS[new_slot]["web"], public=True)
             state["traffic_switch_seconds"] = round(time.monotonic() - traffic_started, 3)
             state["worker_changed"] = True
+            state["worker_handover_started_epoch"] = time.time()
             self.set_phase(state, "worker_handover")
             self.stop_worker(old_slot)
+            state["old_worker_stopped_epoch"] = time.time()
             self.set_phase(state, "worker_stopped")
             self.atomic_link(release, Path(self.c["current_link"]))
             self.unit(f"nasj-worker@{new_slot}.service", "start")
+            state["new_worker_started_epoch"] = time.time()
             state["worker_changed"] = True
             self.set_phase(state, "worker_started")
             if not self.worker_status(new_slot):
                 raise DeployError("candidate worker readiness failed")
+            state["new_worker_ready_epoch"] = time.time()
             drain_seconds = self.drain(old_slot)
             state["drain_seconds"] = round(drain_seconds, 3)
             state["phase"] = "complete"

@@ -258,3 +258,237 @@ helpers. Diagnose and correct the CPU/latency impact and resolve the backup auth
 path first. This evidence is local qualification only: no hosted CI run was produced for
 these local artifacts, and no production change, PR merge, live inference, D6 merge, or
 `INFRA_WORKFLOW_ENABLED` change was made.
+
+## 2026-11-26 rate-matched optimization follow-up
+
+These are exploratory single trials, not the five-trial-per-scenario matrix. They used the
+actual packaged NASJ application on the 2-vCPU, 3,936-MiB disposable guest. The controlled
+steady and scheduling-profile loads offered 36 total requests/s for 60 seconds with the
+same four synthetic accounts, seed, public/authenticated request mix, and one fake assistant
+stream every two seconds (30 assistant offers, included in the 36/s total). Workload
+queues were bounded; the controlled trials accepted all 2,160 offers without queue drops.
+The database was not restored to an identical snapshot between trials, so database growth
+remains a limitation. Do not use these observations as final capacity acceptance.
+
+| Scenario | Website p50 / p95 / p99 (ms) | Offered / accepted / dropped | Assistant streams | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| Steady, no assistant, baseline scheduling | 7.63 / 9.53 / 21.50 | 2,160 / 2,160 / 0 | 0 | 0 |
+| Steady with assistant, baseline scheduling | 7.29 / 9.34 / 22.41 | 2,160 / 2,160 / 0 | 30 / 30 complete | 0 |
+| Backup attempt, no assistant (timing contaminated) | 6.19 / 9.44 / 19.85 | 2,160 / 2,160 / 0 | 0 | 0 |
+| Backup attempt with assistant (backup finished before measured arrivals) | 6.10 / 8.80 / 19.48 | 2,160 / 2,160 / 0 | 30 / 30 complete | 0 |
+| Prioritize-active profile, assistant, deployment lock held | 7.52 / 9.91 / 21.45 | 2,160 / 2,160 / 0 | 30 / 30 complete | 0 |
+
+The first two steady trials show no incremental website p95 penalty in this one-sample
+comparison (-2.0%). The two backup rows are not concurrent backup/load trials and cannot
+be used to claim backup acceptance: the assistant trial's local nightly backup completed
+before its measured open-loop arrivals; the no-assistant window also contained an
+additional backup invocation whose trigger was not attributable to this run. Neither the
+steady result nor any other observation clears the repeated-trial gate. The prioritize-active
+profile did not improve p95 versus the baseline-scheduling assistant trial (+6.1%); that
+comparison also crossed an active-release change and is not a paired same-artifact result.
+CPUWeight/IOWeight scheduling remains experimental. The guest uses `mq-deadline`; the
+trial did not establish an IOWeight benefit, and no scheduler change is recommended.
+
+| Scenario | Peak guest busy CPU (% of 2-vCPU capacity) | Peak I/O wait | Peak steal | CPU PSI some avg10 | Peak guest memory used | PostgreSQL max connections / probe p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Steady, no assistant | 82.86% | 6.38% | 2.00% | 4.77 | 1.11 GB | 9 / 30.30 ms |
+| Steady with assistant | 98.23% | 21.15% | 2.08% | 7.80 | 1.18 GB | 12 / 30.59 ms |
+| Backup, no assistant | 100.00% | 12.00% | 1.96% | 9.33 | 1.30 GB | 10 / 32.92 ms |
+| Backup with assistant | 97.59% | 8.16% | 2.04% | 10.22 | 1.30 GB | 11 / 29.57 ms |
+| Prioritize-active profile, assistant, lock held | 82.28% | 6.00% | 4.08% | 5.19 | 1.23 GB | 11 / 30.34 ms |
+
+The sampler recorded zero public API/web readiness failures and zero PostgreSQL probe
+failures in these controlled windows. No OOM was observed. RabbitMQ queue depth was sampled
+every five seconds; the highest ready count was zero and unacknowledged count was two.
+Transient queue peaks shorter than the sampling interval may be missed.
+
+### Observed overlapping cutover failure
+
+An additional assistant trial overlapped a blue-to-green deployment and local nightly
+backup on the disposable guest. It is not a controlled trial and is reported separately.
+Traffic switched at epoch `1795705150.550`; all 15 assistant calls offered before the
+switch returned HTTP 200 and completed, while all 15 offered after it returned HTTP 429.
+Website p50/p95/p99 were 7.40 / 13.72 / 90.76 ms, versus 9.53 ms p95 in the no-assistant
+steady sample (+44.0%). The workload accepted 2,160 scheduled offers but had 15 HTTP 429s.
+Public readiness probes had zero failures. The sampler recorded 100% peak guest busy CPU,
+CPU PSI some avg10 42.71, 1.71 GB peak guest memory used, 22 PostgreSQL connections and
+47.51 ms PostgreSQL probe p95. No OOM or failed PostgreSQL probe was recorded.
+
+HTTP 200 before cutover and HTTP 429 after it points to a candidate-release or cutover
+interaction in the assistant request path, alongside short-lived CPU/DB pressure. CPU is
+not established as the sole cause. The candidate SHA in persistent guest state was
+`ed0dfdce2d1671c2fa96e84d4b689e61747d7057`; the disposable controller recovered that state
+and public readiness returned `{"status":"ready"}`. Isolate and diagnose the post-switch
+request-path behavior before repeating this trial.
+
+### Evidence files and implementation changes
+
+Raw workload JSONL and monitor JSON are retained privately under
+`.qualification.Do1qD0/ai-p2.2-build/package/`; monitor copies used for this follow-up are
+in `native-final/`. The monitor records process/service CPU, CPU busy, I/O wait and steal
+separately, PSI, cgroup memory/throttling, PostgreSQL, RabbitMQ and readiness. Assistant
+response bodies are retained only as SHA-256 and length; credentials, cookies and CSRF
+values are excluded. The open-loop driver records offered/accepted/dropped work, per-request
+queue delay and offer-to-finish latency.
+
+The disposable-only CPU scheduling policy was reset after its trial. The active guest
+release remains in the green slot and was recovered with `nasj-bluegreen-prototype recover`;
+active API, web, Nginx and worker are healthy. The nightly backup service returned success
+and `NASJ_BACKUP_READY` receipt
+`20261126T150956Z-3ff65b46-bc17-4412-ada7-856ec38d99db`. It is a same-VPS nightly backup,
+not the release-bound off-host pre-migration backup required by D5.
+
+The focus set remains incomplete: rate-matched deployment-only and deployment-plus-backup
+trials against a fixed restored database fixture were not completed. The overlapping
+cutover sample failed, and the five-trial or 20-trial matrix has not started. Diagnose the
+post-switch HTTP 429 behavior, stabilize one exact packaged release and database fixture,
+then rerun controlled cutover/backup trials before asking for AI-P2 acceptance. Do not
+relax the existing latency gate.
+
+### 2026-11-26 additional matched repeat and outbox handover
+
+The guest was recovered to a healthy green active slot. The disposable
+`prioritize-active` systemd profile remained applied for the following exploratory repeats;
+it raises priority for the active API/web and PostgreSQL, and caps candidate and backup
+services. These remain single samples, with the same database-growth limitation noted
+above. One website-only repeat initially omitted the driver's `--assistant-every 1`
+enable flag; it is retained as a website-only result and is not used as an assistant
+control.
+
+| Scenario | Website p50 / p95 / p99 (ms) | Offered / accepted / dropped | Assistant streams | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| Prioritize-active repeat, assistant enabled | 5.83 / 8.09 / 19.28 | 2,160 / 2,160 / 0 | 30 / 30 complete | 0 |
+| Prioritize-active repeat during local encrypted backup | 5.88 / 8.00 / 20.11 | 2,160 / 2,160 / 0 | 30 / 30 complete | 0 |
+
+Both trials offered exactly 36 requests/s for 60 seconds, including 0.5 assistant streams/s,
+using four user actors, bounded queues, and seed 2703/2704. Neither recorded queue drops,
+cross-user marker leaks, or fixed API error codes. Assistant completion p95 was 2,174 ms
+and 2,174 ms respectively. The backup trial ran the guest's local nightly backup service,
+which completed successfully (exit status 0); the monitor observed 89.87% peak whole-guest
+CPU, 1.30 GB peak guest memory, nine PostgreSQL connections, 26.33 ms PostgreSQL probe
+p95, and no readiness, PostgreSQL, or RabbitMQ probe failures. The restore subprocess was
+the largest sampled CPU consumer. This does not qualify release-bound off-host backup.
+
+The follow-up also inserted one isolated synthetic non-commerce outbox event into the
+disposable guest database. A temporary database trigger delayed its receipt insert by
+approximately eight seconds while the green worker was stopped and the blue worker
+started. The old worker drained the in-flight transaction before stopping; the event
+finished `DELIVERED`, with one attempt, one receipt, and 8,034 ms consumer duration. The
+blue worker remained active and found no pending duplicate. The temporary trigger and
+function were removed. This verifies one graceful in-flight outbox drain and handover; it
+does not prove recovery from forced worker termination or a commerce projection job.
+
+The repeats are encouraging but do not erase the prior +14.7% cutover p95 sample or 100%
+CPU deployment peaks. The resource profile is still experimental, and the comparisons are
+not a fixed-fixture paired deployment matrix. AI-P2 remains unqualified; do not start the
+20-trial matrix until the controlled deployment/backup latency gate passes repeatedly.
+
+### Qualification isolation follow-up, 2026-11-26
+
+The earlier HTTP 429 cutover result has now been traced to overlapping qualification runs.
+The retained access log shows 20 assistant HTTP 429 responses with 138-byte bodies and 40
+successful assistant responses while the worker logged 40 completed jobs. The two
+simultaneous workload files each use synthetic actor index 4 and seed 2703:
+`ai-p2.2-rate-matched-priority-assistant-36rps-60s.jsonl` has 15 HTTP 200s followed by
+15 HTTP 429s, while `rate-matched-priority-deploy-localbackup-36rps-60s.jsonl` has five
+HTTP 429s followed by 25 HTTP 200s. Their offered requests overlap across the 14:59:10 UTC
+traffic switch. This explains the earlier report's 15 post-switch 429s: the other
+concurrent driver was competing for the same actor at the same time.
+
+The deployed endpoint's 138-byte error response matches the NASJ assistant service's
+`ASSISTANT_BUSY` response, which is returned when that actor already has an active stream.
+This is expected actor-scoped concurrency enforcement. The evidence does not show that
+cutover changed API rate-limit or authorization behavior. The previous raw workload driver
+did not retain the HTTP error code, so individual responses cannot be attributed back to a
+specific process. No application limit or authorization rule was weakened.
+
+`scripts/deploy/measure-blue-green.py` now requires `--run-id` and a per-trial `--manifest`,
+takes an exclusive guest-wide flock before sampling and running the operation, refuses
+overlapping measurements, and refuses to overwrite a prior output file. The manifest pins
+the controller revision, candidate release, workload script, database fixture, scheduling
+configuration, and monitor script by revision or SHA-256. The monitor checks every pinned
+file before and after the trial and marks any result invalid if a pin or the manifest changes.
+Use the default lock `/run/nasj-bluegreen/qualification.lock`; include deployment, backup,
+and workload operations inside this monitored command. The focused lock and manifest
+regression tests passed on 2026-11-26. Later rate-matched runs using distinct synthetic
+actors had zero assistant 429s, but a fixed-fixture cutover trial using the lock-enabled
+harness is still pending.
+
+For this continuation, run `qual-20261126T215631Z-4998050f` acquired the workspace
+qualification lock. A read-only connection to the isolated synthetic Neon project
+confirmed PostgreSQL 18.7 and the `neondb` database over the direct TLS-verified endpoint;
+the production recovery destination was not contacted. The VM was inspected through a
+QEMU snapshot overlay and shut down; the original guest and backup image timestamps remain
+unchanged. No capacity trial was started because the exact fixture and scheduling profile
+still need to be pinned. AI-P2 remains unqualified.
+
+## Continuation status — 2026-11-27
+
+The fixed synthetic fixture was subsequently restored independently and verified; its
+SHA-256 is `971d56ec5dadc8f2d4326ccf97f037c97051d9dac1443f55cb5a626bc96e0896`.
+The release-bound synthetic Neon backup was independently recovered and the full
+backup lifecycle was exercised under load. These results apply to their recorded inputs;
+they do not qualify a new deployment or migration automatically.
+
+The unqualified load driver now uses bounded isolated HTTP workers and incremental
+request evidence. In local regression tests it bounded DNS, connection, TLS, header and
+stream stalls, and retained an incomplete ledger after interruption. A 15-second guest
+smoke run at 36 requests/s accounted for all 540 offered requests, including six completed
+assistant streams, with no reported errors. This was not a matched performance trial.
+The committed AI worker correction is `cf5210ffb35573ae0b72f419e72ac6c1ab699311`.
+
+An isolated RabbitMQ disk-alarm experiment recorded blocked publication, alarm clearance,
+publisher recovery and a subsequent successful publication without changing broker
+thresholds. API-level alarm behavior remains to be qualified. The historical 60-second
+incident remains unresolved; a later reproduction was caused by a RabbitMQ disk alarm.
+
+Disposable controller experiments covered a normal cutover and rollback with an active
+stream. A forced one-second drain expiration subsequently returned to a ready slot while
+the original stream completed after a targeted rollback-generation correction. Other
+drain faults, combined workloads, migration protection and the 20-trial matrix remain
+open. AI-P2 remains unqualified, and the original 10% website p95 gate remains in force.
+Raw evidence and exact exploratory inputs are in the private qualification workspace.
+
+A later disposable guest fault test used the committed worker with a delayed fake
+provider. At 3,500,261,376 free bytes, deployment preflight refused to start and
+RabbitMQ reported a disk alarm with a blocked publisher. The API returned the expected
+`503 ASSISTANT_UNAVAILABLE` in 60.021 seconds. After the test filler was removed, the
+alarm cleared and a subsequent assistant stream completed with HTTP 200. The broker's
+thresholds were unchanged. This injected fault is not a normal workload result.
+
+A subsequent disposable migration test used synthetic release
+`7fafc9f4aee2533a1c0670c535969aee46254338` with one harmless test-table migration.
+Without release-specific approval the pending migration was rejected. With synthetic
+approval, the real backup hook produced matching release-bound local and isolated-Neon
+receipts before the migration completed with the expected checksum. The retained encrypted
+archive has SHA-256 `2c89cba254c4a124041c2733d00e931e20b3844d2ada71255d69d046aed610e6`.
+An independent TLS-verified query of the restored synthetic database found the original
+146 tables and 44 completed migrations and confirmed that the test table was absent.
+The test release was rolled back and the fixture restored. This evidence does not
+constitute production migration approval.
+
+In separate disposable faults, a stopped assistant worker returned the expected 503
+within 71 ms, and stopping the broker returned it within 20 ms. After the worker was
+started and its queue consumer registered, subsequent streams completed. Restarting the
+broker alone did not restart its dependent worker in this guest; starting both services
+and waiting for consumer registration recovered the test. These are injected fault
+results, not normal workload successes.
+
+## Continuation through 2026-12-01
+
+The prewarmed load driver and baseline scheduling produced matched website p95 values of
+10.12 ms control and 12.29 ms deployment (+21.44%) at 36 requests/s. A reversible candidate
+CPU-quota experiment measured 9.97/11.26 ms (+12.94%), and a candidate `Nice=10` experiment
+measured 10.05/12.64 ms (+25.77%). Each run accounted for all 2,160 requests with zero
+errors and zero failed readiness or PostgreSQL probes. Neither experiment passed the
+unchanged 10% p95 gate; their guest-only settings were reverted. Earlier measurements with
+worker startup inside the load window remain exploratory because that driver behavior
+confounded first-window latency.
+
+A separate 600-second run overlapped a deployment and the complete synthetic off-host
+backup lifecycle with 36 requests/s and assistant load. All 21,600 requests and 300
+assistant streams completed, with zero reported errors, failed readiness probes or failed
+PostgreSQL probes; website p95 was 10.29 ms. The release-bound local and offsite backup
+receipts matched and the retained encrypted archive was checksum verified. This single run
+has no same-duration, same-mix paired control and does not clear the matched performance
+gate or qualify the matrix. AI-P2 remains unqualified.
