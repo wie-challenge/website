@@ -13,13 +13,11 @@ import time
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--load-script", type=Path, required=True)
     parser.add_argument("--accounts", type=Path, required=True)
     parser.add_argument("--load-output", type=Path, required=True)
     parser.add_argument("--load-report", type=Path, required=True)
     parser.add_argument("--load-stderr", type=Path, required=True)
     parser.add_argument("--operation-output", type=Path, required=True)
-    parser.add_argument("--controller-script", type=Path, required=True)
     parser.add_argument("--controller-config", type=Path, required=True)
     parser.add_argument("--candidate-sha", required=True)
     parser.add_argument("--base-url", required=True)
@@ -42,7 +40,7 @@ def main() -> int:
 
     workload = [
         sys.executable,
-        str(args.load_script),
+        str(Path(__file__).resolve().with_name("qualify-native-load.py")),
         "--base-url", args.base_url,
         "--origin-url", args.origin_url,
         "--accounts", str(args.accounts),
@@ -75,7 +73,7 @@ def main() -> int:
                 deployment = subprocess.run(
                     [
                         sys.executable,
-                        str(args.controller_script),
+                        str(Path(__file__).resolve().with_name("blue-green-prototype.py")),
                         str(args.controller_config),
                         "deploy",
                         args.candidate_sha,

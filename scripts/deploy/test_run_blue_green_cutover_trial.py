@@ -14,9 +14,11 @@ SCRIPT = Path(__file__).with_name("run_blue_green_cutover_trial.py")
 
 class CutoverTrialOperationTests(unittest.TestCase):
     def run_trial(self, root: Path, controller_exit: int) -> subprocess.CompletedProcess:
-        load_script = root / "load.py"
+        runner = root / SCRIPT.name
+        runner.write_bytes(SCRIPT.read_bytes())
+        load_script = root / "qualify-native-load.py"
         load_script.write_text("import time\ntime.sleep(3)\n")
-        controller_script = root / "controller.py"
+        controller_script = root / "blue-green-prototype.py"
         controller_script.write_text(f"raise SystemExit({controller_exit})\n")
         accounts = root / "accounts.json"
         accounts.write_text("[]\n")
@@ -24,14 +26,12 @@ class CutoverTrialOperationTests(unittest.TestCase):
         outputs = [root / name for name in names]
         return subprocess.run(
             [
-                sys.executable, str(SCRIPT),
-                "--load-script", str(load_script),
+                sys.executable, str(runner),
                 "--accounts", str(accounts),
                 "--load-output", str(outputs[0]),
                 "--load-report", str(outputs[1]),
                 "--load-stderr", str(outputs[2]),
                 "--operation-output", str(outputs[3]),
-                "--controller-script", str(controller_script),
                 "--controller-config", str(root / "config.json"),
                 "--candidate-sha", "a" * 40,
                 "--base-url", "http://127.0.0.1:1",
