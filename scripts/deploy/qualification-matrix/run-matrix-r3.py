@@ -289,17 +289,23 @@ def run(resume=False):
             remote("rm", "--", archive)
         accounting = operation.get("request_accounting", {})
         expected_assistant = 150 if assistant else 0
-        require(result.returncode == 0 and operation.get("measurement_valid")
+        passed = bool(operation.get("complete"))
+        regression = operation.get("website_p95_regression_percent")
+        p95_gate_failure = not passed and regression is not None and regression > 10
+        require((result.returncode == 0 if passed else p95_gate_failure and result.returncode in {0, 1})
+                and operation.get("measurement_valid")
                 and operation.get("deployment_exit", 0) == 0
                 and operation.get("backup_exit", 0) == 0
+                and operation.get("load_exit", 0) == 0
+                and operation.get("monitor_exit", 0) == 0
                 and operation.get("backup_receipt_match", not deployment)
+                and operation.get("backup_lifecycle_inside_window", not deployment)
                 and operation.get("local_pins_unchanged")
                 and accounting.get("offered_total") == accounting.get("completed_total") == 10800
                 and accounting.get("failed_total") == accounting.get("dropped_total") == 0
                 and accounting.get("assistant_accepted") == expected_assistant
                 and accounting.get("assistant_dropped") == 0,
                 f"trial evidence is incomplete or unsafe for {run_id}; preserve and stop")
-        passed = bool(operation["complete"])
         trial_row = {
             "run_id": run_id,
             "scenario": label,
@@ -314,6 +320,7 @@ def run(resume=False):
             "measurement_complete": True,
             "complete": passed,
             "gate_passed": passed,
+            "trial_runner_exit_code": result.returncode,
             "failure_reason": None if passed else "website_p95_gate",
         }
         if not passed and deployment:
