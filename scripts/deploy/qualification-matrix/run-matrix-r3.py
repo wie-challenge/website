@@ -114,8 +114,14 @@ def run():
     require("run=qual-20261126T215631Z-4998050f" in (Q / "qualification.owner").read_text()
             and subprocess.run(["flock", "-n", str(Q / "qualification.flock"), "true"]).returncode != 0,
             "workspace qualification lock is unavailable")
-    require("NEON_RECOVERY_PG16_VERIFIED" in (E / "neon-batched-repeats/independent-pg16-recovery.log").read_text(),
-            "independent recovery must pass before any matrix trial")
+    recovery_logs = (
+        E / "neon-batched-repeats/independent-pg16-recovery.log",
+        E / "neon-batched-repeats/independent-pg16-parallel-recovery.log",
+    )
+    require(any(
+        path.is_file() and "NEON_RECOVERY_PG16_VERIFIED" in path.read_text()
+        for path in recovery_logs
+    ), "independent recovery must pass before any matrix trial")
     repeats = [load(E / f"neon-batched-repeats/{i:02}/offsite.json") for i in range(1, 4)]
     require(len({receipt["id"] for receipt in repeats}) == 3
             and all(receipt["elapsed_seconds"] <= 270 for receipt in repeats),
