@@ -110,7 +110,7 @@ def validate_experimental_helpers():
         "neon_refresh_script_sha256": pins[f"{BACKUP}/refresh"],
     }
 
-def run():
+def run(resume=False):
     require("run=qual-20261126T215631Z-4998050f" in (Q / "qualification.owner").read_text()
             and subprocess.run(["flock", "-n", str(Q / "qualification.flock"), "true"]).returncode != 0,
             "workspace qualification lock is unavailable")
@@ -143,7 +143,18 @@ def run():
     OVERLAY.write_text(text.replace(pin, pin + new_pins))
     compile(OVERLAY.read_text(), str(OVERLAY), "exec")
 
-    OUT.mkdir(mode=0o700, exist_ok=False)
+    OUT.mkdir(mode=0o700, exist_ok=resume)
+    if resume:
+        require((OUT / "progress.json").is_file(), "matrix resume state is missing")
+        progress = load(OUT / "progress.json")
+        accepted = list(progress.get("accepted", []))
+        results_path = OUT / "trial-results.json"
+        if not results_path.is_file():
+            results_path = OUT / "accepted-trials.json"
+        completed = list(load(results_path).get("trials", []))
+    else:
+        accepted = []
+        completed = []
     shared = remote("mktemp", "-d", "/tmp/nasj-matrix-r3.XXXXXXXX")
     require(re.fullmatch(r"/tmp/nasj-matrix-r3\.[a-zA-Z0-9]+", shared), "unsafe staging path")
     files = (
@@ -162,17 +173,56 @@ def run():
     copy(base_artifact, base_remote)
     helper_pins = validate_experimental_helpers()
     template = load(E / "qual-4998050f-m20r2-steady-noassistant-01.manifest.json")
-    accepted = []
-    completed = []
-    # Discard the host-verified archives' temporary copies. The immutable host archives are retained.
-    prior_stage = (E / "fresh-cutover-guest-staging").read_text().strip()
-    for index, (_, digest, _) in enumerate(prior, 1):
-        path = f"{prior_stage}/{index:02}/release.tar.gz"
-        require(remote("sha256sum", path).split()[0] == digest, "fresh diagnostic upload changed")
-        remote("rm", "--", path)
-    # Previous synthetic candidate is outside the two verified retained slots.
-    obsolete = read_candidate(E / "approved-dependency-candidate-01")
-    remote("sudo", "flock", "-n", GLOCK, "python3", f"{shared}/retire.py", *obsolete[:2])
+    if not resume:
+        # Discard the host-verified archives' temporary copies. The immutable host archives are retained.
+        prior_stage = (E / "fresh-cutover-guest-staging").read_text().strip()
+        for index, (_, digest, _) in enumerate(prior, 1):
+            path = f"{prior_stage}/{index:02}/release.tar.gz"
+            require(remote("sha256sum", path).split()[0] == digest, "fresh diagnostic upload changed")
+            remote("rm", "--", path)
+        # Previous synthetic candidate is outside the two verified retained slots.
+        obsolete = read_candidate(E / "approved-dependency-candidate-01")
+        remote("sudo", "flock", "-n", GLOCK, "python3", f"{shared}/retire.py", *obsolete[:2])
+
+    # Preserve any finished trial that stopped the earlier runner at its acceptance gate.
+    known = {row["run_id"] for row in completed}
+    for manifest_path in sorted(E.glob("qual-4998050f-m20r3-*.manifest.json")):
+        run_id = manifest_path.name.removesuffix(".manifest.json")
+        operation_path = E / "trials" / run_id / "operation.json"
+        report_path = E / "trials" / run_id / "load-report.json"
+        if run_id in known or not operation_path.is_file() or not report_path.is_file():
+            continue
+        manifest = load(manifest_path)
+        operation = load(operation_path)
+        report = load(report_path)
+        completed.append({
+            "run_id": run_id,
+            "scenario": manifest["matrix_scenario"],
+            "assistant": manifest["assistant"],
+            "replicate": manifest["matrix_replicate"],
+            "website_p95_ms": operation.get("website_p95_ms"),
+            "backup_id": operation.get("backup_receipts", {}).get("local", {}).get("id"),
+            "backup_elapsed_seconds": operation.get("backup_receipts", {}).get("offsite", {}).get("elapsed_seconds"),
+            "matched_control_run_id": manifest.get("matched_control_run_id"),
+            "matched_control_website_p95_ms": manifest.get("matched_control_website_p95_ms"),
+            "website_p95_regression_percent": operation.get("website_p95_regression_percent"),
+            "measurement_complete": operation.get("load_exit") == 0 and report.get("error_count") == 0,
+            "complete": bool(operation.get("complete")),
+            "gate_passed": bool(operation.get("complete")),
+            "failure_reason": None if operation.get("complete") else "website_p95_gate",
+            "rollback_validated": (E / "trials" / run_id / "acceptance-gate-rollback.log").is_file(),
+        })
+        if operation.get("complete") and run_id not in accepted:
+            accepted.append(run_id)
+    known = {row["run_id"] for row in completed}
+    for row in completed:
+        operation_path = E / "trials" / row["run_id"] / "operation.json"
+        if operation_path.is_file():
+            receipt = load(operation_path).get("backup_receipts", {}).get("offsite", {})
+            if receipt.get("elapsed_seconds") is not None:
+                row["backup_elapsed_seconds"] = receipt["elapsed_seconds"]
+    output(OUT / "trial-results.json", {"trials": completed})
+    output(OUT / "accepted-trials.json", {"trials": [row for row in completed if row["complete"]]})
 
     def measure(label, assistant, replicate, candidate=None):
         deployment = candidate is not None
@@ -233,13 +283,23 @@ def run():
                         "retained archive digest differs from trial receipt")
                 (trial_dir / "offsite-phase-timing.log").write_text(
                     remote("sudo", "cat", f"{BACKUP}/{backup_id}.timing") + "\n")
-            if operation["complete"]:
+            if operation.get("backup_receipt_match"):
                 (trial_dir / "receipt-independent-verification.log").write_text(
                     remote("sudo", f"{BACKUP}/verify", identity) + "\n")
             remote("rm", "--", archive)
-        require(result.returncode == 0 and operation["complete"],
-                f"qualification gate failed for {run_id}: {operation.get('website_p95_regression_percent')}% p95 change")
-        accepted.append(run_id)
+        accounting = operation.get("request_accounting", {})
+        expected_assistant = 150 if assistant else 0
+        require(result.returncode == 0 and operation.get("measurement_valid")
+                and operation.get("deployment_exit", 0) == 0
+                and operation.get("backup_exit", 0) == 0
+                and operation.get("backup_receipt_match", not deployment)
+                and operation.get("local_pins_unchanged")
+                and accounting.get("offered_total") == accounting.get("completed_total") == 10800
+                and accounting.get("failed_total") == accounting.get("dropped_total") == 0
+                and accounting.get("assistant_accepted") == expected_assistant
+                and accounting.get("assistant_dropped") == 0,
+                f"trial evidence is incomplete or unsafe for {run_id}; preserve and stop")
+        passed = bool(operation["complete"])
         trial_row = {
             "run_id": run_id,
             "scenario": label,
@@ -247,15 +307,32 @@ def run():
             "replicate": replicate,
             "website_p95_ms": operation["website_p95_ms"],
             "backup_id": operation.get("backup_receipts", {}).get("local", {}).get("id"),
-            "backup_elapsed_seconds": operation.get("backup_receipts", {}).get("local", {}).get("elapsed_seconds"),
+            "backup_elapsed_seconds": operation.get("backup_receipts", {}).get("offsite", {}).get("elapsed_seconds"),
             "matched_control_run_id": manifest.get("matched_control_run_id"),
             "matched_control_website_p95_ms": manifest.get("matched_control_website_p95_ms"),
             "website_p95_regression_percent": operation.get("website_p95_regression_percent"),
-            "complete": operation["complete"],
+            "measurement_complete": True,
+            "complete": passed,
+            "gate_passed": passed,
+            "failure_reason": None if passed else "website_p95_gate",
         }
+        if not passed and deployment:
+            rollback = remote("sudo", "flock", "-n", GLOCK, "python3", controller_path,
+                             "/etc/nasj-bluegreen/config.json", "rollback")
+            (trial_dir / "acceptance-gate-rollback.log").write_text(rollback + "\n")
+            state = json.loads(remote("sudo", "cat", f"{STATE}/state.json"))
+            require(state.get("last_result") == "rolled_back"
+                    and remote("curl", "-fsS", "http://127.0.0.1:8088/api/health/ready")
+                    and "no alarms" in remote("sudo", "rabbitmq-diagnostics", "-q", "alarms").lower()
+                    and remote("sudo", "test", "!", "-e", f"{STATE}/pending.json"),
+                    f"rollback validation failed after {run_id}")
+            trial_row["rollback_validated"] = True
         completed.append(trial_row)
-        output(OUT / "accepted-trials.json", {"trials": completed})
-        print(f"PASS {run_id}", flush=True)
+        if passed:
+            accepted.append(run_id)
+        output(OUT / "trial-results.json", {"trials": completed})
+        output(OUT / "accepted-trials.json", {"trials": [row for row in completed if row["complete"]]})
+        print(f"{'PASS' if passed else 'FAIL'} {run_id}", flush=True)
         return run_id
 
     tunnel = subprocess.Popen(["ssh", *OPTIONS, "-p", "22224", "-o", "ExitOnForwardFailure=yes", "-N",
@@ -270,11 +347,39 @@ def run():
                 time.sleep(1)
         else:
             raise RuntimeError("qualification guest readiness failed")
-        controls[(True, 1)] = measure("steady-assistant-01", True, 1)
-        retained = prior[:]
-        # The diagnostic left the first release active. The second becomes retireable after the first cutover.
-        retained.reverse()
+        steady_assistant = next((row["run_id"] for row in completed
+                                 if row["run_id"] == "qual-4998050f-m20r3-steady-assistant-01"
+                                 and row["complete"]), None)
+        control_run = steady_assistant or measure("steady-assistant-01", True, 1)
+        require(any(row["run_id"] == control_run and row["complete"] for row in completed),
+                "steady assistant control did not pass")
+        controls[(True, 1)] = control_run
+        if resume:
+            state = json.loads(remote("sudo", "cat", f"{STATE}/state.json"))
+            require(state.get("last_result") in {"deployed", "rolled_back"}
+                    and remote("sudo", "test", "!", "-e", f"{STATE}/pending.json")
+                    and remote("curl", "-fsS", "http://127.0.0.1:8088/api/health/ready"),
+                    "guest deployment state is not settled for matrix resumption")
+            active_slot = state["active_slot"]
+            inactive_slot = "green" if active_slot == "blue" else "blue"
+            ids = {identity: entry for entry in prior + candidates for identity in (entry[0],)}
+            live = {state["releases"][active_slot], state["releases"][inactive_slot]}
+            used = {entry[0] for entry in prior}
+            used.update(load(path)["candidate_release"] for path in E.glob("qual-4998050f-m20r3-*.manifest.json"))
+            directories = set(remote("sudo", "find", "/srv/nasj-releases", "-mindepth", "1", "-maxdepth", "1",
+                                      "-type", "d", "-printf", "%f\\n").splitlines())
+            for identity, digest, _ in prior + candidates:
+                if identity in used and identity not in live and identity in directories:
+                    remote("sudo", "flock", "-n", GLOCK, "python3", f"{shared}/retire.py", identity, digest)
+            retained = [ids[state["releases"][inactive_slot]], ids[state["releases"][active_slot]]]
+        else:
+            retained = prior[:]
+            # The diagnostic left the first release active. The second becomes retireable after the first cutover.
+            retained.reverse()
+        attempted = {load(path)["candidate_release"] for path in E.glob("qual-4998050f-m20r3-*.manifest.json")}
         for index, candidate in enumerate(candidates):
+            if candidate[0] in attempted:
+                continue
             replicate = index // 2 + 1
             assistant = bool(index % 2)
             scenario = "combined-assistant" if assistant else "deploy-backup-noassistant"
@@ -282,6 +387,8 @@ def run():
             old = retained.pop(0)
             remote("sudo", "flock", "-n", GLOCK, "python3", f"{shared}/retire.py", *old[:2])
             retained.append(candidate)
+            if not load(E / "trials" / f"qual-4998050f-m20r3-{scenario}-{replicate:02}" / "operation.json")["complete"]:
+                retained.reverse()
         retained = []
         for (assistant, replicate), run_id in sorted(controls.items()):
             report = load(E / "trials" / run_id / "load-report.json")
@@ -298,19 +405,18 @@ def run():
         counts = {}
         for row in all_trials:
             scenario = row["scenario"]
-            if scenario.startswith("steady-"):
-                key = scenario
+            if scenario.startswith("steady-assistant"):
+                key = "steady-assistant"
+            elif scenario.startswith("steady-noassistant"):
+                key = "steady-noassistant"
             elif scenario.startswith("deploy-backup-noassistant-"):
                 key = "deploy-backup-noassistant"
             else:
                 key = "deployment-backup-assistant"
             counts[key] = counts.get(key, 0) + int(row["complete"])
-        matrix_complete = (
-            len(all_trials) == 20
-            and all(counts.get(name) == 5 for name in (
+        matrix_complete = all(counts.get(name) == 5 for name in (
                 "steady-noassistant", "steady-assistant",
                 "deploy-backup-noassistant", "deployment-backup-assistant"))
-        )
         summary = {
             "qualification_commit": RUNTIME_REVISION,
             "measurement_duration_seconds": 300,
@@ -330,4 +436,4 @@ def run():
         tunnel.wait(timeout=10)
 
 if __name__ == "__main__":
-    run()
+    run(resume="--resume" in sys.argv[1:])
