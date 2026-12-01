@@ -103,3 +103,39 @@ AI provisioning remains synthetic only. Keep `ASSISTANT_LIVE_ENABLED=false`, kee
 `INFRA_WORKFLOW_ENABLED` unset, leave D6 unmerged, and do not provision RabbitMQ in
 production or choose an inference provider. AI-P2 approval still requires the repeated
 capacity qualification. Do not mix deployment helpers into PR #270 or PR #3.
+
+## Isolated Neon restore experiment
+
+The validation-only branch includes the disposable restore experiment in
+`infrastructure/staging/neon-atomic-qualification/`. Use the `nasj-staging` guest
+with the original qualification-mode marker and pinned synthetic Neon configuration.
+Keep the host qualification lease and take the guest qualification lock for each
+backup, recovery, or cutover. Retain the existing verified backup database and receipt.
+
+1. Copy the active disposable guest's `/etc/nasj/backup-before-migrate` and
+   `/usr/local/libexec/nasj-refresh-neon` to the qualification evidence directory.
+   Run `prepare-guest-helpers.py BACKUP_REFERENCE REFRESH_REFERENCE OUTPUT_DIRECTORY`.
+   The generator verifies the hashes of both originals before creating adapters.
+2. Install the adapters as `backup` and `refresh` in the guest's
+   `/var/lib/nasj-bluegreen/neon-batched-experiment` directory with owner root and
+   mode 0700. Install `neon-build-insert-archive.sh` there as `build-insert-archive`
+   with mode 0700. Install `neon-atomic-sql-restore.py` as `atomic-restore.py` and
+   `neon-full-content-fingerprint.sql` as `content-fingerprint.sql` with mode 0600.
+   Record the deployed hashes before and after each measured trial.
+3. Invoke the disposable `backup` adapter with the synthetic candidate's release
+   identity. It runs the established encrypted archive and local verification
+   path. An ephemeral PG16 instance converts data from its verified archive to
+   INSERT form. The restore loads original pre-data, converted table data,
+   and original post-data in order on one Neon connection and commits once.
+   Qualification also compares a full-content fingerprint against the ephemeral
+   restored copy before generating the database receipt.
+4. Run `verify-neon-batched-receipt.sh RELEASE` from a separate process. Retain the
+   encrypted archive, timings, local and off-site manifests, and verification
+   evidence for each fresh identity. Then use `recover-batched-neon-pg16.sh RELEASE`
+   to rebuild the newly verified off-host database in a fresh ephemeral PG16
+   instance and compare its recovery evidence.
+5. Record three independently verified backup lifecycles and their available
+   headroom before starting acceptance trials. The workload remains 36 requests/s.
+   Any adopted duration must apply to each backup-bearing scenario and its
+   matching control. Compare scheduled-arrival-to-completion website p95 over
+   that full interval and evaluate every pair against the 10% gate.
