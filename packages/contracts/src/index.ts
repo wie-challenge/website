@@ -96,6 +96,8 @@ export * from './logistics.js';
 export * from './inventory.js';
 
 export * from './finance.js';
+export * from './financial-allocation.js';
+export * from './payments.js';
 
 export * from './provenance.js';
 export * from './demo.js';
@@ -104,3 +106,4 @@ export * from './scenario-finance.js';
 
 export * from './batch12.js';
 export * from './market.js';
+export * from './assistant.js';

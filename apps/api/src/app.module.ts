@@ -1,3 +1,4 @@
+import { AssistantModule } from './modules/assistant/assistant.module.js';
 import { MarketModule } from './modules/market/market.module.js';
 import { SalesModule } from './modules/sales/sales.module.js';
 import { DemoModule } from './modules/demo/demo.module.js';
@@ -11,6 +12,7 @@ import { CommerceModule } from './modules/commerce/commerce.module.js';
 import { OrganizationsModule } from './modules/organizations/organizations.module.js';
 import { ArtisansModule } from './modules/artisans/artisans.module.js';
 import { GovernanceModule } from './modules/governance/governance.module.js';
+import { PaymentsModule } from './modules/payments/payments.module.js';
 import { Module, type DynamicModule } from '@nestjs/common';
 import type { ArcjetNest } from '@arcjet/nest';
 import { ConfigModule } from './config/config.module.js';
@@ -30,6 +32,7 @@ export class AppModule {
         PrismaModule,
         SecurityModule.register(config, mock),
         AuthModule,
+        AssistantModule,
         UsersModule,
         OrganizationsModule,
         ArtisansModule,
@@ -43,6 +46,7 @@ export class AppModule {
         IntelligenceModule,
         CollaborationModule,
         MarketModule,
+        PaymentsModule,
         DemoModule,
       ],
       controllers: [HealthController],
