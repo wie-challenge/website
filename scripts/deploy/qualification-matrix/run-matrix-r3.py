@@ -163,6 +163,7 @@ def run():
     helper_pins = validate_experimental_helpers()
     template = load(E / "qual-4998050f-m20r2-steady-noassistant-01.manifest.json")
     accepted = []
+    completed = []
     # Discard the host-verified archives' temporary copies. The immutable host archives are retained.
     prior_stage = (E / "fresh-cutover-guest-staging").read_text().strip()
     for index, (_, digest, _) in enumerate(prior, 1):
@@ -239,6 +240,21 @@ def run():
         require(result.returncode == 0 and operation["complete"],
                 f"qualification gate failed for {run_id}: {operation.get('website_p95_regression_percent')}% p95 change")
         accepted.append(run_id)
+        trial_row = {
+            "run_id": run_id,
+            "scenario": label,
+            "assistant": assistant,
+            "replicate": replicate,
+            "website_p95_ms": operation["website_p95_ms"],
+            "backup_id": operation.get("backup_receipts", {}).get("local", {}).get("id"),
+            "backup_elapsed_seconds": operation.get("backup_receipts", {}).get("local", {}).get("elapsed_seconds"),
+            "matched_control_run_id": manifest.get("matched_control_run_id"),
+            "matched_control_website_p95_ms": manifest.get("matched_control_website_p95_ms"),
+            "website_p95_regression_percent": operation.get("website_p95_regression_percent"),
+            "complete": operation["complete"],
+        }
+        completed.append(trial_row)
+        output(OUT / "accepted-trials.json", {"trials": completed})
         print(f"PASS {run_id}", flush=True)
         return run_id
 
@@ -266,8 +282,49 @@ def run():
             old = retained.pop(0)
             remote("sudo", "flock", "-n", GLOCK, "python3", f"{shared}/retire.py", *old[:2])
             retained.append(candidate)
+        retained = []
+        for (assistant, replicate), run_id in sorted(controls.items()):
+            report = load(E / "trials" / run_id / "load-report.json")
+            retained.append({
+                "run_id": run_id,
+                "scenario": "steady-assistant" if assistant else "steady-noassistant",
+                "assistant": assistant,
+                "replicate": replicate,
+                "website_p95_ms": report["latency_ms"]["website_p95"],
+                "complete": True,
+                "retained_300_second_control": True,
+            })
+        all_trials = retained + completed
+        counts = {}
+        for row in all_trials:
+            scenario = row["scenario"]
+            if scenario.startswith("steady-"):
+                key = scenario
+            elif scenario.startswith("deploy-backup-noassistant-"):
+                key = "deploy-backup-noassistant"
+            else:
+                key = "deployment-backup-assistant"
+            counts[key] = counts.get(key, 0) + int(row["complete"])
+        matrix_complete = (
+            len(all_trials) == 20
+            and all(counts.get(name) == 5 for name in (
+                "steady-noassistant", "steady-assistant",
+                "deploy-backup-noassistant", "deployment-backup-assistant"))
+        )
+        summary = {
+            "qualification_commit": RUNTIME_REVISION,
+            "measurement_duration_seconds": 300,
+            "offered_user_requests_per_second": 36,
+            "new_trials": completed,
+            "retained_300_second_controls": retained,
+            "valid_trials_by_scenario": counts,
+            "independent_successful_600_second_pair_retained": True,
+            "complete_20_trial_matrix": matrix_complete,
+        }
+        output(OUT / "matrix-summary.json", summary)
         output(OUT / "progress.json", {"active_trial": None, "accepted": accepted,
-               "retained_controls": list(controls.values()), "complete_20_trial_matrix": True})
+               "retained_controls": list(controls.values()), "complete_20_trial_matrix": matrix_complete})
+        require(matrix_complete, "final 20-trial scenario count is incomplete")
     finally:
         tunnel.terminate()
         tunnel.wait(timeout=10)
