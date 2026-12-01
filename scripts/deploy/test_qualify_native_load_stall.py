@@ -61,6 +61,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class StallTests(unittest.TestCase):
+    def test_public_offer_runs_while_same_actor_authenticated_request_is_stalled(self):
+        class BlockingHandler(Handler):
+            def do_GET(self):
+                if self.path == "/api/v1/me/responsibilities":
+                    time.sleep(0.65)
+                if self.path == "/" and self.headers.get("Cookie"):
+                    self.send_error(400, "unexpected authenticated homepage request")
+                    return
+                super().do_GET()
+
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), BlockingHandler) as server, tempfile.TemporaryDirectory() as directory:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                root = Path(directory)
+                accounts = root / "accounts.json"
+                accounts.write_text(json.dumps([{"email": "a", "password": "a"}]))
+                output = root / "requests.jsonl"
+                result = subprocess.run([
+                    sys.executable, str(SCRIPT), "--base-url", f"http://127.0.0.1:{server.server_port}",
+                    "--accounts", str(accounts), "--output", str(output), "--duration-seconds", "1",
+                    "--concurrency", "1", "--rate-matched", "--offered-rps", "6",
+                    "--request-deadline-seconds", "3", "--drain-deadline-seconds", "4",
+                ], capture_output=True, text=True, timeout=8)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rows = [json.loads(line) for line in output.read_text().splitlines()]
+                self.assertEqual(len(rows), 6)
+                by_offer = {row["offer_sequence"]: row for row in rows}
+                stalled = by_offer[2]
+                homepage = by_offer[3]
+                self.assertEqual(homepage["op"], "/")
+                self.assertLess(stalled["started_epoch"], homepage["started_epoch"])
+                self.assertLess(homepage["finished_epoch"], stalled["finished_epoch"])
+                self.assertLessEqual(stalled["finished_epoch"], by_offer[4]["started_epoch"])
+                self.assertIn("http_to_headers_ms", homepage)
+                self.assertIn("http_body_ms", homepage)
+            finally:
+                server.shutdown()
+
     def test_workers_are_warmed_before_scheduled_arrivals(self):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -73,7 +111,7 @@ class StallTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(SCRIPT), "--base-url", f"http://127.0.0.1:{server.server_port}", "--accounts", str(accounts), "--output", str(output), "--duration-seconds", "1", "--concurrency", "2", "--rate-matched", "--offered-rps", "4", "--request-deadline-seconds", "2", "--drain-deadline-seconds", "3"], capture_output=True, text=True, timeout=6)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 report = json.loads(result.stdout)
-                self.assertEqual(report["rate_matched"]["warmup_workers"], 2)
+                self.assertEqual(report["rate_matched"]["warmup_workers"], 4)
                 self.assertLessEqual(report["rate_matched"]["warmup_finished_epoch"], report["started_epoch"])
                 self.assertEqual(report["rate_matched"]["offered_total"], 4)
                 self.assertEqual(report["rate_matched"]["completed_total"], 4)

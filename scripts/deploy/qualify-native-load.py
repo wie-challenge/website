@@ -240,6 +240,7 @@ def main() -> int:
             for index in assistant_indices:
                 assistant_sessions.append(dict(user_sessions[index]) if index < len(user_sessions) else authenticate(index))
 
+        public_queue: queue.Queue = queue.Queue(maxsize=args.queue_capacity)
         user_queue: queue.Queue = queue.Queue(maxsize=args.queue_capacity)
         assistant_queue: queue.Queue = queue.Queue(maxsize=args.queue_capacity)
         session_locks = [threading.Lock() for _ in user_sessions]
@@ -252,7 +253,7 @@ def main() -> int:
         # Tracks every accepted offer, including work currently inside a socket
         # call. The shutdown path settles the ledger before exiting.
         pending: dict[tuple[str, int], dict] = {}
-        worker_count = len(user_sessions) + len(assistant_sessions)
+        worker_count = 2 * len(user_sessions) + len(assistant_sessions)
         warmup = threading.Barrier(worker_count + 1)
         warmup_errors: list[str] = []
 
@@ -285,8 +286,8 @@ def main() -> int:
                     opener = urllib.request.build_opener()
                     try:
                         deadline = offer_monotonic + args.request_deadline_seconds
-                        lock = assistant_locks[user_index] if assistant else session_locks[user_index]
-                        acquired = False
+                        lock = None if path == "/" else assistant_locks[user_index] if assistant else session_locks[user_index]
+                        acquired = lock is None
                         while not acquired:
                             if stop.is_set():
                                 raise InterruptedError("request cancelled while waiting for actor")
@@ -297,7 +298,8 @@ def main() -> int:
                         try:
                             row = request(opener, "POST" if assistant else "GET", path, body, headers, deadline)
                         finally:
-                            lock.release()
+                            if lock is not None:
+                                lock.release()
                     except Exception as exc:
                         now = time.time()
                         row = {"op": path, "status": 0, "started_epoch": now, "started_monotonic": time.monotonic(), "finished_epoch": now, "finished_monotonic": time.monotonic(), "latency_ms": 0, "first_token_ms": None, "ndjson_events": [], "assistant_text": "", "request_ids": [], "set_cookies": [], "response_json": None, "api_error_code": None, "error": type(exc).__name__}
@@ -319,8 +321,9 @@ def main() -> int:
                     work_queue.task_done()
 
         user_threads = [threading.Thread(target=worker, args=(user_queue, False), daemon=True) for _ in range(args.concurrency)]
+        public_threads = [threading.Thread(target=worker, args=(public_queue, False), daemon=True) for _ in user_sessions]
         assistant_threads = [threading.Thread(target=worker, args=(assistant_queue, True), daemon=True) for _ in assistant_sessions]
-        for thread in user_threads + assistant_threads:
+        for thread in user_threads + public_threads + assistant_threads:
             thread.start()
         try:
             warmup.wait(timeout=args.request_deadline_seconds + 2)
@@ -352,19 +355,19 @@ def main() -> int:
                 path_index = (seq // len(user_sessions)) % 3
                 session = user_sessions[user_index]
                 path = ("/", "/api/v1/me", "/api/v1/me/responsibilities")[path_index]
-                headers = {"Cookie": session["cookie"]}
+                headers = {} if path == "/" else {"Cookie": session["cookie"]}
                 task = (session, path, None, headers, user_index, started_epoch + seq / user_rate, seq, due)
                 with metrics_lock:
                     counters["user_offered"] += 1
                     with guard:
                         partial.write(json.dumps({"event": "offered", "kind": "user", "offer_sequence": seq, "offer_epoch": task[5], "user_index": user_index, "op": path}, sort_keys=True) + "\n")
                     try:
-                        user_queue.put_nowait(task)
+                        (public_queue if path == "/" else user_queue).put_nowait(task)
                         counters["user_accepted"] += 1
                         pending[("user", seq)] = {"kind": "user", "offer_sequence": seq, "offer_epoch": task[5], "user_index": user_index, "op": path}
                         with guard:
                             partial.write(json.dumps({"event": "accepted", **pending[("user", seq)]}, sort_keys=True) + "\n")
-                        counters["user_queue_peak"] = max(counters["user_queue_peak"], user_queue.qsize())
+                        counters["user_queue_peak"] = max(counters["user_queue_peak"], user_queue.qsize() + public_queue.qsize())
                     except queue.Full:
                         counters["user_dropped"] += 1
                         with guard:
@@ -417,10 +420,10 @@ def main() -> int:
         drain_deadline = time.monotonic() + args.drain_deadline_seconds
         cleanup_reserve = min(1.0, args.drain_deadline_seconds / 2)
         work_deadline = drain_deadline - cleanup_reserve
-        while (user_queue.unfinished_tasks or assistant_queue.unfinished_tasks) and time.monotonic() < work_deadline and not stop.is_set():
+        while (public_queue.unfinished_tasks or user_queue.unfinished_tasks or assistant_queue.unfinished_tasks) and time.monotonic() < work_deadline and not stop.is_set():
             time.sleep(min(0.05, max(0, work_deadline - time.monotonic())))
         with metrics_lock:
-            incomplete = bool(user_queue.unfinished_tasks or assistant_queue.unfinished_tasks or pending)
+            incomplete = bool(public_queue.unfinished_tasks or user_queue.unfinished_tasks or assistant_queue.unfinished_tasks or pending)
         if incomplete:
             stop.set()
             with children_lock:
@@ -445,23 +448,25 @@ def main() -> int:
                     partial.flush()
                     cancelled_rows = sum(row.get("event") == "cancelled" for row in rows)
                     failed = sum(row.get("event") != "cancelled" and (bool(row.get("error")) or not 200 <= row.get("status", 0) < 400 or row.get("assistant_complete") is False) for row in rows)
-                    write_status(json.dumps({"state": "incomplete", "reason": "drain_deadline_or_cancellation", "offered_total": counters["user_offered"] + counters["assistant_offered"], "accepted_total": counters["user_accepted"] + counters["assistant_accepted"], "dropped_total": counters["user_dropped"] + counters["assistant_dropped"], "completed_total": len(rows) - cancelled_rows, "failed_total": failed, "cancelled_total": len(cancelled) + cancelled_rows, "user_unfinished": user_queue.unfinished_tasks, "assistant_unfinished": assistant_queue.unfinished_tasks, **counters}) + "\n")
+                    write_status(json.dumps({"state": "incomplete", "reason": "drain_deadline_or_cancellation", "offered_total": counters["user_offered"] + counters["assistant_offered"], "accepted_total": counters["user_accepted"] + counters["assistant_accepted"], "dropped_total": counters["user_dropped"] + counters["assistant_dropped"], "completed_total": len(rows) - cancelled_rows, "failed_total": failed, "cancelled_total": len(cancelled) + cancelled_rows, "user_unfinished": user_queue.unfinished_tasks + public_queue.unfinished_tasks, "assistant_unfinished": assistant_queue.unfinished_tasks, **counters}) + "\n")
             # Wake idle workers and discard already-accounted queued tasks.
-            for work_queue in (user_queue, assistant_queue):
+            for work_queue in (public_queue, user_queue, assistant_queue):
                 while True:
                     try:
                         work_queue.get_nowait()
                         work_queue.task_done()
                     except queue.Empty:
                         break
-            for thread in user_threads + assistant_threads:
+            for thread in user_threads + public_threads + assistant_threads:
                 thread.join(timeout=max(0, drain_deadline - time.monotonic()))
             raise RuntimeError("workload queue did not drain before deadline; partial evidence retained")
         for _ in user_threads:
             user_queue.put(None)
+        for _ in public_threads:
+            public_queue.put(None)
         for _ in assistant_threads:
             assistant_queue.put(None)
-        for thread in user_threads + assistant_threads:
+        for thread in user_threads + public_threads + assistant_threads:
             thread.join(timeout=10)
         finished_epoch = time.time()
         cancelled_rows = sum(row.get("event") == "cancelled" for row in rows)

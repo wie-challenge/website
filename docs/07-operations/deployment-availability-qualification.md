@@ -67,15 +67,28 @@ maintenance cutover with a readiness-preserving edge response. None is qualified
 Use one disposable Ubuntu 24.04 guest with 2 vCPU and 3,936 MiB RAM, the same database
 snapshot, request mix/rate, backup operation, load duration, and warmup for all scenarios.
 Collect five trials each for steady website, steady website plus assistant load, deployment
-and backup without assistant load, and deployment/backup plus assistant load. Preserve the
+and backup without assistant load, and deployment/backup plus assistant load. Restore the
+same pinned synthetic PostgreSQL fixture before every comparable trial. Preserve the
 original zero-failed-readiness, zero-OOM, zero-failed-PostgreSQL-probe, verified-backup/
 restore, and website-p95-within-10%-of-matched-baseline gates. Do not average away a failed
 trial.
+
+For the current synthetic navigation mix, keep scheduled request arrivals and the six test
+actors fixed. Public homepage requests use a separate bounded queue and carry no actor cookie;
+they do not acquire an authenticated actor lock. Authenticated endpoints and assistant
+requests retain per-actor serialization. Do not change offered rate, routes, deadlines, or
+accounting to improve a latency result. Record scheduled-arrival-to-completion latency,
+driver queue wait, HTTP time to response headers, HTTP body time, and per-route p50/p95/p99.
+Keep scheduled-arrival-to-completion latency as the acceptance metric.
 
 Each trial must include website p50/p95/p99, readiness failures and exact cutover duration,
 stream completions/interruption, PostgreSQL latency/connections, CPU, memory and I/O
 pressure, queue depth/oldest age, broker/worker usage, backup and isolated restore result.
 Report the assistant increment against the matching deployment-and-backup control.
+
+The five-second 25 ms cutover number is an exploratory diagnostic only. It does not replace
+the 10% full-window p95 gate or retroactively qualify a trial. Report aligned five-second
+route distributions separately and retain the raw request rows and phase telemetry.
 
 Fault injection must cover API/web startup and readiness, invalid Nginx config, process
 interruption at every persisted phase, long-running streams, worker singleton ownership,

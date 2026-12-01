@@ -20,6 +20,8 @@ def perform(spec: dict) -> dict:
     req = urllib.request.Request(spec["url"], data=data, method=spec["method"], headers=spec["headers"])
     try:
         with urllib.request.urlopen(req, timeout=spec["timeout"]) as response:
+            headers_received = time.monotonic()
+            result["http_to_headers_ms"] = round((headers_received - started) * 1000, 2)
             result["status"] = response.status
             result["set_cookies"] = [v.split(";", 1)[0] for v in response.headers.get_all("Set-Cookie", [])]
             if spec["assistant"]:
@@ -49,6 +51,7 @@ def perform(spec: dict) -> dict:
                         result["response_json"] = json.loads(payload)
                     except (ValueError, UnicodeDecodeError):
                         pass
+            result["http_body_ms"] = round((time.monotonic() - headers_received) * 1000, 2)
     except urllib.error.HTTPError as exc:
         result["status"] = exc.code
         result["error"] = f"HTTP_{exc.code}"
