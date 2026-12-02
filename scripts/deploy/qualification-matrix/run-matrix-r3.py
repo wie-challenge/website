@@ -14,6 +14,7 @@ E = Path(__file__).resolve().parent
 Q = E.parent
 ROOT = Q.parent
 REPO = ROOT / ".worktrees/nasj-deployment-availability"
+QUALIFICATION_REPO = ROOT / ".worktrees/nasj-integrated-dec01"
 GUEST = "ubuntu@127.0.0.1"
 OPTIONS = ["-i", str(Q / "guest-v2/admin"), "-o", f"UserKnownHostsFile={Q}/guest-v2/known_hosts",
            "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes"]
@@ -24,7 +25,10 @@ GLOCK = "/run/nasj-bluegreen/qualification.lock"
 INPUTS = f"{STATE}/qualification-runs/inputs"
 BACKUP = f"{STATE}/neon-batched-experiment"
 BASE = "873c90a456f67da559a178a67222be123764de49"
-RUNTIME_REVISION = "c4d282e37df13357b88993b06c9bbfe2aac06f36"
+AVAILABILITY_REVISION = subprocess.check_output(
+    ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip()
+QUALIFICATION_REVISION = subprocess.check_output(
+    ["git", "-C", str(QUALIFICATION_REPO), "rev-parse", "HEAD"], text=True).strip()
 SNAPSHOT_BASELINE_RELEASES = {
     "0380a5dc37b9712da82df47f1c68c53c5e18100f": "da04101d6d58cebf50bb36f8141c810ca525fb32c991bd05d852a8a79ba47267",
     "2f5db655c28d65a07ce3afa08b4c8ba0f5dc4d1d": "faaf8b68e4ffe8b73890de05e38201480b7bfd45ed179c96a34d7f593cff03c2",
@@ -245,7 +249,7 @@ def run(resume=False):
             archive = base_remote
 
         manifest = {**template, **helper_pins,
-            "run_id": run_id, "controller_revision": RUNTIME_REVISION,
+            "run_id": run_id, "controller_revision": AVAILABILITY_REVISION,
             "controller_script_path": controller_path, "controller_script_sha256": sha(OVERLAY),
             "candidate_release": identity, "candidate_release_path": archive,
             "candidate_release_sha256": digest, "local_candidate_archive": str((directory / "release.tar.gz").relative_to(E)),
@@ -439,7 +443,7 @@ def run(resume=False):
                 "steady-noassistant", "steady-assistant",
                 "deploy-backup-noassistant", "deployment-backup-assistant"))
         summary = {
-            "qualification_commit": RUNTIME_REVISION,
+            "qualification_commit": QUALIFICATION_REVISION,
             "measurement_duration_seconds": 300,
             "offered_user_requests_per_second": 36,
             "new_trials": completed,
