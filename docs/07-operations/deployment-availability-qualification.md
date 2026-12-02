@@ -1,12 +1,13 @@
 # Deployment availability correction qualification
 
-Status: **disposable executable prototype implemented and initially exercised; not qualified for production or AI-P2**. See [AI-P2.1 executable prototype evidence](ai-p2.1-executable-prototype-evidence.md).
+Status: **synthetic AI-P2 capacity matrix verified; production installation of this disposable prototype remains unqualified**. See [AI-P2.1 executable prototype evidence](ai-p2.1-executable-prototype-evidence.md) for earlier fault results.
 
 This workstream is separate from website PR #270 and AI backend PR #3. The production
 `scripts/deploy/deploy.sh`, D5 artifact/attestation verification, release authorization,
-migration approval, backup hook, and automatic CD remain unchanged. Do not activate this
-prototype in production until it has independent review and the complete disposable
-acceptance matrix passes.
+migration approval, backup hook, and automatic CD remain unchanged. The matrix pass does
+not qualify this staging-only prototype for production installation. Do not install it on
+FelCloud; require independent review, production-specific design and completion of the
+remaining stream and worker-handover safety checks first.
 
 ## Root cause
 
@@ -48,16 +49,20 @@ authorization and fresh backup gates.
 
 The executable prototype uses one-shot recovery on boot, regenerates volatile slot
 environment files from retained immutable releases, and keeps old API/web units until old
-Nginx worker PIDs exit or the bounded drain deadline expires. The prototype was exercised
-with packaged NASJ releases. It did not include an application SSE endpoint or a long-running
-stream in this initial phase, so streaming completion remains unqualified.
+Nginx worker PIDs exit or the bounded drain deadline expires. The final AI-P2 matrix
+completed all 150 assistant streams in each accepted assistant deployment/backup trial.
+Rollback evidence also contains one stream that crossed a route switch and finished. It does
+not establish a distribution of long-stream drain times or behavior at the 30-second boundary;
+those production-relevant limits remain open.
 
 ## Capacity decision
 
 Do not infer that two simultaneous application releases fit FelCloud from the initial
-2-vCPU, 3,936-MiB trial. The executable prototype measured dual-release cgroup peaks, but
-only one matched steady baseline and a small number of cutover/fault runs exist; there is no
-five-trial distribution or AI workload. The AI-P2 gate therefore remains failed.
+2-vCPU, 3,936-MiB trial. That initial campaign had one matched baseline and only a small
+number of cutover/fault runs. The final synthetic matrix later established its pinned
+candidate's capacity gates, but does not establish production capacity or fault tolerance.
+See the final dated status below; do not generalize it to another artifact, database, host,
+provider, or workload.
 If measured overlap exceeds the safety reserve, evaluate serial prewarming of static web
 assets, deferring the worker restart until after route verification, or a short bounded
 maintenance cutover with a readiness-preserving edge response. None is qualified here.
@@ -101,5 +106,42 @@ branch; it does not replace guest qualification.
 
 AI provisioning remains synthetic only. Keep `ASSISTANT_LIVE_ENABLED=false`, keep
 `INFRA_WORKFLOW_ENABLED` unset, leave D6 unmerged, and do not provision RabbitMQ in
-production or choose an inference provider. AI-P2 approval still requires the repeated
-capacity qualification. Do not mix deployment helpers into PR #270 or PR #3.
+production or choose an inference provider. The synthetic AI-P2 capacity matrix is verified;
+production approval remains separate and pending. Do not mix deployment helpers into PR #270
+or PR #3.
+
+## Final synthetic matrix status — 2026-12-02
+
+The accepted matrix has exactly five unique passing runs in each scenario: steady without
+assistant, steady with assistant, deployment/backup without assistant, and deployment/backup
+with assistant. Raw evidence was reconciled by run ID so the steady-assistant replicate used
+as a matched control is counted once. All 20 accepted runs account for 10,800/10,800 requests
+at 36 requests/s over 300 seconds, with zero errors, drops, cancellations, API/web readiness
+failures or PostgreSQL probe failures. Each of the five assistant deployment/backup runs
+completed 150/150 streams. All ten deployment/backup runs have matching, independently
+verified release-bound off-host receipts and pass the matched website p95 limit of 10%.
+
+The final no-assistant replicate 3 retry measured 10.71 ms website p95 against its 11.03 ms
+matched control (−2.90%); its matching off-host backup lifecycle took 20 seconds. Two prior
+attempts failed the p95 gate under documented host CPU steal and remain recorded as failures.
+The 300-second method and 10% limit were unchanged.
+
+The final integration used website candidate source
+`873c90a456f67da559a178a67222be123764de49`, AI backend
+`cf5210ffb35573ae0b72f419e72ac6c1ab699311`, controller branch revision
+`89f566881874d8981039da872ef01020531b1a2b`, and workload-driver SHA-256
+`cd6012c77986ec0e94a57b1b5c6f3840e1eebe4ff6264d34c2b4e459712eef5a`. Validation-only
+PR #286 head `9b727cec3480f5c2ce45cb1995e09afc947e5adc` passed hosted CI run
+`46903691177`; release and deploy jobs were skipped. Raw matrix files and per-trial receipts
+remain in the private qualification evidence directory.
+
+This closes the synthetic AI-P2 capacity matrix, not production authorization. Migration
+approval rejection and the approved synthetic migration with its matching backup receipt
+were exercised, as were independent restore and rollback gates. Earlier disposable evidence
+covers boot recovery, readiness failure, invalid Nginx configuration, replay rejection and
+lock behavior. Remaining production gates include broader long-stream rollback-boundary
+coverage, a singleton worker handover with an in-flight job, production-specific fault
+review, and a green standalone CI run for PR #284. Its recorded audit failure is the critical
+`cross-spawn` advisory still present on its base branch; the separate remediation is PR #285
+at `873c90a456f67da559a178a67222be123764de49`. Keep the PRs independent and keep PR #286
+validation-only.
