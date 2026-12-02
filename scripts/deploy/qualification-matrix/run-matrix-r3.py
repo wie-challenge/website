@@ -437,7 +437,8 @@ def run(resume=False):
                 "complete": True,
                 "retained_300_second_control": True,
             })
-        all_trials = retained + completed
+        retained_ids = {row["run_id"] for row in retained}
+        all_trials = retained + [row for row in completed if row["run_id"] not in retained_ids]
         counts = {}
         for row in all_trials:
             scenario = row["scenario"]
