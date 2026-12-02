@@ -64,6 +64,27 @@ def release_ok(path, sha, digest, owner_uid=0):
     if manifest.get("sha") != sha or actual != digest: raise AdapterError("candidate release identity/digest mismatch")
     return manifest
 
+def nginx_workers(pid_file, run_cmd=run):
+    try: master=int(Path(pid_file).read_text().strip())
+    except (OSError,ValueError) as e: raise AdapterError("cannot identify nginx master generation") from e
+    p=run_cmd(["ps","-o","pid=","--ppid",str(master)],check=False)
+    return {int(x) for x in p.stdout.split() if x.isdigit()}
+
+def drain_workers(pids, seconds, run_cmd=run, sleep=time.sleep):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        alive={p for p in pids if Path(f"/proc/{p}").exists()}
+        if not alive: return {"expired":False,"remaining":[]}
+        sleep(min(.2,max(0,deadline-time.monotonic())))
+    return {"expired":True,"remaining":sorted(p for p in pids if Path(f"/proc/{p}").exists())}
+
+def wait_inactive(unit, timeout, run_cmd=run):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        if run_cmd(["systemctl","is-active","--quiet",unit],check=False).returncode != 0: return
+        time.sleep(.2)
+    raise AdapterError(f"worker shutdown timed out: {unit}")
+
 def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow_completion=False):
     try: fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as e: raise AdapterError("D5 lock descriptor is not held") from e
@@ -76,7 +97,7 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
     rel = Path(candidate)
     if rel.parent.resolve() != root or rel.name != sha or not SHA.fullmatch(sha) or not DIGEST.fullmatch(digest):
         raise AdapterError("candidate path is outside immutable release root")
-    release_ok(rel, sha, digest,owner_uid)
+    manifest=release_ok(rel, sha, digest,owner_uid)
     routes = Path(config["routes_dir"]); active_link = Path(config["active_route"])
     if active_link.is_symlink():
         current = active_link.resolve()
@@ -90,7 +111,7 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
     for kind in ("api", "web"):
         env = f"RUNTIME_ENV={config['runtime_env']}\nRELEASE_PATH={candidate}\n{kind.upper()}_PORT={ports[kind]}\n"
         atomic(envdir / f"{kind}-{slot}.env", env.encode())
-    switched = False
+    switched = False; worker_old=config.get("legacy_worker_unit","nasj-worker.service"); worker_new=f"nasj-worker@{slot}.service"
     old_route = active_link.resolve() if active_link.exists() else None
     route_file = routes / f"routes.{slot}.conf"
     route_file.write_text(f"upstream nasj_api {{ server 127.0.0.1:{ports['api']}; }}\nupstream nasj_web {{ server 127.0.0.1:{ports['web']}; }}\n")
@@ -106,15 +127,35 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
             if a.returncode==0 and w.returncode==0: break
             time.sleep(.25)
         else: raise AdapterError("candidate private readiness timed out")
+        old_workers=nginx_workers(config.get("nginx_pid_file","/run/nginx.pid"),run_cmd)
         record_phase(pending, old, candidate, fields, "route_validation")
         run_cmd([config["nginx_bin"],"-t","-c",config["nginx_config"]])
+        record_phase(pending, old, candidate, fields, "route_switching")
         tmp=routes / f".routes.active.{os.getpid()}"
         tmp.symlink_to(route_file)
         os.replace(tmp,active_link); switched=True
         record_phase(pending, old, candidate, fields, "traffic_switched")
         run_cmd(["systemctl","reload",config.get("nginx_unit","nginx.service")])
+        drain=drain_workers(old_workers,int(config.get("drain_timeout",30)),run_cmd)
+        fields["drain_expired"]="true" if drain["expired"] else "false"
+        fields["drain_remaining"]=json.dumps(drain["remaining"],separators=(",",":"))
+        record_phase(pending,old,candidate,fields,"drain_complete" if not drain["expired"] else "drain_expired")
+        if drain["expired"]: raise AdapterError("old nginx generation drain expired; old slot retained")
+        old_manifest=json.loads((Path(old)/".release.json").read_text())
+        if not manifest.get("worker_protocol") or manifest.get("worker_protocol") != old_manifest.get("worker_protocol"):
+            raise AdapterError("worker protocol compatibility is unproven")
+        record_phase(pending,old,candidate,fields,"worker_stopping")
+        run_cmd(["systemctl","stop",worker_old]); wait_inactive(worker_old,int(config.get("worker_stop_timeout",30)),run_cmd)
+        record_phase(pending,old,candidate,fields,"worker_stopped")
+        run_cmd(["systemctl","start",worker_new])
+        if run_cmd(["systemctl","is-active","--quiet",worker_new],check=False).returncode:
+            raise AdapterError("candidate singleton worker did not become active")
+        record_phase(pending,old,candidate,fields,"worker_handover_complete")
+        record_phase(pending,old,candidate,fields,"old_slot_retiring")
+        run_cmd(["systemctl","stop",f"nasj-api@{active_slot}.service",f"nasj-web@{active_slot}.service"])
+        record_phase(pending,old,candidate,fields,"activation_complete")
         if not allow_completion or config.get("p4_complete") is not True:
-            raise AdapterError("P4 incomplete: D5 blue-green success is disabled")
+            raise AdapterError("P4 completion is not enabled by the installed D5 package")
         return slot
     except Exception:
         if switched:
@@ -123,6 +164,8 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
                 run_cmd([config["nginx_bin"],"-t","-c",config["nginx_config"]])
                 run_cmd(["systemctl","reload",config.get("nginx_unit","nginx.service")])
             record_phase(pending,old,candidate,fields,"adapter_rolled_back")
+        run_cmd(["systemctl","stop",worker_new],check=False)
+        run_cmd(["systemctl","start",worker_old],check=False)
         run_cmd(["systemctl","stop",f"nasj-api@{slot}.service",f"nasj-web@{slot}.service"],check=False)
         raise
 
