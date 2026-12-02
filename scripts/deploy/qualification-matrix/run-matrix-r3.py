@@ -135,7 +135,7 @@ def run(resume=False):
             and all(receipt["elapsed_seconds"] <= 270 for receipt in repeats),
             "three off-host lifecycles with 300-second headroom are required")
     controls = verify_controls()
-    candidates = [read_candidate(E / f"matrix-r3-candidate-{n:02}") for n in range(1, 11)]
+    candidates = [read_candidate(E / f"matrix-r3-candidate-{n:02}") for n in range(1, 13)]
     require(len({entry[0] for entry in candidates}) == len(candidates), "candidate identity collision")
     prior = [read_candidate(E / f"matrix-fresh-diagnostic-{n:02}") for n in (1, 2)]
     base_artifact = E / "approved-dependency-release/release.tar.gz"
@@ -237,7 +237,7 @@ def run(resume=False):
         run_id = f"qual-4998050f-m20r3-{label}"
         if deployment:
             identity, digest, directory = candidate
-            stage_dir = f"{shared}/{replicate:02}-{int(assistant)}"
+            stage_dir = f"{shared}/{replicate:02}-{int(assistant)}-{identity[:8]}"
             remote("mkdir", "-m", "700", stage_dir)
             for filename in ("release.tar.gz", "qualification-receipt.json"):
                 copy(directory / filename, f"{stage_dir}/{filename}")
@@ -401,18 +401,25 @@ def run(resume=False):
             retained = prior[:]
             # The diagnostic left the first release active. The second becomes retireable after the first cutover.
             retained.reverse()
+        candidate_plan = [
+            (candidate, index // 2 + 1, bool(index % 2),
+             "combined-assistant" if index % 2 else "deploy-backup-noassistant")
+            for index, candidate in enumerate(candidates[:10])
+        ]
+        candidate_plan.extend((
+            (candidates[10], 1, True, "combined-assistant-retry"),
+            (candidates[11], 2, True, "combined-assistant-retry"),
+        ))
         attempted = {load(path)["candidate_release"] for path in E.glob("qual-4998050f-m20r3-*.manifest.json")}
-        for index, candidate in enumerate(candidates):
+        for candidate, replicate, assistant, scenario in candidate_plan:
             if candidate[0] in attempted:
                 continue
-            replicate = index // 2 + 1
-            assistant = bool(index % 2)
-            scenario = "combined-assistant" if assistant else "deploy-backup-noassistant"
-            measure(f"{scenario}-{replicate:02}", assistant, replicate, candidate)
+            label = f"{scenario}-{replicate:02}"
+            measure(label, assistant, replicate, candidate)
             old = retained.pop(0)
             remote("sudo", "flock", "-n", GLOCK, "python3", f"{shared}/retire.py", *old[:2])
             retained.append(candidate)
-            if not load(E / "trials" / f"qual-4998050f-m20r3-{scenario}-{replicate:02}" / "operation.json")["complete"]:
+            if not load(E / "trials" / f"qual-4998050f-m20r3-{label}" / "operation.json")["complete"]:
                 retained.reverse()
         retained = []
         for (assistant, replicate), run_id in sorted(controls.items()):
