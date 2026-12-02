@@ -106,6 +106,40 @@ worker_ready() (
   runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
     "$CURRENT_LINK/apps/api/dist/jobs/main.js" --status >"$log.worker" 2>&1
 )
+
+# Activation is deliberately downstream of D5 authorization, artifact digest,
+# provenance/replay, schema, migration and backup gates. Adapters receive the
+# already-locked D5 transaction context; they must not acquire another lock or
+# create another authoritative pending/current record.
+activation_strategy=${ACTIVATION_STRATEGY:-native}
+activate_release() {
+  case "$activation_strategy" in
+    native)
+      systemctl stop nasj-worker.service
+      switch_to "$release"
+      systemctl restart nasj-api.service nasj-web.service
+      ready
+      systemctl start nasj-worker.service
+      worker_ready
+      ;;
+    blue-green)
+      local adapter=/usr/local/libexec/nasj-bluegreen-activate
+      [[ -f $adapter && ! -L $adapter && $(stat -c '%u:%g:%a' "$adapter") == 0:0:755 ]] || {
+        echo 'BLUE_GREEN_ADAPTER_UNAVAILABLE' >&2
+        return 1
+      }
+      # fd 9 is D5's exclusive deployment lock. D5's pending record already
+      # exists and is durable before this call. The adapter may only update
+      # slot/routing state; D5 finalizes current/previous after it succeeds.
+      NASJ_D5_LOCK_FD=9 NASJ_D5_PENDING="$pending" \
+        "$adapter" activate "$old_target" "$release" "$sha" "$digest" 9
+      ;;
+    *)
+      echo "INVALID_ACTIVATION_STRATEGY: $activation_strategy" >&2
+      return 2
+      ;;
+  esac
+}
 finish() {
   local status=$?
   trap - EXIT
@@ -218,16 +252,12 @@ fi
 if [[ $mode == --attested ]]; then
   "$verifier" --main-head "$sha"
 fi
-printf '%s\n%s\n' "$old_target" "$release" > "$pending.tmp"
+printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=activating\n' \
+  "$old_target" "$release" "$activation_strategy" "$sha" "$digest" > "$pending.tmp"
 mv -T "$pending.tmp" "$pending"
 sync -f "$state_dir"
 switched=true
-systemctl stop nasj-worker.service
-switch_to "$release"
-systemctl restart nasj-api.service nasj-web.service
-ready
-systemctl start nasj-worker.service
-worker_ready
+activate_release
 printf '%s\n' "$old_target" > "$state_dir/previous.tmp"
 mv "$state_dir/previous.tmp" "$state_dir/previous"
 printf '%s %s\n' "$sha" "$digest" > "$state_dir/current.tmp"

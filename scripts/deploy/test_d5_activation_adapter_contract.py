@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Regression checks for D5's activation-strategy seam and trust ordering."""
+
+from pathlib import Path
+import re
+
+
+script = Path(__file__).with_name("deploy.sh").read_text()
+
+assert 'activation_strategy=${ACTIVATION_STRATEGY:-native}' in script
+assert re.search(r"native\)\s+systemctl stop nasj-worker\.service\s+switch_to \"\$release\"", script)
+assert 'adapter=/usr/local/libexec/nasj-bluegreen-activate' in script
+assert '$(stat -c \'%u:%g:%a\' "$adapter") == 0:0:755' in script
+assert 'NASJ_D5_LOCK_FD=9 NASJ_D5_PENDING="$pending"' in script
+assert '"$adapter" activate "$old_target" "$release" "$sha" "$digest" 9' in script
+
+lock = script.index('flock -w 900 9')
+auth = script.index('"$verifier" "$incoming" "$sha" "$digest"')
+durable_pending = script.index('mv -T "$pending.tmp" "$pending"')
+adapter = script.index('activate_release\n', durable_pending)
+assert lock < auth < durable_pending < adapter
+
+# Both strategies remain inside the existing EXIT recovery trap. The existing
+# native rollback steps are retained and adapter errors are not ignored.
+finish = script[script.index('finish() {'):script.index('trap finish EXIT')]
+assert 'if [[ "$switched" == true ]]' in finish
+assert 'switch_to "$old_target"' in finish
+assert 'ROLLBACK_FAILED: operator intervention required' in finish
+assert '\nactivate_release\n' in script
+
+print("PASS D5 activation adapter contract")
