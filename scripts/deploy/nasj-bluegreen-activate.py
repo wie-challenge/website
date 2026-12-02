@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""D5 activation adapter P3. D5 retains authorization, lock, pending and final state."""
+from __future__ import annotations
+import fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time
+from pathlib import Path
+
+SHA = re.compile(r"^[0-9a-f]{40}$")
+DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+class AdapterError(RuntimeError): pass
+
+def run(argv, *, timeout=15, check=True):
+    p = subprocess.run(argv, text=True, capture_output=True, timeout=timeout)
+    if check and p.returncode:
+        raise AdapterError(f"{argv[0]} failed ({p.returncode}): {(p.stderr or p.stdout).strip()[-300:]}")
+    return p
+
+def atomic(path: Path, data: bytes, mode=0o600):
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data); f.flush(); os.fsync(f.fileno())
+        os.replace(name, path)
+        d = os.open(path.parent, os.O_DIRECTORY)
+        try: os.fsync(d)
+        finally: os.close(d)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+def load_config(path):
+    st = path.lstat()
+    if path.is_symlink() or st.st_uid != 0 or st.st_mode & 0o077:
+        raise AdapterError("adapter config must be root-owned mode 0600")
+    c = json.loads(path.read_text())
+    required = ("release_root", "pending", "routes_dir", "active_route", "nginx_config", "nginx_bin", "ready_timeout", "drain_timeout", "runtime_env")
+    if any(not isinstance(c.get(k), str) or not c[k].startswith("/") for k in required if k not in ("ready_timeout", "drain_timeout")):
+        raise AdapterError("invalid adapter config")
+    return c
+
+def parse_pending(path, owner_uid=0):
+    st = path.lstat()
+    if path.is_symlink() or st.st_uid != owner_uid or st.st_mode & 0o022:
+        raise AdapterError("unsafe D5 pending transaction")
+    lines = path.read_text().splitlines()
+    if len(lines) < 6 or not lines[0].startswith("/") or not lines[1].startswith("/"):
+        raise AdapterError("invalid D5 pending transaction")
+    fields = dict(x.split("=", 1) for x in lines[2:] if "=" in x)
+    if fields.get("strategy") != "blue-green" or fields.get("phase") != "activating":
+        raise AdapterError("D5 transaction is not an authorized blue-green activation")
+    return lines[0], lines[1], fields
+
+def record_phase(pending: Path, old: str, candidate: str, fields: dict, phase: str):
+    fields["phase"] = phase
+    data = f"{old}\n{candidate}\n" + "".join(f"{k}={v}\n" for k,v in fields.items())
+    atomic(pending, data.encode())
+
+def release_ok(path, sha, digest, owner_uid=0):
+    if path.is_symlink() or not path.is_dir(): raise AdapterError("candidate release missing or symlinked")
+    st = path.stat()
+    if st.st_uid != owner_uid or st.st_mode & 0o022: raise AdapterError("candidate release ownership/mode is unsafe")
+    manifest = json.loads((path / ".release.json").read_text())
+    actual = (path / ".artifact-sha256").read_text().strip()
+    if manifest.get("sha") != sha or actual != digest: raise AdapterError("candidate release identity/digest mismatch")
+    return manifest
+
+def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow_completion=False):
+    try: fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e: raise AdapterError("D5 lock descriptor is not held") from e
+    pending = Path(config["pending"])
+    owner_uid=config.get("owner_uid",0)
+    tx_old, tx_candidate, fields = parse_pending(pending,owner_uid)
+    if tx_old != old or tx_candidate != candidate or fields.get("sha") != sha or fields.get("digest") != f"sha256:{digest}":
+        raise AdapterError("D5 pending transaction does not authorize candidate")
+    root = Path(config["release_root"]).resolve()
+    rel = Path(candidate)
+    if rel.parent.resolve() != root or rel.name != sha or not SHA.fullmatch(sha) or not DIGEST.fullmatch(digest):
+        raise AdapterError("candidate path is outside immutable release root")
+    release_ok(rel, sha, digest,owner_uid)
+    routes = Path(config["routes_dir"]); active_link = Path(config["active_route"])
+    if active_link.is_symlink():
+        current = active_link.resolve()
+        active_slot = "blue" if "blue" in current.name else "green"
+    else:
+        active_slot = config.get("initial_slot", "blue")
+    if active_slot not in ("blue", "green"): raise AdapterError("cannot determine active slot")
+    slot = "green" if active_slot == "blue" else "blue"
+    ports = config.get("ports", {"blue":{"api":3101,"web":3100},"green":{"api":3103,"web":3102}})[slot]
+    envdir = Path(config.get("slot_env_dir", "/run/nasj-bluegreen")); envdir.mkdir(parents=True, exist_ok=True)
+    for kind in ("api", "web"):
+        env = f"RUNTIME_ENV={config['runtime_env']}\nRELEASE_PATH={candidate}\n{kind.upper()}_PORT={ports[kind]}\n"
+        atomic(envdir / f"{kind}-{slot}.env", env.encode())
+    switched = False
+    old_route = active_link.resolve() if active_link.exists() else None
+    route_file = routes / f"routes.{slot}.conf"
+    route_file.write_text(f"upstream nasj_api {{ server 127.0.0.1:{ports['api']}; }}\nupstream nasj_web {{ server 127.0.0.1:{ports['web']}; }}\n")
+    os.chmod(route_file, 0o644)
+    try:
+        record_phase(pending, old, candidate, fields, "candidate_starting")
+        run_cmd(["systemctl","start",f"nasj-api@{slot}.service",f"nasj-web@{slot}.service"])
+        deadline=time.monotonic()+int(config.get("ready_timeout",45))
+        record_phase(pending, old, candidate, fields, "candidate_ready_check")
+        while time.monotonic()<deadline:
+            a=run_cmd(["curl","-fsS","--max-time","2",f"http://127.0.0.1:{ports['api']}/api/health/ready"],check=False)
+            w=run_cmd(["curl","-fsS","--max-time","2","-o","/dev/null",f"http://127.0.0.1:{ports['web']}/"],check=False)
+            if a.returncode==0 and w.returncode==0: break
+            time.sleep(.25)
+        else: raise AdapterError("candidate private readiness timed out")
+        record_phase(pending, old, candidate, fields, "route_validation")
+        run_cmd([config["nginx_bin"],"-t","-c",config["nginx_config"]])
+        tmp=routes / f".routes.active.{os.getpid()}"
+        tmp.symlink_to(route_file)
+        os.replace(tmp,active_link); switched=True
+        record_phase(pending, old, candidate, fields, "traffic_switched")
+        run_cmd(["systemctl","reload",config.get("nginx_unit","nginx.service")])
+        if not allow_completion or config.get("p4_complete") is not True:
+            raise AdapterError("P4 incomplete: D5 blue-green success is disabled")
+        return slot
+    except Exception:
+        if switched:
+            if old_route:
+                tmp=routes / f".routes.rollback.{os.getpid()}"; tmp.symlink_to(old_route); os.replace(tmp,active_link)
+                run_cmd([config["nginx_bin"],"-t","-c",config["nginx_config"]])
+                run_cmd(["systemctl","reload",config.get("nginx_unit","nginx.service")])
+            record_phase(pending,old,candidate,fields,"adapter_rolled_back")
+        run_cmd(["systemctl","stop",f"nasj-api@{slot}.service",f"nasj-web@{slot}.service"],check=False)
+        raise
+
+def main(argv):
+    if len(argv)!=7 or argv[1]!="activate": raise AdapterError("usage: adapter activate OLD CANDIDATE SHA DIGEST LOCK_FD")
+    _,_,old,candidate,sha,digest,fd=argv
+    c=load_config(Path("/etc/nasj/bluegreen/adapter.json"))
+    if os.geteuid()!=0: raise AdapterError("must run as root")
+    slot=activate(old,candidate,sha,digest,int(fd),c)
+    print(f"BLUE_GREEN_ACTIVATED slot={slot}")
+
+if __name__=="__main__":
+    try: main(sys.argv); raise SystemExit(0)
+    except (AdapterError,OSError,ValueError,KeyError,json.JSONDecodeError,subprocess.SubprocessError) as e:
+        print(f"BLUE_GREEN_FAILED: {e}",file=sys.stderr); raise SystemExit(1)
