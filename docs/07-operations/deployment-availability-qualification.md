@@ -145,3 +145,28 @@ review, and a green standalone CI run for PR #284. Its recorded audit failure is
 `cross-spawn` advisory still present on its base branch; the separate remediation is PR #285
 at `873c90a456f67da559a178a67222be123764de49`. Keep the PRs independent and keep PR #286
 validation-only.
+
+## P5.1 package files and installation boundary
+
+The production package draft is in `infrastructure/production/blue-green/`. Validate
+its file set without installing anything with:
+
+```bash
+infrastructure/production/blue-green/install.sh --check-package
+```
+
+The installer requires an existing D5 layout, its exclusive lock, no pending deployment
+or migration, active and previous release pointers, secure D5 directory modes, free
+slot ports, and storage/inode headroom. It installs root-owned adapter/configuration,
+slot unit templates and an inert Nginx example. It does not add the Nginx example to
+active `conf.d`, start or enable slot services, change the active route, enable recovery,
+or change strategy from `native`. The recovery guard remains disabled until P6 recovery
+qualification. `p4_complete=false` is a hard refusal to finalize adapter activation.
+
+Production installation is **not authorized**. P5.1 package completeness and simulated
+preflight are not actual-host installation evidence. P5.2 must provide verified atomic
+upgrade/rollback and system integration. P6 must exercise fresh install/repeat/upgrade,
+route and slot transitions, faults, reboot recovery, drain/deadline, worker handover,
+rollback and replay in a disposable production-equivalent guest. Do not enable
+`/etc/nasj/blue-green/recovery-enabled` or select `blue-green` before those gates pass
+and separate production approval is granted.

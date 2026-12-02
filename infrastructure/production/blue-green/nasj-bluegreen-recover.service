@@ -1,0 +1,10 @@
+[Unit]
+Description=NASJ blue-green recovery guard (disabled until recovery qualification)
+ConditionPathExists=/etc/nasj/blue-green/recovery-enabled
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/nasj-bluegreen-recovery-guard
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true

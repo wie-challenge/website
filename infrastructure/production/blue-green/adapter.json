@@ -1,0 +1,18 @@
+{
+  "release_root":"/srv/nasj-releases",
+  "pending":"/var/lib/nasj-deploy/pending",
+  "routes_dir":"/etc/nasj/blue-green/routes",
+  "active_route":"/etc/nasj/blue-green/routes.active.conf",
+  "nginx_config":"/etc/nginx/nginx.conf",
+  "nginx_bin":"/usr/sbin/nginx",
+  "nginx_pid_file":"/run/nginx.pid",
+  "nginx_unit":"nginx.service",
+  "runtime_env":"/etc/nasj/runtime.env",
+  "slot_env_dir":"/run/nasj-bluegreen",
+  "legacy_worker_unit":"nasj-worker.service",
+  "ready_timeout":45,
+  "drain_timeout":30,
+  "worker_stop_timeout":30,
+  "p4_complete":false,
+  "ports":{"blue":{"api":3101,"web":3100},"green":{"api":3103,"web":3102}}
+}
