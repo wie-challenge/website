@@ -142,3 +142,19 @@ gate. Qualify that change separately to D5, then repeat matched load and
 control trials. The loaded website p95 was about 66% above the steady
 baseline and below the one cutover control. These runs do not isolate an
 AI resource bottleneck or establish capacity for live inference.
+
+## Qualification status — 2026-12-02
+
+The later synthetic AI-P2 capacity matrix passed on its pinned workload. Its website
+candidate source was `873c90a456f67da559a178a67222be123764de49`, the AI backend was
+`cf5210ffb35573ae0b72f419e72ac6c1ab699311`, and the matrix contained five accepted
+deployment/backup assistant trials with 150/150 streams each. The separate website pilot
+branch for this document remains `40e22d8db183c2d447667fc05deb4f14e58acb0b`; its latest
+hosted CI run `45803640792` passed. The matrix source manifest does not identify that PR #270
+head, so do not treat the performance result as a browser-UI measurement of this branch.
+
+Synthetic capacity acceptance does not authorize a production rollout or live inference.
+Keep the ordinary-user guide fallback available and `ASSISTANT_LIVE_ENABLED=false`; production
+RabbitMQ and AI worker provisioning still require separate approvals and production-specific
+fault review. PR #270 remains open and draft, independent of AI backend PR #3, availability
+PR #284, security PR #285 and validation-only PR #286.
