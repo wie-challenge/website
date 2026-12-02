@@ -135,7 +135,7 @@ def run(resume=False):
             and all(receipt["elapsed_seconds"] <= 270 for receipt in repeats),
             "three off-host lifecycles with 300-second headroom are required")
     controls = verify_controls()
-    candidates = [read_candidate(E / f"matrix-r3-candidate-{n:02}") for n in range(1, 13)]
+    candidates = [read_candidate(E / f"matrix-r3-candidate-{n:02}") for n in range(1, 14)]
     require(len({entry[0] for entry in candidates}) == len(candidates), "candidate identity collision")
     prior = [read_candidate(E / f"matrix-fresh-diagnostic-{n:02}") for n in (1, 2)]
     base_artifact = E / "approved-dependency-release/release.tar.gz"
@@ -409,6 +409,7 @@ def run(resume=False):
         candidate_plan.extend((
             (candidates[10], 1, True, "combined-assistant-retry"),
             (candidates[11], 2, True, "combined-assistant-retry"),
+            (candidates[12], 3, True, "combined-assistant-retry"),
         ))
         attempted = {load(path)["candidate_release"] for path in E.glob("qual-4998050f-m20r3-*.manifest.json")}
         for candidate, replicate, assistant, scenario in candidate_plan:
