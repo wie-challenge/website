@@ -25,6 +25,10 @@ INPUTS = f"{STATE}/qualification-runs/inputs"
 BACKUP = f"{STATE}/neon-batched-experiment"
 BASE = "873c90a456f67da559a178a67222be123764de49"
 RUNTIME_REVISION = "c4d282e37df13357b88993b06c9bbfe2aac06f36"
+SNAPSHOT_BASELINE_RELEASES = {
+    "0380a5dc37b9712da82df47f1c68c53c5e18100f": "da04101d6d58cebf50bb36f8141c810ca525fb32c991bd05d852a8a79ba47267",
+    "2f5db655c28d65a07ce3afa08b4c8ba0f5dc4d1d": "faaf8b68e4ffe8b73890de05e38201480b7bfd45ed179c96a34d7f593cff03c2",
+}
 TRIAL_RUNNER = E / "matrix-r3-trial.py"
 OUT = E / "matrix-r3"
 OVERLAY = E / "matrix-r3-controller.py"
@@ -370,6 +374,15 @@ def run(resume=False):
             active_slot = state["active_slot"]
             inactive_slot = "green" if active_slot == "blue" else "blue"
             ids = {identity: entry for entry in prior + candidates for identity in (entry[0],)}
+            def current_release(identity):
+                if identity in ids:
+                    return ids[identity]
+                require(identity in SNAPSHOT_BASELINE_RELEASES,
+                        f"unrecognized release in resumed snapshot state: {identity}")
+                digest = remote("sudo", "cat", f"/srv/nasj-releases/{identity}/.artifact-sha256")
+                require(digest == SNAPSHOT_BASELINE_RELEASES[identity],
+                        f"snapshot baseline release digest changed: {identity}")
+                return identity, digest, E / "snapshot-baseline"
             live = {state["releases"][active_slot], state["releases"][inactive_slot]}
             used = {entry[0] for entry in prior}
             used.update(load(path)["candidate_release"] for path in E.glob("qual-4998050f-m20r3-*.manifest.json"))
@@ -378,7 +391,8 @@ def run(resume=False):
             for identity, digest, _ in prior + candidates:
                 if identity in used and identity not in live and identity in directories:
                     remote("sudo", "flock", "-n", GLOCK, "python3", f"{shared}/retire.py", identity, digest)
-            retained = [ids[state["releases"][inactive_slot]], ids[state["releases"][active_slot]]]
+            retained = [current_release(state["releases"][inactive_slot]),
+                        current_release(state["releases"][active_slot])]
         else:
             retained = prior[:]
             # The diagnostic left the first release active. The second becomes retireable after the first cutover.
