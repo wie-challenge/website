@@ -17,7 +17,7 @@ assert 'bluegreen_slot() {' in script
 assert 'bluegreen_ready() {' in script
 assert 'if [[ ${activation_strategy:-native} == blue-green ]]; then\n    bluegreen_ready' in script
 assert 'nasj-worker@blue.service' in script and 'nasj-worker@green.service' in script
-assert 'legacy_active == false && $blue_active != $green_active' in script
+assert 'legacy_active == false && $blue_active != "$green_active"' in script
 assert 'http://127.0.0.1:$api_port/api/health/ready' in script
 assert 'http://127.0.0.1:$web_port/' in script
 # Native remains the default and still uses its original service/port probes.
