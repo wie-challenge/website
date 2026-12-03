@@ -148,8 +148,13 @@ finish() {
     if [[ "$activation_strategy" == blue-green ]]; then
       # The blue-green adapter owns Nginx routing and slot services. A native
       # stop-start rollback here could disagree with the actual Nginx route.
-      # Keep D5's locked pending transaction intact for startup reconciliation.
-      echo 'BLUE_GREEN_RECOVERY_REQUIRED: D5 pending transaction retained'
+      # Preserve a transaction only when D5 created one. Authorization,
+      # provenance and replay failures happen before that durable boundary.
+      if [[ -e "$pending" ]]; then
+        echo 'BLUE_GREEN_RECOVERY_REQUIRED: D5 pending transaction retained'
+      else
+        echo 'BLUE_GREEN_RECOVERY_NOT_NEEDED: no D5 pending transaction'
+      fi
     elif [[ "$switched" == true ]]; then
       if systemctl stop nasj-worker.service && switch_to "$old_target" && \
          systemctl restart nasj-api.service nasj-web.service && ready && \

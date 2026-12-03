@@ -26,6 +26,8 @@ finish = script[script.index('finish() {'):script.index('trap finish EXIT')]
 assert 'if [[ "$switched" == true ]]' in finish
 assert 'if [[ "$activation_strategy" == blue-green ]]' in finish
 assert 'BLUE_GREEN_RECOVERY_REQUIRED: D5 pending transaction retained' in finish
+assert 'BLUE_GREEN_RECOVERY_NOT_NEEDED: no D5 pending transaction' in finish
+assert 'if [[ -e "$pending" ]]' in finish
 assert 'switch_to "$old_target"' in finish
 assert 'ROLLBACK_FAILED: operator intervention required' in finish
 assert '\nactivate_release\n' in script
