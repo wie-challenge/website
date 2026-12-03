@@ -153,6 +153,8 @@ def recover_installation(config: dict, cmd) -> str:
                 raise ValueError("installation journal contains an out-of-package path")
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise RecoveryError("installation journal is invalid; refusing package rollback") from exc
+    if transaction["phase"] in {"committed", "rolled_back"}:
+        return "clean"
     utility = config.get("package_transaction", "/usr/local/libexec/nasj-package-transaction.py")
     utility_path = Path(utility)
     if not utility_path.is_file() or utility_path.is_symlink():

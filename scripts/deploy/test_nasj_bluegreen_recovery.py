@@ -294,6 +294,9 @@ t.cleanup()
 # starts only the committed slot, verifies readiness and acquires its worker.
 t, root, config, lock, releases, routes, state, journal = fixture(route="green")
 Path(config["pending"]).unlink()
+Path(journal).parent.mkdir(mode=0o700)
+Path(journal).write_text(json.dumps({"phase": "committed", "entries": [{"path": "etc/nasj/activation-strategy"}]}))
+Path(journal).chmod(0o600)
 deployment_config = root / "deploy.conf"
 deployment_config.write_text("ACTIVATION_STRATEGY=native\n")
 deployment_config.chmod(0o600)
@@ -301,6 +304,7 @@ config["deployment_config"] = str(deployment_config)
 native_host = SimulatedHost(active=set())
 assert recovery_module.recovery(config, lock, native_host) == "NO_PENDING_D5_TRANSACTION"
 assert not any(call[:2] == ["systemctl", "start"] for call in native_host.calls)
+assert not any(call and call[0] == "/usr/bin/python3" for call in native_host.calls)
 deployment_config.write_text("ACTIVATION_STRATEGY=blue-green\n")
 candidate = releases / ("a" * 40)
 Path(config["current_link"]).unlink()
