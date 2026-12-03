@@ -79,3 +79,60 @@ within the existing allowlist. The proxy policy must remain default-deny and
 must not allow broad Azure blob domains. After authorization, recheck artifact
 expiry and rerun the full actual verification. No credential is currently
 installed in the powered-off guest.
+
+## Authorized retry investigation — 2026-12-03
+
+The explicitly authorized retry added only
+`productionresultssa8.blob.core.windows.net:443`. QEMU remained
+`restrict=on`; no host proxy listener was added. TLS validation succeeded for
+all five exact hosts. CONNECT to `example.com:443` and `api.github.com:80`
+returned 403. The guest remained ready (HTTP 200) with no D5 pending
+transaction.
+
+The selected artifact was available and unexpired through
+`2026-12-10T17:20:32Z`. A later actual transfer completed: the 263,721,184-byte
+ZIP matched its API SHA-256
+`52ab6c12d362b84735bf27ed77b313278e1cc9f05824726052c3cd17e454dcc0`, and the
+inner release tar matched SHA-256
+`3dbd3204199fd5034096b6f8196a2ac9b9d94d67aac219f7d12e42d707446473`. No
+selected-artifact bytes remain because the runner removes its temporary work
+area on exit.
+
+The actual D5 verifier then exited 127 at line 46 with `jq: command not
+found`. The unchanged verifier sets PATH to `/usr/sbin:/usr/bin:/sbin:/bin`,
+while the root-owned, hash-verified jq 1.8.2 binary was at `/usr/local/bin/jq`
+(SHA-256
+`b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f`). The
+isolated guest now has `/usr/bin/jq` as a symlink to that binary; tests using
+the verifier's exact PATH find jq 1.8.2. No D5 verifier code changed. The
+credential was removed by the runner. Attestation parsing and deployment did
+not begin.
+
+The earlier downloader run retained only the exception class `URLError`; its
+pre-instrumentation runner did not report the stage, status, or hostname, so
+those facts cannot be reconstructed. A local in-process fixture now exercises
+valid artifact metadata, the authorized cross-origin Azure redirect, stripped
+Authorization/Cookie headers, and a simulated connection reset. It reports
+only `stage=artifact_zip_download` and the exception class; no signed URL or
+query is logged. A second local success fixture verifies ZIP and raw
+64-character SHA manifest handling. The existing workflow-produced local
+package at source `873c90a456f67da559a178a67222be123764de49` also passed the
+runner's offline ZIP/manifest path. It is not the selected GitHub artifact.
+
+The runner's redirect self-test originally shared the real-run cleanup trap.
+It was corrected so self-tests do not touch an installed credential; a dummy
+file test confirmed that behavior. The explicit cleanup self-test still
+removes a dummy file. A root-owned artifact cache now retains outer and inner
+bytes only after both digests pass, allowing recovery from later verifier
+failures without another artifact download.
+
+The preserved qualification lock was still held by its existing sentinel
+process despite the earlier cleanup note saying it had been released. The
+retry reused that already-exclusive lock; it did not start a competing lock
+owner. The previous cleanup statement was inaccurate.
+
+**P6-B remains incomplete.** No actual GitHub attestation was accepted and no
+D5 blue-green activation ran. Before the next authenticated attempt, the
+credential must be installed in the guest; its remaining use is now limited to
+the unchanged D5 verifier and attested deploy path. It is removed by the
+runner's exit cleanup.
