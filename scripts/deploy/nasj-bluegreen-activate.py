@@ -172,12 +172,16 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
         run_cmd(["systemctl","stop",f"nasj-api@{slot}.service",f"nasj-web@{slot}.service"],check=False)
         raise
 
+def completion_authorized(config):
+    """Completion is opt-in through the root-owned D5 adapter configuration."""
+    return config.get("p4_complete") is True
+
 def main(argv):
     if len(argv)!=7 or argv[1]!="activate": raise AdapterError("usage: adapter activate OLD CANDIDATE SHA DIGEST LOCK_FD")
     _,_,old,candidate,sha,digest,fd=argv
     c=load_config(Path("/etc/nasj/bluegreen/adapter.json"))
     if os.geteuid()!=0: raise AdapterError("must run as root")
-    slot=activate(old,candidate,sha,digest,int(fd),c)
+    slot=activate(old,candidate,sha,digest,int(fd),c,allow_completion=completion_authorized(c))
     print(f"BLUE_GREEN_ACTIVATED slot={slot}")
 
 if __name__=="__main__":

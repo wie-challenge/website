@@ -29,6 +29,9 @@ def fixture():
  return t,root,rel,pending,c,fd
 
 def test():
+ assert not m.completion_authorized({'p4_complete':False})
+ assert m.completion_authorized({'p4_complete':True})
+ assert not m.completion_authorized({})
  t,root,rel,p,c,fd=fixture(); r=Runner(); slot=m.activate(str(root/'releases/old'),str(rel),'a'*40,'b'*64,fd,c,run_cmd=r,allow_completion=True); assert slot=='green'; assert p.read_text().find('phase=activation_complete')>=0; assert c['active_route'] and Path(c['active_route']).resolve().name=='routes.green.conf'; assert any(x[:2]==['systemctl','reload'] for x in r.calls); t.cleanup()
  t,root,rel,p,c,fd=fixture(); r=Runner(lambda a:a[:2]==['systemctl','start']);
  try:m.activate(str(root/'releases/old'),str(rel),'a'*40,'b'*64,fd,c,run_cmd=r,allow_completion=True); raise AssertionError('startup accepted')
