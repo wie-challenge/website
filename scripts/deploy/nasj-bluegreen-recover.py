@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import fcntl
 import json
 import os
 import re
+import secrets
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import parse_qs, unquote, urlsplit
 from pathlib import Path
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -24,7 +28,7 @@ BLUE_GREEN_PHASES = {
     "old_slot_retiring", "activation_complete", "adapter_rolled_back",
     "recovery_rolled_back",
 }
-MIGRATION_PHASES = {"migration_running", "migration_complete"}
+MIGRATION_PHASES = {"migration_running", "migration_complete", "migration_reconciled_no_effect"}
 
 
 class RecoveryError(RuntimeError):
@@ -107,13 +111,352 @@ def read_pending(path: Path, owner_uid: int) -> tuple[str, str, dict[str, str]]:
         raise RecoveryError("D5 migration state is absent or unresolved; failing closed")
     if fields.get("migration") == "approved_expand_contract" and fields.get("backup_verified") != "true":
         raise RecoveryError("approved migration has no verified backup evidence")
-    if phase in MIGRATION_PHASES:
+    if phase in {"migration_running", "migration_complete"}:
         if fields.get("migration") != "approved_expand_contract" or fields.get("backup_verified") != "true":
             raise RecoveryError("interrupted migration lacks authorized backup evidence; failing closed")
         approval = fields.get("migration_approval", "")
         if not re.fullmatch(rf"expand-contract (?:bootstrap|[0-9a-f]{{40}}) sha256:{fields['digest'][7:]}", approval):
             raise RecoveryError("interrupted migration authorization does not bind its release identities")
     return lines[0], lines[1], fields
+
+
+def migration_env(path: Path, owner_uid: int) -> dict[str, str]:
+    secure_file(path, owner_uid, 0o037)
+    values: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise RecoveryError("migration environment file is malformed")
+        key, value = line.split("=", 1)
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", key) or key in values:
+            raise RecoveryError("migration environment key is invalid or duplicated")
+        values[key] = value.strip().strip("\"'")
+    return values
+
+
+def pg_environment(database_url: str, scratch: Path) -> dict[str, str]:
+    parsed = urlsplit(database_url)
+    query = parse_qs(parsed.query, strict_parsing=False)
+    host = parsed.hostname or (query.get("host", [""])[0])
+    if parsed.scheme not in {"postgres", "postgresql"} or not host or not parsed.path.strip("/"):
+        raise RecoveryError("migration database URL is not a PostgreSQL URL")
+    if host.startswith("/") and ("\n" in host or "\x00" in host):
+        raise RecoveryError("migration PostgreSQL socket path is invalid")
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+    env.update({
+        "PGHOST": host,
+        "PGPORT": str(parsed.port or 5432),
+        "PGDATABASE": unquote(parsed.path.lstrip("/")),
+        "PGUSER": unquote(parsed.username or ""),
+    })
+    for key, pgkey in (("sslmode", "PGSSLMODE"), ("sslrootcert", "PGSSLROOTCERT"),
+                       ("connect_timeout", "PGCONNECT_TIMEOUT"), ("application_name", "PGAPPNAME")):
+        if key in query:
+            env[pgkey] = query[key][0]
+    if parsed.password is not None:
+        def pgpass_escape(value: str) -> str:
+            return value.replace("\\", "\\\\").replace(":", "\\:")
+        passfile = scratch / "pgpass"
+        passfile.write_text(":".join((
+            pgpass_escape(parsed.hostname), pgpass_escape(env["PGPORT"]),
+            pgpass_escape(env["PGDATABASE"]), pgpass_escape(env["PGUSER"]),
+            pgpass_escape(unquote(parsed.password)),
+        )) + "\n")
+        os.chmod(passfile, 0o600)
+        env["PGPASSFILE"] = str(passfile)
+    return env
+
+
+def normalized_dump_hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for line in stream:
+            if re.match(rb"^\\(un)?restrict\s", line):
+                continue
+            digest.update(line)
+    return digest.hexdigest()
+
+
+def run_dump(argv: list[str], env: dict[str, str], output: Path, timeout: int) -> None:
+    with output.open("wb") as stream:
+        try:
+            result = subprocess.run(argv, env=env, stdout=stream, stderr=subprocess.DEVNULL,
+                                    timeout=timeout, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise RecoveryError("database comparison dump exceeded its bound") from exc
+    if result.returncode:
+        raise RecoveryError("database comparison dump failed; pending transaction retained")
+
+
+def pg_dump_for_server(env: dict[str, str]) -> str:
+    psql = ["psql", "-XAt", "-c", "SHOW server_version_num"]
+    if env.get("PGHOST", "").startswith("/") and env.get("PGUSER") == "postgres":
+        psql = ["runuser", "-u", "postgres", "--", *psql]
+    version = subprocess.run(psql,
+                             env=env, text=True, capture_output=True, timeout=30, check=False)
+    if version.returncode or not version.stdout.strip().isdigit():
+        raise RecoveryError("could not identify PostgreSQL server major for migration comparison")
+    major = int(version.stdout.strip()) // 10000
+    server_client = Path(f"/usr/lib/postgresql/{major}/bin/pg_dump")
+    if server_client.is_file() and os.access(server_client, os.X_OK):
+        return str(server_client)
+    # On minimal installations only the postgresql-common wrapper may exist.
+    wrapper = shutil.which("pg_dump", path=env.get("PATH"))
+    if not wrapper:
+        raise RecoveryError("pg_dump client is unavailable for backup comparison")
+    return wrapper
+
+
+def release_bound_backup(config: dict, fields: dict[str, str], owner_uid: int) -> tuple[dict, Path]:
+    latest = Path(config.get("backup_latest", "/var/lib/nasj-backup/latest"))
+    secure_file(latest, owner_uid, 0o077)
+    try:
+        manifest = json.loads(latest.read_text())
+    except (json.JSONDecodeError, OSError) as exc:
+        raise RecoveryError("release-bound backup manifest is invalid") from exc
+    if manifest.get("release") != fields.get("sha") or manifest.get("location") != "same-vps":
+        raise RecoveryError("latest verified backup is not bound to the pending release")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(manifest.get("sha256", ""))):
+        raise RecoveryError("release-bound backup digest is malformed")
+    key = manifest.get("key")
+    if not isinstance(key, str) or key.startswith("/") or ".." in Path(key).parts or not key.endswith(".dump.age"):
+        raise RecoveryError("release-bound backup archive path is unsafe")
+    root = Path(config.get("backup_archive_root", "/srv/nasj-backups/archives"))
+    secure_directory(root, owner_uid)
+    archive = root / key
+    if archive.parent.resolve() != root.resolve() / Path(key).parent:
+        raise RecoveryError("backup archive escapes its configured root")
+    secure_file(archive, owner_uid, 0o077)
+    digest = hashlib.sha256()
+    with archive.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != manifest["sha256"]:
+        raise RecoveryError("release-bound backup archive digest does not match its manifest")
+    return manifest, archive
+
+
+def compare_database_with_backup(config: dict, fields: dict[str, str], owner_uid: int) -> dict[str, str]:
+    if config.get("migration_recovery_enabled") is not True:
+        raise RecoveryError("D5 migration reconciliation is disabled in root configuration")
+    env_file = Path(config.get("migration_env", "/etc/nasj/blue-green/migration.env"))
+    values = migration_env(env_file, owner_uid)
+    database_url = values.get("MIGRATION_DATABASE_URL") or values.get("DATABASE_URL")
+    if not database_url:
+        raise RecoveryError("migration database URL is missing from root configuration")
+    backup_config = Path(config.get("backup_config", "/etc/nasj/backup.conf"))
+    secure_file(backup_config, owner_uid, 0o077)
+    backup_values: dict[str, str] = {}
+    for line in backup_config.read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, value = line.split("=", 1)
+            backup_values[key.strip()] = value.strip().strip("\"'")
+    parsed = urlsplit(database_url)
+    if unquote(parsed.path.lstrip("/")) != backup_values.get("BACKUP_DATABASE"):
+        raise RecoveryError("migration and backup helpers target different database identities")
+    manifest, archive = release_bound_backup(config, fields, owner_uid)
+    identity = Path(config.get("backup_identity", "/etc/nasj/backup.identity"))
+    secure_file(identity, owner_uid, 0o077)
+    state = Path(config["d5_state_dir"])
+    with tempfile.TemporaryDirectory(prefix="migration-reconcile.", dir=state) as directory:
+        scratch = Path(directory)
+        os.chmod(scratch, 0o700)
+        pg_env = pg_environment(database_url, scratch)
+        # Debian's pg_wrapper can select different client majors for root and
+        # postgres. Pin both dumps to the server's matching major so version-
+        # specific SET statements cannot masquerade as schema or data drift.
+        pg_dump_bin = pg_dump_for_server(pg_env)
+        local_socket_postgres = pg_env.get("PGHOST", "").startswith("/") and pg_env.get("PGUSER") == "postgres"
+        current_dump_prefix = ["runuser", "-u", "postgres", "--", pg_dump_bin] if local_socket_postgres else [pg_dump_bin]
+        compare_name = f"nasj_rec_{os.getpid()}_{secrets.token_hex(4)}"
+        timeout = int(config.get("migration_compare_timeout", 300))
+        created = False
+        try:
+            create = subprocess.run(["runuser", "-u", "postgres", "--", "createdb", compare_name],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=30, check=False)
+            if create.returncode:
+                raise RecoveryError("could not create isolated backup comparison database")
+            created = True
+            decrypt = subprocess.Popen(["age", "-d", "-i", str(identity), str(archive)],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            assert decrypt.stdout is not None
+            restore = subprocess.Popen(["runuser", "-u", "postgres", "--", "pg_restore",
+                                        "--exit-on-error", "--no-owner", "--no-acl",
+                                        "--single-transaction", f"--dbname={compare_name}"],
+                                       stdin=decrypt.stdout, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+            decrypt.stdout.close()
+            try:
+                restore_status = restore.wait(timeout=timeout)
+                decrypt_status = decrypt.wait(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                restore.kill()
+                decrypt.kill()
+                raise RecoveryError("release-bound backup restore comparison exceeded its bound") from exc
+            if restore_status or decrypt_status:
+                raise RecoveryError("release-bound encrypted backup failed restore verification")
+            current_schema, backup_schema = scratch / "current.schema", scratch / "backup.schema"
+            current_data, backup_data = scratch / "current.data", scratch / "backup.data"
+            run_dump([*current_dump_prefix, "--no-owner", "--no-acl", "--format=plain", "--schema-only"],
+                     pg_env, current_schema, timeout)
+            local_env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+            run_dump(["runuser", "-u", "postgres", "--", pg_dump_bin, "--no-owner", "--no-acl",
+                      "--format=plain", "--schema-only", f"--dbname={compare_name}"],
+                     local_env, backup_schema, timeout)
+            run_dump([*current_dump_prefix, "--no-owner", "--no-acl", "--format=plain", "--data-only"],
+                     pg_env, current_data, timeout)
+            run_dump(["runuser", "-u", "postgres", "--", pg_dump_bin, "--no-owner", "--no-acl",
+                      "--format=plain", "--data-only", f"--dbname={compare_name}"],
+                     local_env, backup_data, timeout)
+            live_schema_hash, backup_schema_hash = normalized_dump_hash(current_schema), normalized_dump_hash(backup_schema)
+            live_data_hash, backup_data_hash = normalized_dump_hash(current_data), normalized_dump_hash(backup_data)
+            if live_schema_hash != backup_schema_hash or live_data_hash != backup_data_hash:
+                return {"database_state": "changed_since_verified_backup", "backup_id": str(manifest["id"]),
+                        "backup_digest": str(manifest["sha256"]), "schema_live": live_schema_hash,
+                        "schema_backup": backup_schema_hash, "data_live": live_data_hash,
+                        "data_backup": backup_data_hash}
+            return {"database_state": "identical_to_verified_backup", "backup_id": str(manifest["id"]),
+                    "backup_digest": str(manifest["sha256"]), "schema_live": live_schema_hash,
+                    "schema_backup": backup_schema_hash, "data_live": live_data_hash,
+                    "data_backup": backup_data_hash}
+        finally:
+            if created:
+                subprocess.run(["runuser", "-u", "postgres", "--", "dropdb", "--if-exists", compare_name],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+
+
+def resolve_unchanged_migration(config: dict, pending: Path, old_text: str, candidate_text: str,
+                                fields: dict[str, str], owner_uid: int, observation: str | None) -> str:
+    if fields.get("phase") == "migration_reconciled_no_effect":
+        return finish_no_effect_migration_reconciliation(config, pending, old_text, candidate_text,
+                                                         fields, owner_uid)
+    if observation not in {"never_started", "transaction_rolled_back"}:
+        raise RecoveryError("migration observation must be explicitly classified as never_started or transaction_rolled_back")
+    if fields.get("phase") not in MIGRATION_PHASES:
+        raise RecoveryError("no interrupted migration phase is present")
+    state = Path(config["d5_state_dir"])
+    old, candidate = Path(old_text), Path(candidate_text)
+    release_root = Path(config["release_root"]).resolve()
+    if old.parent.resolve() != release_root or candidate.parent.resolve() != release_root or old.is_symlink() or candidate.is_symlink():
+        raise RecoveryError("migration transaction release paths are unsafe")
+    if not old.is_dir() or not candidate.is_dir():
+        raise RecoveryError("migration transaction release is missing")
+    secure_directory(old, owner_uid)
+    secure_directory(candidate, owner_uid)
+    secure_file(old / ".release.json", owner_uid, 0o022)
+    secure_file(old / ".artifact-sha256", owner_uid, 0o022)
+    secure_file(candidate / ".release.json", owner_uid, 0o022)
+    secure_file(candidate / ".artifact-sha256", owner_uid, 0o022)
+    old_manifest = json.loads((old / ".release.json").read_text())
+    candidate_manifest = json.loads((candidate / ".release.json").read_text())
+    old_digest = (old / ".artifact-sha256").read_text().strip()
+    digest = fields["digest"][7:]
+    if candidate_manifest.get("sha") != fields["sha"] or candidate.name != fields["sha"] or \
+       (candidate / ".artifact-sha256").read_text().strip() != digest:
+        raise RecoveryError("migration candidate identity differs from D5 transaction")
+    old_sha = str(old_manifest.get("sha", "bootstrap"))
+    expected_approval = f"expand-contract {old_sha} sha256:{digest}"
+    if fields.get("migration_approval") != expected_approval:
+        raise RecoveryError("migration approval does not bind old and candidate release identities")
+    if fields.get("backup_verified") != "true":
+        raise RecoveryError("migration transaction has no verified release-bound backup")
+    auth_dir = Path(config.get("authorization_dir", "/etc/nasj/releases"))
+    claim_dir = Path(config.get("claims_dir", "/var/lib/nasj-deploy/provenance-claims"))
+    authorized = False
+    auth = auth_dir / fields["sha"]
+    if auth.exists():
+        secure_file(auth, owner_uid, 0o022)
+        authorized = auth.read_text().strip() == f"sha256:{digest}"
+    claim = claim_dir / fields["sha"] / "digest"
+    if claim.exists():
+        secure_file(claim, owner_uid, 0o077)
+        authorized = authorized or claim.read_text().strip() == f"sha256:{digest}"
+    if not authorized:
+        raise RecoveryError("D5 release authorization or provenance claim is missing")
+    current_path = state / "current"
+    secure_file(current_path, owner_uid, 0o077)
+    if current_path.read_text().strip() != f"{old_sha} {old_digest}":
+        raise RecoveryError("D5 current pointer is not the pre-migration release")
+    current_link = Path(config.get("current_link", "/srv/nasj"))
+    if not current_link.is_symlink() or current_link.resolve() != old.resolve():
+        raise RecoveryError("D5 canonical release link is not the pre-migration release")
+    result = compare_database_with_backup(config, fields, owner_uid)
+    if result["database_state"] != "identical_to_verified_backup":
+        raise RecoveryError("database differs from its release-bound backup; migration may be partial or completed; operator recovery authorization required")
+    # Preserve a durable D5 reconciliation record before removing the pending
+    # transaction. The database and application release are not rewritten.
+    history = state / "recovery-history"
+    history.mkdir(mode=0o700, exist_ok=True)
+    secure_directory(history, owner_uid)
+    record = {"kind": "migration_no_effect_reconciled", "observation": observation,
+              "candidate_sha": fields["sha"], "candidate_digest": fields["digest"],
+              "old_release": old_text, "old_sha": old_sha, "old_digest": old_digest, **result,
+              "pending_sha256": hashlib.sha256(pending.read_bytes()).hexdigest(),
+              "reconciled_at_epoch": int(time.time())}
+    record_path = history / f"migration-{fields['sha']}-{int(time.time())}.json"
+    atomic_write(record_path, (json.dumps(record, sort_keys=True) + "\n").encode())
+    merged = dict(fields)
+    merged.update({"phase": "migration_reconciled_no_effect", "reconciliation": observation,
+                   "recovery_record": str(record_path)})
+    lines = [old_text, candidate_text] + [f"{key}={value}" for key, value in merged.items()]
+    atomic_write(pending, ("\n".join(lines) + "\n").encode())
+    pending.unlink()
+    dfd = os.open(state, os.O_DIRECTORY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+    return f"D5_MIGRATION_RECOVERED_NO_EFFECT classification={observation} backup_id={result['backup_id']}"
+
+
+def finish_no_effect_migration_reconciliation(config: dict, pending: Path, old_text: str,
+                                              candidate_text: str, fields: dict[str, str],
+                                              owner_uid: int) -> str:
+    """Finish the unlink step if recovery itself was interrupted after journaling."""
+    observation = fields.get("reconciliation")
+    if observation not in {"never_started", "transaction_rolled_back"}:
+        raise RecoveryError("persisted no-effect reconciliation classification is invalid")
+    state = Path(config["d5_state_dir"])
+    record_path = Path(fields.get("recovery_record", ""))
+    history = state / "recovery-history"
+    if record_path.parent != history:
+        raise RecoveryError("persisted migration recovery record is outside D5 history")
+    secure_file(record_path, owner_uid, 0o077)
+    try:
+        record = json.loads(record_path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RecoveryError("persisted migration recovery record is invalid") from exc
+    if record.get("kind") != "migration_no_effect_reconciled" or \
+       record.get("candidate_sha") != fields.get("sha") or \
+       record.get("candidate_digest") != fields.get("digest") or \
+       record.get("old_release") != old_text or \
+       record.get("observation") != observation:
+        raise RecoveryError("persisted migration recovery record does not bind the pending transaction")
+    current = state / "current"
+    secure_file(current, owner_uid, 0o077)
+    if current.read_text().strip() != f"{record['old_sha']} {record['old_digest']}":
+        raise RecoveryError("D5 current release changed during migration recovery; pending state retained")
+    link = Path(config.get("current_link", "/srv/nasj"))
+    old = Path(old_text)
+    if not link.is_symlink() or link.resolve() != old.resolve():
+        raise RecoveryError("D5 canonical release link changed during migration recovery")
+    # Recompare before clearing the transaction: the app may have written data
+    # after the first recovery process persisted its reconciliation record.
+    verified = compare_database_with_backup(config, fields, owner_uid)
+    if verified.get("database_state") != "identical_to_verified_backup" or \
+       verified.get("backup_id") != record.get("backup_id") or \
+       verified.get("backup_digest") != record.get("backup_digest"):
+        raise RecoveryError("database or release-bound backup changed during recovery; pending state retained")
+    pending.unlink()
+    dfd = os.open(state, os.O_DIRECTORY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+    return f"D5_MIGRATION_RECOVERED_NO_EFFECT classification={observation} backup_id={record['backup_id']}"
 
 
 def held_lock(fd: int) -> None:
@@ -338,7 +681,8 @@ def recover_active_slot(config: dict, cmd, owner_uid: int) -> str:
     return f"ACTIVE_BLUE_GREEN_SLOT_RECOVERED slot={slot} sha={sha}"
 
 
-def recovery(config: dict, lock_fd: int, cmd=run) -> str:
+def recovery(config: dict, lock_fd: int, cmd=run,
+             migration_observation: str | None = None) -> str:
     held_lock(lock_fd)
     owner_uid = int(config.get("owner_uid", 0))
     secure_directory(Path(config["d5_state_dir"]), owner_uid)
@@ -359,13 +703,10 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
 
     old_text, candidate_text, fields = read_pending(pending, owner_uid)
     if fields.get("phase") in MIGRATION_PHASES:
-        # Prisma may have committed one or more schema effects before D5 could
-        # persist completion. Preserve the authoritative transaction and backup
-        # for operator-led reconciliation; never reverse a schema automatically.
-        raise RecoveryError(
-            f"D5 migration interrupted at {fields['phase']}; transaction retained; "
-            "verified release-bound backup required for manual recovery; no automatic schema reversal"
-        )
+        if fields.get("phase") == "migration_complete":
+            raise RecoveryError("D5 migration is complete but activation was not recorded; authorized activation resume is required; transaction retained")
+        return resolve_unchanged_migration(config, pending, old_text, candidate_text, fields,
+                                           owner_uid, migration_observation)
     if fields.get("strategy") != "blue-green":
         raise RecoveryError("pending D5 transaction is not blue-green; operator recovery required")
     if Path(config.get("migration_pending", "/var/lib/nasj-deploy/migration.pending")).exists():
@@ -700,6 +1041,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="/etc/nasj/bluegreen/adapter.json")
     parser.add_argument("--lock", default="/var/lib/nasj-deploy/deploy.lock")
+    parser.add_argument("--migration-observation", choices=("never_started", "transaction_rolled_back"))
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise RecoveryError("must run as root")
@@ -715,7 +1057,7 @@ def main() -> None:
         st = os.fstat(fd)
         if st.st_uid != int(config.get("owner_uid", 0)) or stat.S_IMODE(st.st_mode) & 0o077:
             raise RecoveryError("D5 deployment lock ownership or permissions are unsafe")
-        print(recovery(config, fd))
+        print(recovery(config, fd, migration_observation=args.migration_observation))
     finally:
         os.close(fd)
 

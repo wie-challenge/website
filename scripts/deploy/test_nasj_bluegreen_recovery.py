@@ -239,9 +239,8 @@ Path(config["migration_pending"]).touch()
 expect_error(config, lock, SimulatedHost(), "migration remains pending")
 t.cleanup()
 
-# D5 writes a migration_running record before invoking Prisma. Recovery accepts
-# a native-strategy migration only when its authorization and backup bind the
-# transaction, then fails closed without runtime mutation.
+# D5 writes a migration_running record before invoking Prisma. An ambiguous
+# observation fails closed and preserves the authoritative transaction.
 t, root, config, lock, releases, routes, state, _ = fixture(phase="migration_running")
 pending_path = Path(config["pending"])
 pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
@@ -254,11 +253,106 @@ host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "
 before_pending = pending_path.read_bytes()
 before_current = (state / "current").read_bytes()
 before_route = Path(config["active_route"]).resolve()
-expect_error(config, lock, host, "D5 migration interrupted at migration_running")
+expect_error(config, lock, host, "migration observation must be explicitly classified")
 assert pending_path.read_bytes() == before_pending
 assert (state / "current").read_bytes() == before_current
 assert Path(config["active_route"]).resolve() == before_route
 assert host.calls == []
+t.cleanup()
+
+# A separately established no-effect observation can reconcile through the
+# D5 recovery entrypoint after the release-bound backup comparison succeeds.
+# This is a unit simulation; guest execution is recorded separately.
+t, root, config, lock, releases, routes, state, _ = fixture(phase="migration_running")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+config["migration_recovery_enabled"] = True
+before_current = (state / "current").read_bytes()
+before_route = Path(config["active_route"]).resolve()
+comparison = {"database_state": "identical_to_verified_backup", "backup_id": "synthetic-backup",
+              "backup_digest": "e" * 64, "schema_live": "f" * 64, "schema_backup": "f" * 64,
+              "data_live": "1" * 64, "data_backup": "1" * 64}
+original_compare = recovery_module.compare_database_with_backup
+recovery_module.compare_database_with_backup = lambda *args: comparison
+try:
+    result = recovery_module.recovery(config, lock, SimulatedHost(),
+                                      migration_observation="transaction_rolled_back")
+    assert result.startswith("D5_MIGRATION_RECOVERED_NO_EFFECT")
+    assert not pending_path.exists()
+    assert (state / "current").read_bytes() == before_current
+    assert Path(config["current_link"]).resolve() == releases / "old"
+    assert Path(config["active_route"]).resolve() == before_route
+    assert list((state / "recovery-history").glob("migration-*.json"))
+    assert recovery_module.recovery(config, lock, SimulatedHost()) == "NO_PENDING_D5_TRANSACTION"
+finally:
+    recovery_module.compare_database_with_backup = original_compare
+t.cleanup()
+
+# A crash after the authoritative pending record is durably advanced but
+# before unlink is idempotently completed by the next invocation.
+t, root, config, lock, releases, routes, state, _ = fixture(phase="migration_running")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+config["migration_recovery_enabled"] = True
+original_compare = recovery_module.compare_database_with_backup
+original_atomic = recovery_module.atomic_write
+recovery_module.compare_database_with_backup = lambda *args: comparison
+def crash_after_pending_advance(path, data, mode=0o600):
+    original_atomic(path, data, mode)
+    if path == pending_path and b"phase=migration_reconciled_no_effect" in data:
+        raise RuntimeError("injected crash after durable D5 phase update")
+recovery_module.atomic_write = crash_after_pending_advance
+try:
+    try:
+        recovery_module.recovery(config, lock, SimulatedHost(),
+                                 migration_observation="never_started")
+        raise AssertionError("injected recovery crash did not fire")
+    except RuntimeError as error:
+        assert "injected crash" in str(error)
+    assert pending_path.exists()
+finally:
+    recovery_module.atomic_write = original_atomic
+try:
+    assert recovery_module.recovery(config, lock, SimulatedHost()).startswith(
+        "D5_MIGRATION_RECOVERED_NO_EFFECT classification=never_started")
+    assert not pending_path.exists()
+finally:
+    recovery_module.compare_database_with_backup = original_compare
+t.cleanup()
+
+# Changed schema/data is never automatically restored or cleared, regardless
+# of an operator's no-effect classification.
+t, root, config, lock, *_ = fixture(phase="migration_running")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+config["migration_recovery_enabled"] = True
+original_compare = recovery_module.compare_database_with_backup
+recovery_module.compare_database_with_backup = lambda *args: {"database_state": "changed_since_verified_backup"}
+try:
+    try:
+        recovery_module.recovery(config, lock, SimulatedHost(),
+                                 migration_observation="transaction_rolled_back")
+        raise AssertionError("changed database must fail closed")
+    except recovery_module.RecoveryError as error:
+        assert "database differs from its release-bound backup" in str(error)
+    assert pending_path.exists()
+finally:
+    recovery_module.compare_database_with_backup = original_compare
 t.cleanup()
 
 # A migration marker with mismatched release-specific approval fails before
