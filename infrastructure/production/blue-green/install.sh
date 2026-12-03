@@ -18,7 +18,7 @@ PY
   echo PACKAGE_VALID
   exit 0
 fi
-[[ $# == 0 ]] || { echo 'usage: install.sh [--check-package]' >&2; exit 2; }
+[[ $# == 0 || ( $# == 1 && $1 == --rollback ) ]] || { echo 'usage: install.sh [--check-package|--rollback]' >&2; exit 2; }
 [[ $EUID == 0 ]] || { echo 'must run as root' >&2; exit 1; }
 root=${NASJ_INSTALL_ROOT:-}
 path() { printf '%s%s' "$root" "$1"; }
@@ -40,6 +40,13 @@ etc=$(path /etc/nasj); state=$(path /var/lib/nasj-deploy); releases=$(path /srv/
 [[ $(stat -c '%u:%a' "$etc") == 0:711 && $(stat -c '%u:%a' "$state") == 0:700 && $(stat -c '%u:%a' "$releases") == 0:755 ]] || { echo 'unsafe D5 directory permissions' >&2; exit 1; }
 exec 9>"$state/deploy.lock"; flock -n 9 || { echo 'D5 deployment lock busy' >&2; exit 1; }
 [[ ! -e $state/pending && ! -e $state/migration.pending ]] || { echo 'D5 recovery/migration pending' >&2; exit 1; }
+if [[ ${1:-} == --rollback ]]; then
+  journal=$state/bluegreen-install/install-transaction.json
+  [[ -f $journal ]] || { echo 'INSTALL_ROLLBACK_UNAVAILABLE' >&2; exit 1; }
+  python3 "$repo_root/infrastructure/production/blue-green/package-transaction.py" rollback --root "${root:-/}"
+  if [[ -z $root ]]; then nginx -t; systemctl daemon-reload; fi
+  exit 0
+fi
 [[ -L $(path /srv/nasj) && -d $(readlink -f "$(path /srv/nasj)") && -f $state/current && -f $state/previous ]] || { echo 'D5 release/rollback state incomplete' >&2; exit 1; }
 [[ -e $(path /etc/nasj/enable-attested) ]] || { echo 'D5 attested deployment is not enabled; installation still requires D5 compatibility' >&2; exit 1; }
 for port in 3100 3101 3102 3103; do ! ss -H -lnt "sport = :$port" | rg -q . || { echo "slot port $port is occupied" >&2; exit 1; }; done
