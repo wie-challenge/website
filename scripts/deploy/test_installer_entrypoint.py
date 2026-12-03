@@ -31,6 +31,13 @@ for label in ('fresh install','repeated install'):
  if label=='repeated install':
   out=run(r,e);assert out.returncode==0,out.stderr
  t.cleanup()
+# Existing native D5 with explicit digest authorization remains package-compatible
+# even when the optional attested-only activation marker is absent.
+t,r,e=fixture();(r/'etc/nasj/enable-attested').unlink()
+out=run(r,e);assert out.returncode==0,(out.stderr,out.stdout)
+assert (r/'etc/nasj/activation-strategy').read_text().strip()=='native'
+assert (r/'usr/local/sbin/nasj-deploy').read_text()==(repo/'scripts/deploy/deploy.sh').read_text()
+t.cleanup()
 # Existing D5/package files keep owner/mode; D5 history/releases untouched; rollback idempotent.
 t,r,e=fixture(); old=r/'etc/systemd/system/nasj-api@.service';old.write_text('prior unit');old.chmod(0o640);old_deploy=(r/'usr/local/sbin/nasj-deploy').read_text()
 assert run(r,e).returncode==0

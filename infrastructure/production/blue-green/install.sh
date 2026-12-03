@@ -57,7 +57,6 @@ if [[ ${1:-} == --rollback ]]; then
   exit 0
 fi
 [[ -L $(path /srv/nasj) && -d $(readlink -f "$(path /srv/nasj)") && -f $state/current && -f $state/previous ]] || { echo 'D5 release/rollback state incomplete' >&2; exit 1; }
-[[ -e $(path /etc/nasj/enable-attested) ]] || { echo 'D5 attested deployment is not enabled; installation still requires D5 compatibility' >&2; exit 1; }
 for port in 3100 3101 3102 3103; do ! ss -H -lnt "sport = :$port" | grep -q . || { echo "slot port $port is occupied" >&2; exit 1; }; done
 read -r free _ < <(df -Pk "$releases" | awk 'NR==2{print $4, $2}'); (( free > 5242880 )) || { echo 'insufficient release storage' >&2; exit 1; }
 inodes=$(df -Pi "$releases" | awk 'NR==2{print $4}'); (( inodes > 10000 )) || { echo 'insufficient release inodes' >&2; exit 1; }
