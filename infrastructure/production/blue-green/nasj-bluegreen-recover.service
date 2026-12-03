@@ -13,6 +13,6 @@ RuntimeDirectoryMode=0700
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/nasj-deploy /etc/nasj /etc/nasj/blue-green /etc/nginx /etc/systemd/system /usr/local/libexec /run/nasj-bluegreen
+ReadWritePaths=/var/lib/nasj-deploy /etc/nasj /etc/nasj/blue-green /etc/nginx /etc/systemd/system /usr/local/libexec /run
 [Install]
 WantedBy=multi-user.target
