@@ -64,6 +64,20 @@ def release_ok(path, sha, digest, owner_uid=0):
     if manifest.get("sha") != sha or actual != digest: raise AdapterError("candidate release identity/digest mismatch")
     return manifest
 
+def worker_protocol_compatible(old_path: Path, candidate_path: Path, old_manifest: dict, candidate_manifest: dict) -> bool:
+    old_protocol=old_manifest.get("worker_protocol")
+    new_protocol=candidate_manifest.get("worker_protocol")
+    # Compatibility must be an explicit release-bound contract. Similar job
+    # entrypoints or dependency lockfiles do not prove transitive behavior.
+    return bool(old_protocol and new_protocol and old_protocol == new_protocol)
+
+def active_worker(run_cmd, legacy: str) -> str:
+    units=(legacy,"nasj-worker@blue.service","nasj-worker@green.service")
+    active=[unit for unit in units if run_cmd(["systemctl","is-active","--quiet",unit],check=False).returncode==0]
+    if len(active)!=1:
+        raise AdapterError(f"singleton worker ownership is ambiguous: {active}")
+    return active[0]
+
 def nginx_workers(pid_file, run_cmd=run):
     try: master=int(Path(pid_file).read_text().strip())
     except (OSError,ValueError) as e: raise AdapterError("cannot identify nginx master generation") from e
@@ -115,6 +129,8 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
         env = f"RUNTIME_ENV={config['runtime_env']}\nRELEASE_PATH={candidate}\n{kind.upper()}_PORT={ports[kind]}\n"
         atomic(envdir / f"{kind}-{slot}.env", env.encode())
     switched = False; worker_old=config.get("legacy_worker_unit","nasj-worker.service"); worker_new=f"nasj-worker@{slot}.service"
+    worker_owner=active_worker(run_cmd,worker_old)
+    worker_stopped=False; worker_new_started=False
     old_route = active_link.resolve() if active_link.exists() else None
     route_file = routes / f"routes.{slot}.conf"
     route_file.write_text(f"upstream nasj_api {{ server 127.0.0.1:{ports['api']}; }}\nupstream nasj_web {{ server 127.0.0.1:{ports['web']}; }}\n")
@@ -145,14 +161,20 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
         record_phase(pending,old,candidate,fields,"drain_complete" if not drain["expired"] else "drain_expired")
         if drain["expired"]: raise AdapterError("old nginx generation drain expired; old slot retained")
         old_manifest=json.loads((Path(old)/".release.json").read_text())
-        if not manifest.get("worker_protocol") or manifest.get("worker_protocol") != old_manifest.get("worker_protocol"):
+        if not worker_protocol_compatible(Path(old),rel,old_manifest,manifest):
             raise AdapterError("worker protocol compatibility is unproven")
         record_phase(pending,old,candidate,fields,"worker_stopping")
-        run_cmd(["systemctl","stop",worker_old]); wait_inactive(worker_old,int(config.get("worker_stop_timeout",30)),run_cmd)
+        # systemctl may have stopped the process even when it reports an error
+        # or our bounded postcondition check times out. Mark ownership as
+        # potentially transferred before invoking the external side effect so
+        # the failure path always attempts to restore the former owner.
+        worker_stopped=True
+        run_cmd(["systemctl","stop",worker_owner]); wait_inactive(worker_owner,int(config.get("worker_stop_timeout",30)),run_cmd)
         record_phase(pending,old,candidate,fields,"worker_stopped")
         run_cmd(["systemctl","start",worker_new])
         if run_cmd(["systemctl","is-active","--quiet",worker_new],check=False).returncode:
             raise AdapterError("candidate singleton worker did not become active")
+        worker_new_started=True
         record_phase(pending,old,candidate,fields,"worker_handover_complete")
         record_phase(pending,old,candidate,fields,"old_slot_retiring")
         run_cmd(["systemctl","stop",f"nasj-api@{active_slot}.service",f"nasj-web@{active_slot}.service"])
@@ -161,14 +183,32 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
             raise AdapterError("P4 completion is not enabled by the installed D5 package")
         return slot
     except Exception:
+        # Restore exactly the worker that owned the singleton lease before
+        # activation. Never start a legacy worker alongside an active slot worker.
+        if worker_new_started or run_cmd(["systemctl","is-active","--quiet",worker_new],check=False).returncode==0:
+            run_cmd(["systemctl","stop",worker_new],check=False)
+            try: wait_inactive(worker_new,int(config.get("worker_stop_timeout",30)),run_cmd)
+            except AdapterError: raise
+        if worker_stopped and run_cmd(["systemctl","is-active","--quiet",worker_owner],check=False).returncode!=0:
+            run_cmd(["systemctl","start",worker_owner])
+            if run_cmd(["systemctl","is-active","--quiet",worker_owner],check=False).returncode:
+                raise AdapterError("previous singleton worker could not be restored")
         if switched:
             if old_route:
+                # A phase write can lag a stop operation. Restart and privately
+                # verify the old slot before any rollback route points at it.
+                for kind in ("api","web"):
+                    unit=f"nasj-{kind}@{active_slot}.service"
+                    if run_cmd(["systemctl","is-active","--quiet",unit],check=False).returncode:
+                        continue
+                    run_cmd(["systemctl","start",unit])
+                old_ports=config.get("ports", {"blue":{"api":3101,"web":3100},"green":{"api":3103,"web":3102}})[active_slot]
+                if run_cmd(["curl","-fsS","--max-time","2",f"http://127.0.0.1:{old_ports['api']}/api/health/ready"],check=False).returncode or run_cmd(["curl","-fsS","--max-time","2","-o","/dev/null",f"http://127.0.0.1:{old_ports['web']}/"],check=False).returncode:
+                    raise AdapterError("previous slot is not privately ready; refusing rollback route")
                 tmp=routes / f".routes.rollback.{os.getpid()}"; tmp.symlink_to(old_route); os.replace(tmp,active_link)
                 run_cmd([config["nginx_bin"],"-t","-c",config["nginx_config"]])
                 run_cmd(["systemctl","reload",config.get("nginx_unit","nginx.service")])
             record_phase(pending,old,candidate,fields,"adapter_rolled_back")
-        run_cmd(["systemctl","stop",worker_new],check=False)
-        run_cmd(["systemctl","start",worker_old],check=False)
         run_cmd(["systemctl","stop",f"nasj-api@{slot}.service",f"nasj-web@{slot}.service"],check=False)
         raise
 

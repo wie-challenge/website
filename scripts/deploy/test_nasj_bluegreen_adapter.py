@@ -4,23 +4,30 @@ from pathlib import Path
 
 spec=importlib.util.spec_from_file_location("adapter",Path(__file__).with_name("nasj-bluegreen-activate.py")); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 class Runner:
- def __init__(self, fail=None): self.calls=[]; self.fail=fail; self.stopped=set()
+ def __init__(self, fail=None):
+  self.calls=[]; self.fail=fail
+  self.active={'nasj-worker.service','nasj-api@blue.service','nasj-web@blue.service','nginx.service'}
  def __call__(self,argv,**kw):
   self.calls.append(argv)
-  if len(argv)>2 and argv[0]=='systemctl' and argv[1]=='stop': self.stopped.update(argv[2:])
+  if len(argv)>2 and argv[0]=='systemctl' and argv[1]=='stop': self.active.difference_update(argv[2:])
+  if len(argv)>2 and argv[0]=='systemctl' and argv[1]=='start': self.active.update(argv[2:])
   if self.fail and self.fail(argv):
    if kw.get("check",True): raise m.AdapterError("injected failure")
    class F: returncode=1
    return F()
   class R: returncode=0; stdout=''
   if argv[:2]==['ps','-o']: R.stdout='\n'
-  if argv[:2]==['systemctl','is-active'] and argv[-1] in self.stopped: R.returncode=3
+  if argv[:2]==['systemctl','is-active'] and argv[-1] not in self.active: R.returncode=3
   return R()
 def fixture():
  t=tempfile.TemporaryDirectory(); root=Path(t.name)
  rel=root/'releases'/('a'*40)
  rel.mkdir(parents=True); (rel/'.release.json').write_text(json.dumps({'sha':'a'*40,'worker_protocol':'v1'}));
  old=root/'releases'/'old'; old.mkdir(); (old/'.release.json').write_text(json.dumps({'sha':'c'*40,'worker_protocol':'v1'})); (rel/'.artifact-sha256').write_text('b'*64)
+ for release in (old,rel):
+  jobs=release/'apps/api/dist/jobs'; jobs.mkdir(parents=True); (jobs/'main.js').write_text('same worker protocol')
+  (release/'apps/api/package.json').parent.mkdir(parents=True,exist_ok=True); (release/'apps/api/package.json').write_text('{}')
+  (release/'pnpm-lock.yaml').write_text('lock')
  routes=root/'routes'; routes.mkdir(); oldroute=routes/'routes.blue.conf'; oldroute.write_text('old'); active=routes/'routes.active.conf'; active.symlink_to(oldroute)
  pending=root/'pending'; pending.write_text(f"{root}/releases/old\n{rel}\nstrategy=blue-green\nsha={'a'*40}\ndigest=sha256:{'b'*64}\nphase=activating\n")
  os.chmod(pending,0o600)
@@ -40,6 +47,16 @@ def test():
  t,root,rel,p,c,fd=fixture(); r=Runner(lambda a:a[:2]==['curl','-fsS']);
  try:m.activate(str(root/'releases/old'),str(rel),'a'*40,'b'*64,fd,c,run_cmd=r,allow_completion=True); raise AssertionError('readiness accepted')
  except m.AdapterError: assert 'candidate private readiness timed out' in str(__import__('sys').exc_info()[1])
+ t.cleanup()
+ t,root,rel,p,c,fd=fixture(); r=Runner(lambda a:a[:2]==['systemctl','stop'] and a[-1]=='nasj-worker.service')
+ try:m.activate(str(root/'releases/old'),str(rel),'a'*40,'b'*64,fd,c,run_cmd=r,allow_completion=True); raise AssertionError('worker stop failure accepted')
+ except m.AdapterError: assert 'adapter_rolled_back' in p.read_text(); assert 'nasj-worker.service' in r.active; assert 'nasj-worker@green.service' not in r.active
+ t.cleanup()
+ t,root,rel,p,c,fd=fixture()
+ (root/'releases/old/.release.json').write_text(json.dumps({'sha':'c'*40}))
+ r=Runner()
+ try:m.activate(str(root/'releases/old'),str(rel),'a'*40,'b'*64,fd,c,run_cmd=r,allow_completion=True); raise AssertionError('unknown worker compatibility accepted')
+ except m.AdapterError: assert 'worker protocol compatibility is unproven' in str(__import__('sys').exc_info()[1]); assert 'nasj-worker.service' in r.active
  t.cleanup()
  t,root,rel,p,c,fd=fixture(); c['p4_complete']=False; r=Runner()
  try:m.activate(str(root/'releases/old'),str(rel),'a'*40,'b'*64,fd,c,run_cmd=r); raise AssertionError('P4 incomplete accepted')
