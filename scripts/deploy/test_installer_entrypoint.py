@@ -24,6 +24,7 @@ for label in ('fresh install','repeated install'):
  out=run(r,e)
  assert out.returncode==0,(label,out.stderr,out.stdout)
  assert (r/'etc/nasj/activation-strategy').read_text().strip()=='native'
+ assert (r/'usr/local/sbin/nasj-deploy').read_text()==(repo/'scripts/deploy/deploy.sh').read_text()
  assert (r/'srv/nasj').resolve().name=='old'
  assert not (r/'etc/nginx/conf.d/nasj-bluegreen-routes.conf').exists()
  assert not (r/'calls').exists()
@@ -31,9 +32,10 @@ for label in ('fresh install','repeated install'):
   out=run(r,e);assert out.returncode==0,out.stderr
  t.cleanup()
 # Existing D5/package files keep owner/mode; D5 history/releases untouched; rollback idempotent.
-t,r,e=fixture(); old=r/'etc/systemd/system/nasj-api@.service';old.write_text('prior unit');old.chmod(0o640)
+t,r,e=fixture(); old=r/'etc/systemd/system/nasj-api@.service';old.write_text('prior unit');old.chmod(0o640);old_deploy=(r/'usr/local/sbin/nasj-deploy').read_text()
 assert run(r,e).returncode==0
 assert run(r,e,'--rollback').returncode==0 and old.read_text()=='prior unit' and old.stat().st_mode&0o777==0o640
+assert (r/'usr/local/sbin/nasj-deploy').read_text()==old_deploy
 assert run(r,e,'--rollback').returncode==0
 assert (r/'var/lib/nasj-deploy/current').read_text()=='old digest' and (r/'srv/nasj-releases/old').is_dir()
 t.cleanup()

@@ -146,7 +146,7 @@ review, and a green standalone CI run for PR #284. Its recorded audit failure is
 at `873c90a456f67da559a178a67222be123764de49`. Keep the PRs independent and keep PR #286
 validation-only.
 
-## P5.1 package files and installation boundary
+## P5.2B recovery integration and installation boundary
 
 The production package draft is in `infrastructure/production/blue-green/`. Validate
 its file set without installing anything with:
@@ -155,18 +155,30 @@ its file set without installing anything with:
 infrastructure/production/blue-green/install.sh --check-package
 ```
 
-The installer requires an existing D5 layout, its exclusive lock, no pending deployment
-or migration, active and previous release pointers, secure D5 directory modes, free
-slot ports, and storage/inode headroom. It installs root-owned adapter/configuration,
-slot unit templates and an inert Nginx example. It does not add the Nginx example to
-active `conf.d`, start or enable slot services, change the active route, enable recovery,
-or change strategy from `native`. The recovery guard remains disabled until P6 recovery
-qualification. `p4_complete=false` is a hard refusal to finalize adapter activation.
+The installer requires an existing D5 layout, D5's exclusive lock, no pending deployment
+or migration, active and previous release pointers, secure D5 directory modes, free slot
+ports, and storage/inode headroom. Its journaled package transaction now includes the
+updated D5 deployment helper, activation and recovery executables, transaction utility,
+configuration and systemd units. Package rollback preserves previous file ownership and
+permissions. The recovery systemd unit is enabled only after package validation and
+transaction commit; installation does not start services, change active routing, or select
+blue-green. The D5 default remains `native`, and `p4_complete=false` still blocks blue-green
+activation finalization.
 
-Production installation is **not authorized**. P5.1 package completeness and simulated
-preflight are not actual-host installation evidence. P5.2 must provide verified atomic
-upgrade/rollback and system integration. P6 must exercise fresh install/repeat/upgrade,
-route and slot transitions, faults, reboot recovery, drain/deadline, worker handover,
-rollback and replay in a disposable production-equivalent guest. Do not enable
-`/etc/nasj/blue-green/recovery-enabled` or select `blue-green` before those gates pass
-and separate production approval is granted.
+At startup, recovery runs after `network.target` and before Nginx. It takes D5's existing
+deployment lock, first resolves the package installation journal, then reconciles D5's
+pending deployment using the authorized release identity, actual route, private readiness,
+worker ownership, migration/backup fields and D5 current/previous pointers. Failed or
+ambiguous checks retain the pending transaction. A blue-green failure in D5 leaves that
+transaction for this recovery path rather than running the native rollback against a
+different routing mechanism.
+
+P5.2B regression evidence is local and simulated: mocked services exercise phase recovery,
+route/pointer reconciliation, lock and authorization failures, installation-journal
+coordination, reload and drain failure, and idempotent repeat. It is not a reboot or guest
+qualification result. No P5.3 scope has been specified in this workstream. P6 must run the
+package and fault matrix on an isolated production-equivalent guest, including actual
+reboot/crash recovery, long streams, worker handover with in-flight jobs, migrations,
+installation rollback and replay. Production installation and blue-green activation remain
+unauthorized; do not activate D6 or change production deployment settings before separate
+approval.

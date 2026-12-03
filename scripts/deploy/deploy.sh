@@ -145,7 +145,12 @@ finish() {
   trap - EXIT
   if [[ "$status" != 0 ]]; then
     echo "DEPLOY_FAILED sha=$sha"
-    if [[ "$switched" == true ]]; then
+    if [[ "$activation_strategy" == blue-green ]]; then
+      # The blue-green adapter owns Nginx routing and slot services. A native
+      # stop-start rollback here could disagree with the actual Nginx route.
+      # Keep D5's locked pending transaction intact for startup reconciliation.
+      echo 'BLUE_GREEN_RECOVERY_REQUIRED: D5 pending transaction retained'
+    elif [[ "$switched" == true ]]; then
       if systemctl stop nasj-worker.service && switch_to "$old_target" && \
          systemctl restart nasj-api.service nasj-web.service && ready && \
          systemctl start nasj-worker.service && worker_ready; then
@@ -227,6 +232,9 @@ schema() (
 )
 schema_status=0
 schema >"$log.schema" 2>&1 || schema_status=$?
+migration_state=unchanged
+backup_verified=false
+migration_approval=none
 case "$schema_status" in
   0) ;;
   10)
@@ -241,6 +249,9 @@ case "$schema_status" in
         node_modules/prisma/build/index.js migrate deploy
     ) >"$log.migration" 2>&1
     schema >"$log.schema" 2>&1
+    migration_state=approved_expand_contract
+    backup_verified=true
+    migration_approval=$(cat "$config_dir/approvals/$sha")
     ;;
   *) echo 'SCHEMA_CHECK_FAILED: running application unchanged'; false ;;
 esac
@@ -252,8 +263,8 @@ fi
 if [[ $mode == --attested ]]; then
   "$verifier" --main-head "$sha"
 fi
-printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=activating\n' \
-  "$old_target" "$release" "$activation_strategy" "$sha" "$digest" > "$pending.tmp"
+printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=activating\nmigration=%s\nbackup_verified=%s\nmigration_approval=%s\n' \
+  "$old_target" "$release" "$activation_strategy" "$sha" "$digest" "$migration_state" "$backup_verified" "$migration_approval" > "$pending.tmp"
 mv -T "$pending.tmp" "$pending"
 sync -f "$state_dir"
 switched=true

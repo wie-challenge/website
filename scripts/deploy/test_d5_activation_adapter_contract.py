@@ -24,6 +24,8 @@ assert lock < auth < durable_pending < adapter
 # native rollback steps are retained and adapter errors are not ignored.
 finish = script[script.index('finish() {'):script.index('trap finish EXIT')]
 assert 'if [[ "$switched" == true ]]' in finish
+assert 'if [[ "$activation_strategy" == blue-green ]]' in finish
+assert 'BLUE_GREEN_RECOVERY_REQUIRED: D5 pending transaction retained' in finish
 assert 'switch_to "$old_target"' in finish
 assert 'ROLLBACK_FAILED: operator intervention required' in finish
 assert '\nactivate_release\n' in script

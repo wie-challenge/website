@@ -27,7 +27,7 @@ def apply(root,src,files,fail_at=None,owner_uid=0,owner_gid=0,crash_at=None):
  try:
   for i,rel in enumerate(files,1):
    atomic(journal,json.dumps({'phase':'replacing','index':i,'entries':entries}).encode())
-   dst=root/rel; data=(src/rel).read_bytes(); mode=0o755 if rel.endswith(('.py','.sh')) or rel.endswith('/nasj-bluegreen-activate') or rel.endswith('/nasj-bluegreen-recovery-guard') else (0o600 if rel.endswith('.json') or rel=='etc/nasj/activation-strategy' else 0o644)
+   dst=root/rel; data=(src/rel).read_bytes(); mode=0o755 if rel.endswith(('.py','.sh','/nasj-deploy')) or rel.endswith('/nasj-bluegreen-activate') or rel.endswith('/nasj-bluegreen-recovery-guard') else (0o600 if rel.endswith('.json') or rel=='etc/nasj/activation-strategy' else 0o644)
    atomic(dst,data); os.chmod(dst,mode); os.chown(dst,owner_uid,owner_gid)
    if crash_at==i: os._exit(86)
    if fail_at==i: raise RuntimeError(f'injected replacement failure {i}')

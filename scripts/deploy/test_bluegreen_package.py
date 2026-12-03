@@ -7,17 +7,22 @@ repo=Path(__file__).resolve().parents[2]
 pkg=repo/'infrastructure/production/blue-green'
 installer=pkg/'install.sh'
 assert subprocess.run([str(installer),'--check-package'],capture_output=True,text=True).stdout.strip()=='PACKAGE_VALID'
-files=['adapter.json','nginx-blue-green.conf','recovery-guard.sh','nasj-api@.service','nasj-web@.service','nasj-worker@.service','nasj-bluegreen-recover.service']
+files=['adapter.json','nginx-blue-green.conf','recovery-guard.sh','nasj-api@.service','nasj-web@.service','nasj-worker@.service','nasj-bluegreen-recover.service','package-transaction.py']
 for name in files: assert (pkg/name).is_file(), name
 cfg=json.loads((pkg/'adapter.json').read_text())
 assert cfg['p4_complete'] is False
 assert cfg['drain_timeout']==30 and cfg['worker_stop_timeout']==30
-assert 'recovery-enabled' in (pkg/'nasj-bluegreen-recover.service').read_text()
-assert 'WantedBy' not in (pkg/'nasj-bluegreen-recover.service').read_text()
+unit=(pkg/'nasj-bluegreen-recover.service').read_text()
+assert 'ExecStart=/usr/local/libexec/nasj-bluegreen-recovery-guard' in unit
+assert 'DefaultDependencies=no' in unit
+assert 'After=local-fs.target network.target' in unit
+assert 'Before=nginx.service multi-user.target' in unit
+assert 'WantedBy=multi-user.target' in unit
 assert 'ExecStart' in (pkg/'nasj-api@.service').read_text() and 'ExecStart' in (pkg/'nasj-web@.service').read_text()
 installer_text=installer.read_text()
 assert "printf 'native\\n'" in installer_text
-assert 'systemctl enable' not in installer_text and 'systemctl start' not in installer_text
+assert 'systemctl enable nasj-bluegreen-recover.service' in installer_text
+assert 'systemctl start' not in installer_text
 assert '/etc/nginx/conf.d/' not in installer_text
 # Package validation runs before root checks and before any target writes.
 with tempfile.TemporaryDirectory() as td:

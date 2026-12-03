@@ -106,6 +106,9 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
         active_slot = config.get("initial_slot", "blue")
     if active_slot not in ("blue", "green"): raise AdapterError("cannot determine active slot")
     slot = "green" if active_slot == "blue" else "blue"
+    fields["active_slot"]=active_slot
+    fields["candidate_slot"]=slot
+    record_phase(pending,old,candidate,fields,"activation_preparing")
     ports = config.get("ports", {"blue":{"api":3101,"web":3100},"green":{"api":3103,"web":3102}})[slot]
     envdir = Path(config.get("slot_env_dir", "/run/nasj-bluegreen")); envdir.mkdir(parents=True, exist_ok=True)
     for kind in ("api", "web"):

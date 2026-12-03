@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Mocked-service fault tests for D5 recovery; not guest/reboot qualification."""
+import fcntl
+import importlib.util
+import json
+import os
+import tempfile
+from pathlib import Path
+
+source = Path(__file__).with_name("nasj-bluegreen-recover.py")
+spec = importlib.util.spec_from_file_location("recover", source)
+recovery_module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(recovery_module)
+
+
+class SimulatedHost:
+    def __init__(self, active=None, ready=None, nginx=True, reload_ok=True, ps_children=""):
+        self.units = set(active or {"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service"})
+        self.ready = set(ready or {"blue", "green"})
+        self.nginx = nginx
+        self.reload_ok = reload_ok
+        self.ps_children = ps_children
+        self.calls = []
+
+    def __call__(self, argv, check=True):
+        self.calls.append(argv)
+
+        class Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        result = Result()
+        if argv[:2] == ["systemctl", "is-active"]:
+            unit = argv[-1]
+            if unit == "nginx.service":
+                result.returncode = 0 if self.nginx else 3
+            else:
+                result.returncode = 0 if unit in self.units else 3
+        elif argv[:2] == ["systemctl", "start"]:
+            self.units.update(argv[2:])
+        elif argv[:2] == ["systemctl", "stop"]:
+            self.units.difference_update(argv[2:])
+            if "nginx.service" in argv[2:]:
+                self.nginx = False
+        elif argv[0] == "ps":
+            result.stdout = self.ps_children
+        elif argv[:2] == ["systemctl", "reload"] and not self.reload_ok:
+            result.returncode = 1
+        elif argv[:2] == ["curl", "-fsS"]:
+            url = argv[-1]
+            slot = "blue" if ":1/" in url or ":2/" in url else "green"
+            result.returncode = 0 if slot in self.ready else 7
+        elif argv[0] == "/usr/bin/python3":
+            # The installer utility is stubbed; this confirms recovery invokes
+            # the existing journal utility while holding the D5 lock.
+            result.returncode = 0
+        if result.returncode and check:
+            raise recovery_module.RecoveryError(f"{argv[0]} failed (simulated)")
+        return result
+
+
+def fixture(route="green", phase="traffic_switched", current="old"):
+    temp = tempfile.TemporaryDirectory()
+    root = Path(temp.name)
+    owner = os.getuid()
+    releases, routes, receipts, state, claims = (root / name for name in ("releases", "routes", "auth", "state", "claims"))
+    for directory in (releases, routes, receipts, state, claims):
+        directory.mkdir()
+    old_sha, candidate_sha = "c" * 40, "a" * 40
+    old_digest, candidate_digest = "d" * 64, "b" * 64
+    for name, sha, digest in (("old", old_sha, old_digest), (candidate_sha, candidate_sha, candidate_digest)):
+        release = releases / name
+        release.mkdir()
+        (release / ".release.json").write_text(json.dumps({"sha": sha, "worker_protocol": "v1", "rollback_compatible": True}))
+        (release / ".artifact-sha256").write_text(digest)
+    blue_route, green_route = routes / "routes.blue.conf", routes / "routes.green.conf"
+    blue_route.write_text("blue")
+    green_route.write_text("green")
+    active_route = routes / "routes.active.conf"
+    active_route.symlink_to(green_route if route == "green" else blue_route)
+    pending = state / "pending"
+    pending.write_text(
+        f"{releases / 'old'}\n{releases / candidate_sha}\nstrategy=blue-green\nsha={candidate_sha}\n"
+        f"digest=sha256:{candidate_digest}\nphase={phase}\nmigration=unchanged\nbackup_verified=false\n"
+        f"migration_approval=none\nactive_slot=blue\ncandidate_slot=green\n"
+    )
+    pending.chmod(0o600)
+    claim = claims / candidate_sha
+    claim.mkdir()
+    (claim / "digest").write_text(f"sha256:{candidate_digest}\n")
+    (claim / "digest").chmod(0o600)
+    (state / "current").write_text(f"{old_sha} {old_digest}\n")
+    (state / "previous").write_text(f"{releases / 'older'}\n")
+    (state / "current").chmod(0o600)
+    (state / "previous").chmod(0o600)
+    install_journal = state / "bluegreen-install" / "install-transaction.json"
+    lock = os.open(root / "deploy.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    nginx_pid = root / "nginx.pid"
+    nginx_pid.write_text("100\n")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    config = {
+        "pending": str(pending), "release_root": str(releases), "authorization_dir": str(receipts),
+        "claims_dir": str(claims), "routes_dir": str(routes), "active_route": str(active_route),
+        "nginx_bin": "nginx", "nginx_config": "nginx.conf", "nginx_unit": "nginx.service",
+        "d5_state_dir": str(state), "owner_uid": owner, "migration_pending": str(root / "migration.pending"),
+        "install_journal": str(install_journal), "package_transaction": str(root / "package-transaction.py"),
+        "install_root": str(root), "ports": {"blue": {"api": 1, "web": 2}, "green": {"api": 3, "web": 4}},
+        "legacy_worker_unit": "nasj-worker.service", "nginx_pid_file": str(nginx_pid),
+    }
+    return temp, root, config, lock, releases, routes, state, install_journal
+
+
+def expect_error(config, lock, host, match):
+    try:
+        recovery_module.recovery(config, lock, host)
+        raise AssertionError(f"expected recovery error matching {match}")
+    except recovery_module.RecoveryError as error:
+        assert match in str(error), str(error)
+
+
+# Route and worker side effects occurred but the durable phase/pointers did not:
+# observed runtime wins and D5 commits its existing authorized transaction.
+t, root, config, lock, releases, routes, state, journal = fixture(route="green", phase="route_switching")
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-api@green.service", "nasj-web@green.service", "nasj-worker@green.service"})
+assert recovery_module.recovery(config, lock, host) == "FINALIZED_D5_TRANSACTION"
+assert not Path(config["pending"]).exists()
+assert (state / "current").read_text().strip() == f"{'a' * 40} {'b' * 64}"
+assert (state / "previous").read_text().strip() == str(releases / "old")
+assert recovery_module.recovery(config, lock, host) == "NO_PENDING_D5_TRANSACTION"
+t.cleanup()
+
+# Interruption before route switching returns service/worker/routing to old;
+# repeated recovery sees no pending operation and causes no further side effect.
+t, root, config, lock, releases, routes, state, journal = fixture(route="blue", phase="candidate_starting")
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service"})
+assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION"
+assert Path(config["active_route"]).resolve() == routes / "routes.blue.conf"
+assert not Path(config["pending"]).exists()
+calls = len(host.calls)
+assert recovery_module.recovery(config, lock, host) == "NO_PENDING_D5_TRANSACTION"
+assert len(host.calls) == calls
+t.cleanup()
+
+# Every persisted phase is reconciled from observed runtime state: pre-route
+# phases roll back to old; post-route phases finalize only when candidate API,
+# web, route and singleton worker all agree.
+for phase in ("activating", "activation_preparing", "candidate_starting", "candidate_ready_check", "route_validation", "route_switching"):
+    t, root, config, lock, *_ = fixture(route="blue", phase=phase)
+    host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service"})
+    assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION", phase
+    t.cleanup()
+for phase in ("traffic_switched", "drain_complete", "worker_stopping", "worker_stopped", "worker_handover_complete", "old_slot_retiring", "activation_complete"):
+    t, root, config, lock, *_ = fixture(route="green", phase=phase)
+    host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-api@green.service", "nasj-web@green.service", "nasj-worker@green.service"})
+    assert recovery_module.recovery(config, lock, host) == "FINALIZED_D5_TRANSACTION", phase
+    t.cleanup()
+
+# Candidate failed readiness during startup: return ownership and routing to
+# the known-good old slot, then retire the candidate services.
+t, root, config, lock, releases, routes, state, journal = fixture(route="blue", phase="candidate_ready_check")
+host = SimulatedHost(
+    active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-api@green.service", "nasj-web@green.service"},
+    ready={"blue"},
+)
+assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION"
+assert "nasj-api@green.service" not in host.units and "nasj-web@green.service" not in host.units
+t.cleanup()
+
+# Worker handover completed before its phase write. Route remains old, so the
+# candidate worker is stopped before D5 restores the singleton old worker.
+t, root, config, lock, releases, routes, state, journal = fixture(route="blue", phase="worker_stopping")
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@green.service"})
+assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION"
+assert "nasj-worker@blue.service" in host.units and "nasj-worker@green.service" not in host.units
+t.cleanup()
+
+# After route switch, a failed candidate is rolled back only after old readiness
+# and singleton ownership have been restored.
+t, root, config, lock, releases, routes, state, journal = fixture(route="green", phase="traffic_switched")
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@green.service"}, ready={"blue"})
+assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION"
+assert Path(config["active_route"]).resolve() == routes / "routes.blue.conf"
+assert "nasj-worker@blue.service" in host.units and "nasj-worker@green.service" not in host.units
+assert any(call[:2] == ["systemctl", "reload"] for call in host.calls)
+t.cleanup()
+
+# Failed Nginx reload closes the daemon and retains the pending D5 transaction.
+t, root, config, lock, routes, *_ = fixture(route="green")
+host = SimulatedHost(
+    active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@green.service"},
+    ready={"blue"}, reload_ok=False,
+)
+expect_error(config, lock, host, "systemctl failed")
+assert not host.nginx and Path(config["pending"]).exists()
+t.cleanup()
+
+# A bounded drain expiration leaves both slots available and keeps D5 pending.
+t, root, config, lock, *_ = fixture(route="green")
+config["drain_timeout"] = 0
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-api@green.service", "nasj-web@green.service", "nasj-worker@green.service"}, ps_children="424242\n")
+original_ticks = recovery_module.proc_start_ticks
+recovery_module.proc_start_ticks = lambda pid: 99
+try:
+    expect_error(config, lock, host, "drain expired")
+finally:
+    recovery_module.proc_start_ticks = original_ticks
+assert Path(config["pending"]).exists()
+assert "nasj-api@blue.service" in host.units and "nasj-web@blue.service" in host.units
+t.cleanup()
+
+# Invalid pending, migration uncertainty, pointer mismatch and ambiguous worker
+# ownership all fail closed without clearing D5 state.
+t, root, config, lock, *_ = fixture()
+Path(config["pending"]).write_text("broken\n")
+expect_error(config, lock, SimulatedHost(), "malformed")
+assert Path(config["pending"]).exists()
+t.cleanup()
+
+t, root, config, lock, *_ = fixture()
+Path(config["migration_pending"]).touch()
+expect_error(config, lock, SimulatedHost(), "migration remains pending")
+t.cleanup()
+
+t, root, config, lock, *_ = fixture()
+(Path(config["d5_state_dir"]) / "current").write_text("e" * 40 + " " + "f" * 64)
+expect_error(config, lock, SimulatedHost(), "matches neither")
+t.cleanup()
+
+t, root, config, lock, *_ = fixture(route="blue")
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service", "nasj-worker@green.service"})
+expect_error(config, lock, host, "ownership is ambiguous")
+t.cleanup()
+
+# A candidate-current transaction with an approval not bound to the old and
+# candidate identities cannot be rolled back automatically.
+t, root, config, lock, *_ = fixture(route="blue")
+(Path(config["d5_state_dir"]) / "current").write_text(f"{'a' * 40} {'b' * 64}\n")
+(Path(config["d5_state_dir"]) / "previous").write_text(str(Path(config["release_root"]) / "old") + "\n")
+pending_text = Path(config["pending"]).read_text().replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true").replace("migration_approval=none", "migration_approval=expand-contract wrong-old sha256:" + "b" * 64)
+Path(config["pending"]).write_text(pending_text)
+candidate_manifest = Path(config["release_root"]) / ("a" * 40) / ".release.json"
+candidate_manifest.write_text(json.dumps({"sha": "a" * 40, "worker_protocol": "v1"}))
+expect_error(config, lock, SimulatedHost(), "approval does not bind")
+t.cleanup()
+
+t, root, config, lock, *_ = fixture()
+candidate_digest_path = Path(config["release_root"]) / ("a" * 40) / ".artifact-sha256"
+candidate_digest_path.write_text("0" * 64)
+expect_error(config, lock, SimulatedHost(), "identity or artifact digest")
+t.cleanup()
+
+t, root, config, lock, *_ = fixture()
+claim = Path(config["claims_dir"]) / ("a" * 40) / "digest"
+claim.unlink()
+expect_error(config, lock, SimulatedHost(), "authorization is missing")
+t.cleanup()
+
+# D5 lock contention is rejected; no service state is touched.
+t, root, config, lock, *_ = fixture()
+fcntl.flock(lock, fcntl.LOCK_UN)
+other = os.open(root / "deploy.lock", os.O_RDWR)
+fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+try:
+    expect_error(config, lock, SimulatedHost(), "lock is occupied")
+finally:
+    fcntl.flock(other, fcntl.LOCK_UN)
+    os.close(other)
+t.cleanup()
+
+# Startup recovery coordinates the existing installation journal before D5
+# deployment reconciliation, while using the same already-held lock.
+t, root, config, lock, *_ = fixture()
+Path(config["pending"]).unlink()
+journal = Path(config["install_journal"])
+journal.parent.mkdir()
+journal.write_text('{"phase":"replacing","entries":[{"path":"etc/nasj/activation-strategy","existed":true}]}')
+journal.chmod(0o600)
+Path(config["package_transaction"]).write_text("# simulated existing utility")
+Path(config["package_transaction"]).chmod(0o755)
+host = SimulatedHost()
+assert recovery_module.recovery(config, lock, host) == "INSTALLATION_RECOVERED_NO_DEPLOYMENT_PENDING"
+assert host.calls[0][:4] == ["/usr/bin/python3", config["package_transaction"], "recover", "--root"]
+t.cleanup()
+
+# Pending transactions for the unchanged native strategy are never interpreted
+# as blue-green state or silently cleared.
+t, root, config, lock, *_ = fixture()
+Path(config["pending"]).write_text(Path(config["pending"]).read_text().replace("strategy=blue-green", "strategy=native"))
+expect_error(config, lock, SimulatedHost(), "not blue-green")
+t.cleanup()
+
+print("PASS D5 recovery mocked-service fault simulations: finalize/rollback, fail-closed states, D5 lock, install journal coordination, idempotent repeat; no guest reboot qualification")
