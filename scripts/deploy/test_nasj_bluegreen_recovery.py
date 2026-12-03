@@ -14,12 +14,13 @@ spec.loader.exec_module(recovery_module)
 
 
 class SimulatedHost:
-    def __init__(self, active=None, ready=None, nginx=True, reload_ok=True, ps_children=""):
+    def __init__(self, active=None, ready=None, nginx=True, reload_ok=True, ps_children="", readiness_failures=0):
         self.units = set(active if active is not None else {"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service"})
         self.ready = set(ready or {"blue", "green"})
         self.nginx = nginx
         self.reload_ok = reload_ok
         self.ps_children = ps_children
+        self.readiness_failures = readiness_failures
         self.calls = []
 
     def __call__(self, argv, check=True):
@@ -50,7 +51,11 @@ class SimulatedHost:
         elif argv[:2] == ["curl", "-fsS"]:
             url = argv[-1]
             slot = "blue" if ":1/" in url or ":2/" in url else "green"
-            result.returncode = 0 if slot in self.ready else 7
+            if self.readiness_failures:
+                self.readiness_failures -= 1
+                result.returncode = 7
+            else:
+                result.returncode = 0 if slot in self.ready else 7
         elif argv[0] == "/usr/bin/python3":
             # The installer utility is stubbed; this confirms recovery invokes
             # the existing journal utility while holding the D5 lock.
@@ -331,6 +336,16 @@ assert not Path(config["pending"]).exists()
 start_stop_calls = [call for call in boot_host.calls if call[:2] in (["systemctl", "start"], ["systemctl", "stop"])]
 assert recovery_module.recovery(config, lock, boot_host) == result
 assert [call for call in boot_host.calls if call[:2] in (["systemctl", "start"], ["systemctl", "stop"])] == start_stop_calls
+t.cleanup()
+
+# A just-started committed slot may need several readiness probes before it is
+# healthy. D5 recovery waits within its configured bound instead of failing on
+# the first probe.
+t, root, config, lock, releases, routes, state, journal = fixture(route="blue", phase="candidate_starting")
+host = SimulatedHost(active=set(), readiness_failures=2)
+assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION"
+assert "nasj-api@blue.service" in host.units and "nasj-web@blue.service" in host.units
+assert "nasj-worker@blue.service" in host.units
 t.cleanup()
 
 # Startup recovery coordinates the existing installation journal before D5

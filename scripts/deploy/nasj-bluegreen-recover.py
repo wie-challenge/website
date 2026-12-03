@@ -535,8 +535,12 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
         prepare_slot_env(slot, ("api", "web"))
         if not active_unit(f"nasj-api@{slot}.service") or not active_unit(f"nasj-web@{slot}.service"):
             cmd(["systemctl", "start", f"nasj-api@{slot}.service", f"nasj-web@{slot}.service"])
-        if not service_ready(slot):
-            raise RecoveryError(f"{slot} API/web private readiness failed; retaining D5 pending transaction")
+        deadline = time.monotonic() + int(config.get("ready_timeout", 45))
+        while time.monotonic() < deadline:
+            if service_ready(slot):
+                return
+            time.sleep(0.25)
+        raise RecoveryError(f"{slot} API/web private readiness failed; retaining D5 pending transaction")
 
     workers = [slot for slot in ("blue", "green") if active_unit(f"nasj-worker@{slot}.service")]
     legacy_worker = active_unit(config.get("legacy_worker_unit", "nasj-worker.service"))
