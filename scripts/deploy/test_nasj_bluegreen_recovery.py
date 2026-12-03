@@ -15,7 +15,7 @@ spec.loader.exec_module(recovery_module)
 
 class SimulatedHost:
     def __init__(self, active=None, ready=None, nginx=True, reload_ok=True, ps_children=""):
-        self.units = set(active or {"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service"})
+        self.units = set(active if active is not None else {"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service"})
         self.ready = set(ready or {"blue", "green"})
         self.nginx = nginx
         self.reload_ok = reload_ok
@@ -113,7 +113,10 @@ def fixture(route="green", phase="traffic_switched", current="old"):
         "install_journal": str(install_journal), "package_transaction": str(root / "package-transaction.py"),
         "install_root": str(root), "ports": {"blue": {"api": 1, "web": 2}, "green": {"api": 3, "web": 4}},
         "legacy_worker_unit": "nasj-worker.service", "nginx_pid_file": str(nginx_pid),
+        "slot_env_dir": str(root / "run"), "runtime_env": str(root / "runtime.env"),
     }
+    (root / "run").mkdir(mode=0o700)
+    (root / "runtime.env").write_text("DATABASE_URL=postgres://synthetic\n")
     return temp, root, config, lock, releases, routes, state, install_journal
 
 
@@ -284,6 +287,45 @@ try:
 finally:
     fcntl.flock(other, fcntl.LOCK_UN)
     os.close(other)
+t.cleanup()
+
+# With no pending transaction, native remains a no-op. For an explicitly
+# blue-green D5 strategy, boot recovery reconstructs volatile slot env files,
+# starts only the committed slot, verifies readiness and acquires its worker.
+t, root, config, lock, releases, routes, state, journal = fixture(route="green")
+Path(config["pending"]).unlink()
+deployment_config = root / "deploy.conf"
+deployment_config.write_text("ACTIVATION_STRATEGY=native\n")
+deployment_config.chmod(0o600)
+config["deployment_config"] = str(deployment_config)
+native_host = SimulatedHost(active=set())
+assert recovery_module.recovery(config, lock, native_host) == "NO_PENDING_D5_TRANSACTION"
+assert not any(call[:2] == ["systemctl", "start"] for call in native_host.calls)
+deployment_config.write_text("ACTIVATION_STRATEGY=blue-green\n")
+candidate = releases / ("a" * 40)
+Path(config["current_link"]).unlink()
+Path(config["current_link"]).symlink_to(candidate)
+(state / "current").write_text(f"{'a' * 40} {'b' * 64}\n")
+active_route = Path(config["active_route"])
+active_route.unlink()
+active_route.symlink_to(routes / "routes.green.conf")
+ports = config["ports"]["green"]
+(routes / "routes.green.conf").write_text(
+    f"upstream nasj_api {{ server 127.0.0.1:{ports['api']}; }}\n"
+    f"upstream nasj_web {{ server 127.0.0.1:{ports['web']}; }}\n"
+)
+boot_host = SimulatedHost(active=set())
+result = recovery_module.recovery(config, lock, boot_host)
+assert result.startswith("ACTIVE_BLUE_GREEN_SLOT_RECOVERED slot=green")
+assert {"nasj-api@green.service", "nasj-web@green.service", "nasj-worker@green.service"} <= boot_host.units
+assert "nasj-api@blue.service" not in boot_host.units and "nasj-web@blue.service" not in boot_host.units
+for kind in ("api", "web", "worker"):
+    env = Path(config["slot_env_dir"]) / f"{kind}-green.env"
+    assert f"RELEASE_PATH={candidate}" in env.read_text()
+assert not Path(config["pending"]).exists()
+start_stop_calls = [call for call in boot_host.calls if call[:2] in (["systemctl", "start"], ["systemctl", "stop"])]
+assert recovery_module.recovery(config, lock, boot_host) == result
+assert [call for call in boot_host.calls if call[:2] in (["systemctl", "start"], ["systemctl", "stop"])] == start_stop_calls
 t.cleanup()
 
 # Startup recovery coordinates the existing installation journal before D5

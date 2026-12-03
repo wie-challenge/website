@@ -166,6 +166,167 @@ def recover_installation(config: dict, cmd) -> str:
     return "recovered"
 
 
+def configured_activation_strategy(config: dict, owner_uid: int) -> str:
+    """Read D5's existing deployment setting; absence keeps native activation."""
+    path = Path(config.get("deployment_config", "/etc/nasj/deploy.conf"))
+    if not path.exists():
+        return "native"
+    secure_file(path, owner_uid, 0o077)
+    values: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise RecoveryError("D5 deployment configuration is malformed")
+        key, value = line.split("=", 1)
+        if key in values:
+            raise RecoveryError(f"duplicate D5 deployment setting: {key}")
+        values[key] = value
+    strategy = values.get("ACTIVATION_STRATEGY", "native")
+    if strategy not in {"native", "blue-green"}:
+        raise RecoveryError("D5 activation strategy is invalid; refusing startup recovery")
+    return strategy
+
+
+def recover_active_slot(config: dict, cmd, owner_uid: int) -> str:
+    """Rebuild volatile blue-green runtime state from D5's committed state.
+
+    systemd runs this before Nginx. The D5 current record, canonical release
+    link, and actual active-route symlink must agree before services start.
+    """
+    if configured_activation_strategy(config, owner_uid) != "blue-green":
+        return "NO_PENDING_D5_TRANSACTION"
+    migration_pending = Path(config.get("migration_pending", "/var/lib/nasj-deploy/migration.pending"))
+    if migration_pending.exists():
+        raise RecoveryError("D5 migration remains pending; refusing active-slot startup")
+
+    state = Path(config["d5_state_dir"])
+    current_path = state / "current"
+    secure_file(current_path, owner_uid, 0o077)
+    current = current_path.read_text().strip()
+    match = re.fullmatch(r"([0-9a-f]{40}) ([0-9a-f]{64})", current)
+    if not match:
+        raise RecoveryError("D5 current release identity is malformed; refusing active-slot startup")
+    sha, digest = match.groups()
+
+    release_root = Path(config["release_root"])
+    secure_directory(release_root, owner_uid)
+    release = release_root / sha
+    if release.is_symlink() or not release.is_dir():
+        raise RecoveryError("D5 current release directory is missing or unsafe")
+    secure_directory(release, owner_uid)
+    secure_file(release / ".release.json", owner_uid, 0o022)
+    secure_file(release / ".artifact-sha256", owner_uid, 0o022)
+    manifest = json.loads((release / ".release.json").read_text())
+    if manifest.get("sha") != sha or (release / ".artifact-sha256").read_text().strip() != digest:
+        raise RecoveryError("D5 current release manifest or digest disagrees with its committed identity")
+    if not isinstance(manifest.get("worker_protocol"), str) or not manifest["worker_protocol"]:
+        raise RecoveryError("current release has no worker protocol contract; refusing worker startup")
+
+    claims = Path(config.get("claims_dir", "/var/lib/nasj-deploy/provenance-claims"))
+    auth_dir = Path(config.get("authorization_dir", "/etc/nasj/releases"))
+    authorized = False
+    claim = claims / sha / "digest"
+    auth = auth_dir / sha
+    if claims.exists():
+        secure_directory(claims, owner_uid)
+    if auth_dir.exists():
+        secure_directory(auth_dir, owner_uid)
+    for receipt in (claim, auth):
+        if receipt.exists():
+            secure_file(receipt, owner_uid, 0o022 if receipt == auth else 0o077)
+            authorized = authorized or receipt.read_text().strip() == f"sha256:{digest}"
+    if not authorized:
+        raise RecoveryError("D5 current release authorization is missing or mismatched")
+
+    current_link = Path(config.get("current_link", "/srv/nasj"))
+    if not current_link.is_symlink() or current_link.resolve() != release.resolve():
+        raise RecoveryError("D5 current pointer and canonical release link disagree")
+    routes = Path(config["routes_dir"])
+    active_route = Path(config["active_route"])
+    secure_directory(routes, owner_uid)
+    expected_routes = {slot: routes / f"routes.{slot}.conf" for slot in ("blue", "green")}
+    if not active_route.is_symlink():
+        raise RecoveryError("active D5 route is not a slot symlink")
+    observed_route = active_route.resolve()
+    slot = next((name for name, route in expected_routes.items() if observed_route == route.resolve()), None)
+    if slot is None:
+        raise RecoveryError("active D5 route does not select a known slot")
+
+    ports = config["ports"][slot]
+    route_file = expected_routes[slot]
+    secure_file(route_file, owner_uid, 0o022)
+    expected_config = (
+        f"upstream nasj_api {{ server 127.0.0.1:{ports['api']}; }}\n"
+        f"upstream nasj_web {{ server 127.0.0.1:{ports['web']}; }}\n"
+    )
+    if route_file.read_text() != expected_config:
+        raise RecoveryError("active route content does not match the selected slot's private ports")
+    cmd([config["nginx_bin"], "-t", "-c", config["nginx_config"]])
+
+    env_dir = Path(config.get("slot_env_dir", "/run/nasj-bluegreen"))
+    env_dir.mkdir(parents=True, exist_ok=True)
+    env_dir_stat = env_dir.stat()
+    if env_dir_stat.st_uid != owner_uid or stat.S_IMODE(env_dir_stat.st_mode) & 0o077:
+        raise RecoveryError("blue-green runtime environment directory permissions are unsafe")
+    runtime_env = config.get("runtime_env", "/etc/nasj/runtime.env")
+    for kind in ("api", "web", "worker"):
+        fields = [f"RUNTIME_ENV={runtime_env}", f"RELEASE_PATH={release}"]
+        if kind != "worker":
+            fields.append(f"{kind.upper()}_PORT={ports[kind]}")
+        atomic_write(env_dir / f"{kind}-{slot}.env", ("\n".join(fields) + "\n").encode())
+
+    def active(unit: str) -> bool:
+        return cmd(["systemctl", "is-active", "--quiet", unit], False).returncode == 0
+
+    other = "green" if slot == "blue" else "blue"
+    for unit in (f"nasj-api@{slot}.service", f"nasj-web@{slot}.service"):
+        if not active(unit):
+            cmd(["systemctl", "start", unit])
+
+    deadline = time.monotonic() + int(config.get("ready_timeout", 45))
+    while time.monotonic() < deadline:
+        api_ok = cmd(["curl", "-fsS", "--max-time", "2", f"http://127.0.0.1:{ports['api']}/api/health/ready"], False).returncode == 0
+        web_ok = cmd(["curl", "-fsS", "--max-time", "2", "-o", "/dev/null", f"http://127.0.0.1:{ports['web']}/"], False).returncode == 0
+        if active(f"nasj-api@{slot}.service") and active(f"nasj-web@{slot}.service") and api_ok and web_ok:
+            break
+        time.sleep(.25)
+    else:
+        raise RecoveryError(f"committed {slot} API/web services failed private readiness")
+
+    # The committed route has no pending drain. Retire any stale non-routed
+    # slot services only after the selected slot is proven ready.
+    for unit in (f"nasj-api@{other}.service", f"nasj-web@{other}.service"):
+        if active(unit):
+            cmd(["systemctl", "stop", unit])
+            if active(unit):
+                raise RecoveryError(f"stale {other} service did not stop")
+
+    worker_units = [f"nasj-worker@{name}.service" for name in ("blue", "green") if active(f"nasj-worker@{name}.service")]
+    legacy = config.get("legacy_worker_unit", "nasj-worker.service")
+    legacy_active = active(legacy)
+    if len(worker_units) > 1 or (worker_units and legacy_active):
+        raise RecoveryError("singleton worker ownership is ambiguous during active-slot startup")
+    wanted = f"nasj-worker@{slot}.service"
+    current_worker = worker_units[0] if worker_units else None
+    if current_worker and current_worker != wanted:
+        raise RecoveryError("singleton worker release does not match the committed active slot")
+    if legacy_active:
+        # D5's already-committed blue-green selection supersedes the native
+        # worker. Stop it before acquiring the slot's persistent flock.
+        cmd(["systemctl", "stop", legacy])
+        if active(legacy):
+            raise RecoveryError("legacy D5 worker did not stop before slot ownership handover")
+    if not current_worker:
+        cmd(["systemctl", "start", wanted])
+    if not active(wanted):
+        raise RecoveryError("committed active-slot worker failed to acquire singleton ownership")
+    if active(legacy) or active(f"nasj-worker@{other}.service"):
+        raise RecoveryError("more than one D5 singleton worker is active after startup recovery")
+    return f"ACTIVE_BLUE_GREEN_SLOT_RECOVERED slot={slot} sha={sha}"
+
+
 def recovery(config: dict, lock_fd: int, cmd=run) -> str:
     held_lock(lock_fd)
     owner_uid = int(config.get("owner_uid", 0))
@@ -181,7 +342,9 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
     if pending.parent.resolve() != d5_state_dir.resolve():
         raise RecoveryError("D5 pending transaction is outside the authoritative state directory")
     if not pending.exists():
-        return "NO_PENDING_D5_TRANSACTION" if install_result == "clean" else "INSTALLATION_RECOVERED_NO_DEPLOYMENT_PENDING"
+        if install_result != "clean":
+            return "INSTALLATION_RECOVERED_NO_DEPLOYMENT_PENDING"
+        return recover_active_slot(config, cmd, owner_uid)
 
     old_text, candidate_text, fields = read_pending(pending, owner_uid)
     if Path(config.get("migration_pending", "/var/lib/nasj-deploy/migration.pending")).exists():
