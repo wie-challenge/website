@@ -131,8 +131,36 @@ process despite the earlier cleanup note saying it had been released. The
 retry reused that already-exclusive lock; it did not start a competing lock
 owner. The previous cleanup statement was inaccurate.
 
-**P6-B remains incomplete.** No actual GitHub attestation was accepted and no
-D5 blue-green activation ran. Before the next authenticated attempt, the
-credential must be installed in the guest; its remaining use is now limited to
-the unchanged D5 verifier and attested deploy path. It is removed by the
-runner's exit cleanup.
+At the end of the first retry, actual GitHub attestation and D5 activation had
+not run. The subsequent actual verifier and D5 results are recorded in the
+section below.
+
+## Actual provenance and D5 gate result — 2026-12-03
+
+After correcting the guest PATH, a subsequent authenticated run succeeded
+through actual provenance verification. The unchanged D5 verifier reported
+`Verified provenance, signed artifact binding and prerequisite CI` for source
+`2593906e7a122e4b55ae67f4ebcb4c9b1c79c488`, run `47144351505`, attempt 2,
+artifact `15754670358`. The artifact ZIP digest and inner release digest were
+verified as recorded above. The root-owned credential was removed on runner
+exit.
+
+D5 verified and extracted the immutable release, then failed closed before
+creating a pending transaction. The schema check recorded
+`SCHEMA_PENDING count=2`; the required release-specific
+`expand-contract <old-sha> sha256:<bundle-digest>` approval file was absent.
+D5 therefore did not invoke the migration backup helper, execute a migration,
+or activate blue-green. No approval or backup evidence was added. The
+provenance/replay claim was durably created before the schema gate and remains
+root-owned. The current release pointer and route remain on the original blue
+release, public readiness is HTTP 200, the singleton worker remains on blue,
+and D5 has no pending transaction.
+
+The verified ZIP, bundle, and manifest are preserved in a root-only
+qualification cache inside the disposable guest so the same bytes can be used
+for an authorized replay check without downloading again. An actual D5 replay
+rejection has not yet been exercised; the replay-only check requires another
+authenticated invocation of the unchanged verifier. P6-B is not PASS until
+that check and the authorized activation gate are resolved. The existing
+missing migration approval is a D5 authorization boundary, not something this
+qualification run may create or bypass.
