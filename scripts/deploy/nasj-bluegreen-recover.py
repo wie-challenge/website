@@ -516,7 +516,23 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
             cmd(["curl", "-fsS", "--max-time", "2", f"http://127.0.0.1:{ports['api']}/api/health/ready"], False).returncode == 0 and \
             cmd(["curl", "-fsS", "--max-time", "2", "-o", "/dev/null", f"http://127.0.0.1:{ports['web']}/"], False).returncode == 0
 
+    def prepare_slot_env(slot: str, kinds: tuple[str, ...]) -> None:
+        release = old if slot == old_slot else candidate if slot == new_slot else None
+        if release is None:
+            raise RecoveryError("cannot bind runtime environment to an authorized D5 release")
+        env_dir = Path(config.get("slot_env_dir", "/run/nasj-bluegreen"))
+        env_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        env_stat = env_dir.lstat()
+        if not stat.S_ISDIR(env_stat.st_mode) or env_stat.st_uid != owner_uid or stat.S_IMODE(env_stat.st_mode) & 0o077:
+            raise RecoveryError("blue-green runtime environment directory permissions are unsafe")
+        for kind in kinds:
+            values = [f"RUNTIME_ENV={config['runtime_env']}", f"RELEASE_PATH={release}"]
+            if kind != "worker":
+                values.append(f"{kind.upper()}_PORT={config['ports'][slot][kind]}")
+            atomic_write(env_dir / f"{kind}-{slot}.env", ("\n".join(values) + "\n").encode())
+
     def ensure_ready(slot: str) -> None:
+        prepare_slot_env(slot, ("api", "web"))
         if not active_unit(f"nasj-api@{slot}.service") or not active_unit(f"nasj-web@{slot}.service"):
             cmd(["systemctl", "start", f"nasj-api@{slot}.service", f"nasj-web@{slot}.service"])
         if not service_ready(slot):
@@ -547,6 +563,7 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
                 raise RecoveryError("legacy worker cannot own candidate release during blue-green finalization")
             return
         if worker_slot is None:
+            prepare_slot_env(slot, ("worker",))
             cmd(["systemctl", "start", wanted])
             if not active_unit(wanted):
                 raise RecoveryError(f"{wanted} failed to acquire singleton ownership")

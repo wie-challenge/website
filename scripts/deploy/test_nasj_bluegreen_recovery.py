@@ -148,6 +148,7 @@ assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTI
 assert Path(config["active_route"]).resolve() == routes / "routes.blue.conf"
 assert Path(config["current_link"]).resolve() == releases / "old"
 assert not Path(config["pending"]).exists()
+assert f"RELEASE_PATH={releases / 'old'}" in (Path(config["slot_env_dir"]) / "worker-blue.env").read_text()
 calls = len(host.calls)
 assert recovery_module.recovery(config, lock, host) == "NO_PENDING_D5_TRANSACTION"
 assert len(host.calls) == calls
