@@ -24,6 +24,7 @@ assert "printf 'native\\n'" in installer_text
 assert 'systemctl enable nasj-bluegreen-recover.service' in installer_text
 assert 'systemctl start' not in installer_text
 assert '/etc/nginx/conf.d/' not in installer_text
+assert 'unsafe D5 deployment lock ownership or permissions' in installer_text
 # Package validation runs before root checks and before any target writes.
 with tempfile.TemporaryDirectory() as td:
  root=Path(td); dest=root/'repo'; (dest/'infrastructure/production').mkdir(parents=True)

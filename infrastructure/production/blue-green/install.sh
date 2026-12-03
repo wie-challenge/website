@@ -44,6 +44,7 @@ etc=$(path /etc/nasj); state=$(path /var/lib/nasj-deploy); releases=$(path /srv/
 expected_uid=${NASJ_INSTALL_TEST_UID:-0}
 [[ $(stat -c '%u:%a' "$etc") == "$expected_uid:711" && $(stat -c '%u:%a' "$state") == "$expected_uid:700" && $(stat -c '%u:%a' "$releases") == "$expected_uid:755" ]] || { echo 'unsafe D5 directory permissions' >&2; exit 1; }
 exec 9>"$state/deploy.lock"; flock -n 9 || { echo 'D5 deployment lock busy' >&2; exit 1; }
+[[ $(stat -c '%u:%a' "$state/deploy.lock") == "$expected_uid:600" ]] || { echo 'unsafe D5 deployment lock ownership or permissions' >&2; exit 1; }
 [[ ! -e $state/pending && ! -e $state/migration.pending && ! -e $state/recovery.pending && ! -e $state/pending.recovery ]] || { echo 'D5 recovery/migration pending' >&2; exit 1; }
 tx=$repo_root/infrastructure/production/blue-green/package-transaction.py
 txroot=${root:-/}
