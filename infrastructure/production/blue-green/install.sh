@@ -19,7 +19,7 @@ PY
   exit 0
 fi
 [[ $# == 0 || ( $# == 1 && $1 == --rollback ) ]] || { echo 'usage: install.sh [--check-package|--rollback]' >&2; exit 2; }
-[[ $EUID == 0 ]] || { echo 'must run as root' >&2; exit 1; }
+[[ $EUID == 0 || ${NASJ_INSTALL_TEST_MODE:-} == true ]] || { echo 'must run as root' >&2; exit 1; }
 root=${NASJ_INSTALL_ROOT:-}
 path() { printf '%s%s' "$root" "$1"; }
 # Test root redirection is for isolated filesystem tests only.
@@ -37,13 +37,18 @@ PY
 for cmd in install systemctl nginx df find flock python3 ss rg awk stat systemd-analyze; do command -v "$cmd" >/dev/null || { echo "missing dependency: $cmd" >&2; exit 1; }; done
 etc=$(path /etc/nasj); state=$(path /var/lib/nasj-deploy); releases=$(path /srv/nasj-releases); systemd=$(path /etc/systemd/system)
 [[ -d $etc && -d $state && -d $releases && -x $(path /usr/local/sbin/nasj-deploy) ]] || { echo 'D5 installation not found' >&2; exit 1; }
-[[ $(stat -c '%u:%a' "$etc") == 0:711 && $(stat -c '%u:%a' "$state") == 0:700 && $(stat -c '%u:%a' "$releases") == 0:755 ]] || { echo 'unsafe D5 directory permissions' >&2; exit 1; }
+expected_uid=${NASJ_INSTALL_TEST_UID:-0}
+[[ $(stat -c '%u:%a' "$etc") == "$expected_uid:711" && $(stat -c '%u:%a' "$state") == "$expected_uid:700" && $(stat -c '%u:%a' "$releases") == "$expected_uid:755" ]] || { echo 'unsafe D5 directory permissions' >&2; exit 1; }
 exec 9>"$state/deploy.lock"; flock -n 9 || { echo 'D5 deployment lock busy' >&2; exit 1; }
-[[ ! -e $state/pending && ! -e $state/migration.pending ]] || { echo 'D5 recovery/migration pending' >&2; exit 1; }
+[[ ! -e $state/pending && ! -e $state/migration.pending && ! -e $state/recovery.pending && ! -e $state/pending.recovery ]] || { echo 'D5 recovery/migration pending' >&2; exit 1; }
+tx=$repo_root/infrastructure/production/blue-green/package-transaction.py
+txroot=${root:-/}
+txjournal=$state/bluegreen-install/install-transaction.json
+# A prior interrupted file transaction is recovered only while holding D5's lock.
+if [[ -f $txjournal ]]; then python3 "$tx" recover --root "$txroot"; fi
 if [[ ${1:-} == --rollback ]]; then
-  journal=$state/bluegreen-install/install-transaction.json
-  [[ -f $journal ]] || { echo 'INSTALL_ROLLBACK_UNAVAILABLE' >&2; exit 1; }
-  python3 "$repo_root/infrastructure/production/blue-green/package-transaction.py" rollback --root "${root:-/}"
+  [[ -f $txjournal ]] || { echo 'INSTALL_ROLLBACK_UNAVAILABLE' >&2; exit 1; }
+  python3 "$tx" rollback --root "$txroot"
   if [[ -z $root ]]; then nginx -t; systemctl daemon-reload; fi
   exit 0
 fi
@@ -52,25 +57,44 @@ fi
 for port in 3100 3101 3102 3103; do ! ss -H -lnt "sport = :$port" | rg -q . || { echo "slot port $port is occupied" >&2; exit 1; }; done
 read -r free _ < <(df -Pk "$releases" | awk 'NR==2{print $4, $2}'); (( free > 5242880 )) || { echo 'insufficient release storage' >&2; exit 1; }
 inodes=$(df -Pi "$releases" | awk 'NR==2{print $4}'); (( inodes > 10000 )) || { echo 'insufficient release inodes' >&2; exit 1; }
-# Snapshot only package-managed paths; never touch D5 data, releases or credentials.
-snap=$(path /var/lib/nasj-deploy/bluegreen-install); install -d -o root -g root -m 0700 "$snap"
-if [[ ! -e $snap/previous-files.json ]]; then printf '{"files":[]}' > "$snap/previous-files.json"; chmod 600 "$snap/previous-files.json"; fi
-backup=$(mktemp -d "$snap/snapshot.XXXXXX")
-managed=(/usr/local/libexec/nasj-bluegreen-activate /etc/nasj/bluegreen/adapter.json /etc/nasj/activation-strategy /etc/nasj/nginx-bluegreen.conf /etc/systemd/system/nasj-api@.service /etc/systemd/system/nasj-web@.service /etc/systemd/system/nasj-worker@.service /etc/systemd/system/nasj-bluegreen-recover.service)
-rollback() { local rc=$?; if (( rc != 0 )); then for f in "${managed[@]}"; do rel=${f#/}; if [[ -e $backup/$rel ]]; then install -D -o root -g root -m "$(stat -c %a "$backup/$rel")" "$backup/$rel" "$(path "$f")"; else rm -f "$(path "$f")"; fi; done; systemctl daemon-reload >/dev/null 2>&1 || true; fi; rm -rf "$backup"; }
-trap rollback EXIT
-for f in "${managed[@]}"; do [[ ! -e $(path "$f") ]] || install -D -o root -g root -m 0600 "$(path "$f")" "$backup/${f#/}"; done
-install -D -o root -g root -m 0755 "$repo_root/scripts/deploy/nasj-bluegreen-activate.py" "$(path /usr/local/libexec/nasj-bluegreen-activate)"
-install -d -o root -g root -m 0700 "$(path /etc/nasj/bluegreen)" "$(path /etc/nasj/blue-green)" "$(path /etc/nasj/blue-green/routes)" "$(path /run/nasj-bluegreen)"
-install -D -o root -g root -m 0600 "$source_root/adapter.json" "$(path /etc/nasj/bluegreen/adapter.json)"
-install -D -o root -g root -m 0755 "$source_root/recovery-guard.sh" "$(path /usr/local/libexec/nasj-bluegreen-recovery-guard)"
-[[ -e $(path /etc/nasj/activation-strategy) ]] || printf 'native\n' > "$(path /etc/nasj/activation-strategy)"
-chmod 0600 "$(path /etc/nasj/activation-strategy)"
-for f in nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-recover.service; do install -D -o root -g root -m 0644 "$source_root/$f" "$(path /etc/systemd/system/$f)"; done
-install -D -o root -g root -m 0644 "$source_root/nginx-blue-green.conf" "$(path /etc/nasj/bluegreen/nginx-blue-green.conf.example)"
-if [[ -z $root ]]; then nginx -t; fi
-systemd-analyze verify "$(path /etc/systemd/system/nasj-api@.service)" "$(path /etc/systemd/system/nasj-web@.service)" "$(path /etc/systemd/system/nasj-worker@.service)" "$(path /etc/systemd/system/nasj-bluegreen-recover.service)"
-if [[ -z $root ]]; then systemctl daemon-reload; fi
-printf 'package installed; activation strategy remains native; recovery guard disabled\n'
-trap - EXIT
-rm -rf "$backup"
+# Build the complete target-to-source tree before changing any installed package file.
+stage=$(mktemp -d); list=$(mktemp); trap 'rm -rf "$stage"; rm -f "$list"' EXIT
+map_file() { local target=$1 source=$2; mkdir -p "$stage/$(dirname "$target")"; install -m 0644 "$source" "$stage/$target"; printf '%s\n' "$target" >> "$list"; }
+map_file usr/local/libexec/nasj-bluegreen-activate "$repo_root/scripts/deploy/nasj-bluegreen-activate.py"; chmod 0755 "$stage/usr/local/libexec/nasj-bluegreen-activate"
+map_file usr/local/libexec/nasj-bluegreen-recovery-guard "$source_root/recovery-guard.sh"; chmod 0755 "$stage/usr/local/libexec/nasj-bluegreen-recovery-guard"
+map_file etc/nasj/bluegreen/adapter.json "$source_root/adapter.json"; chmod 0600 "$stage/etc/nasj/bluegreen/adapter.json"
+map_file etc/nasj/bluegreen/nginx-blue-green.conf.example "$source_root/nginx-blue-green.conf"
+for f in nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-recover.service; do map_file "etc/systemd/system/$f" "$source_root/$f"; done
+strategy=$(path /etc/nasj/activation-strategy)
+if [[ -e $strategy ]]; then cp -p "$strategy" "$stage/etc/nasj/activation-strategy"; else printf 'native\n' > "$stage/etc/nasj/activation-strategy"; chmod 0600 "$stage/etc/nasj/activation-strategy"; fi
+printf '%s\n' etc/nasj/activation-strategy >> "$list"
+if [[ -n ${NASJ_INSTALL_FAIL_AT:-} ]]; then fail=(--fail-at "$NASJ_INSTALL_FAIL_AT"); else fail=(); fi
+if [[ -n ${NASJ_INSTALL_CRASH_AT:-} ]]; then crash=(--crash-at "$NASJ_INSTALL_CRASH_AT"); else crash=(); fi
+if [[ ${NASJ_INSTALL_TEST_MODE:-} == true ]]; then owner_args=(--owner-uid "$expected_uid" --owner-gid "$(id -g)"); else owner_args=(); fi
+python3 "$tx" apply --root "$txroot" --source "$stage" --files "$list" "${fail[@]}" "${crash[@]}" "${owner_args[@]}"
+transaction_applied=true
+rollback_failed_install() {
+  local rc=$?
+  if (( rc != 0 )) && [[ ${transaction_applied:-false} == true ]]; then
+    python3 "$tx" rollback --root "$txroot" || { echo 'INSTALL_ROLLBACK_FAILED: preserve D5 lock and journal for operator recovery' >&2; exit 70; }
+    if [[ -z $root ]]; then nginx -t && systemd-analyze verify "$(path /etc/systemd/system/nasj-api@.service)" "$(path /etc/systemd/system/nasj-web@.service)" "$(path /etc/systemd/system/nasj-worker@.service)" "$(path /etc/systemd/system/nasj-bluegreen-recover.service)" && systemctl daemon-reload || { echo 'RESTORED_PACKAGE_VALIDATION_FAILED' >&2; exit 71; }; fi
+  fi
+  rm -rf "$stage"; rm -f "$list"
+}
+trap rollback_failed_install EXIT
+if [[ ${NASJ_INSTALL_FAIL_VALIDATE:-} == true ]]; then
+  python3 "$tx" rollback --root "$txroot"
+  echo 'POST_INSTALL_VALIDATION_FAILED' >&2; exit 1
+fi
+python3 - "$txroot" <<'PY'
+import json,sys
+from pathlib import Path
+r=Path(sys.argv[1]); c=json.loads((r/'etc/nasj/bluegreen/adapter.json').read_text())
+assert c['p4_complete'] is False
+assert (r/'etc/nasj/activation-strategy').read_text().strip()=='native'
+assert (r/'usr/local/libexec/nasj-bluegreen-activate').stat().st_mode & 0o111
+PY
+if [[ -z $root ]]; then nginx -t; systemd-analyze verify "$(path /etc/systemd/system/nasj-api@.service)" "$(path /etc/systemd/system/nasj-web@.service)" "$(path /etc/systemd/system/nasj-worker@.service)" "$(path /etc/systemd/system/nasj-bluegreen-recover.service)"; systemctl daemon-reload; fi
+python3 "$tx" commit --root "$txroot"
+printf 'package installed; activation strategy remains native; no services/routes activated\n'
+transaction_applied=false

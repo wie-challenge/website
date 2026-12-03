@@ -12,7 +12,7 @@ def atomic(p,data):
  finally:
   if os.path.exists(n):os.unlink(n)
 
-def apply(root,src,files,fail_at=None,owner_uid=0,owner_gid=0):
+def apply(root,src,files,fail_at=None,owner_uid=0,owner_gid=0,crash_at=None):
  state=root/'var/lib/nasj-deploy/bluegreen-install'; state.mkdir(parents=True,exist_ok=True); os.chmod(state,0o700)
  journal=state/'install-transaction.json'; backup=state/'backup'; backup.mkdir(exist_ok=True,mode=0o700)
  entries=[]
@@ -27,10 +27,11 @@ def apply(root,src,files,fail_at=None,owner_uid=0,owner_gid=0):
  try:
   for i,rel in enumerate(files,1):
    atomic(journal,json.dumps({'phase':'replacing','index':i,'entries':entries}).encode())
-   dst=root/rel; data=(src/rel).read_bytes(); mode=0o755 if rel.endswith(('.py','.sh')) else (0o600 if '/nasj/' in rel and rel.endswith('.json') else 0o644)
+   dst=root/rel; data=(src/rel).read_bytes(); mode=0o755 if rel.endswith(('.py','.sh')) or rel.endswith('/nasj-bluegreen-activate') or rel.endswith('/nasj-bluegreen-recovery-guard') else (0o600 if rel.endswith('.json') or rel=='etc/nasj/activation-strategy' else 0o644)
    atomic(dst,data); os.chmod(dst,mode); os.chown(dst,owner_uid,owner_gid)
+   if crash_at==i: os._exit(86)
    if fail_at==i: raise RuntimeError(f'injected replacement failure {i}')
-  atomic(journal,json.dumps({'phase':'installed','entries':entries}).encode())
+  atomic(journal,json.dumps({'phase':'applied_unvalidated','entries':entries}).encode())
  except Exception:
   rollback(root,journal); raise
 
@@ -46,11 +47,17 @@ def rollback(root,journal):
 
 def recover(root,journal):
  if not journal.exists(): return 'clean'
- if json.loads(journal.read_text()).get('phase')=='installed': return 'installed'
+ if json.loads(journal.read_text()).get('phase')=='committed': return 'committed'
  rollback(root,journal); return 'rolled_back'
 
+def commit(root,journal):
+ j=json.loads(journal.read_text())
+ if j.get('phase')!='applied_unvalidated': raise RuntimeError('package transaction is not ready to commit')
+ atomic(journal,json.dumps({'phase':'committed','entries':j['entries']}).encode())
+
 if __name__=='__main__':
- p=argparse.ArgumentParser();p.add_argument('action',choices=('apply','rollback','recover'));p.add_argument('--root',type=Path,required=True);p.add_argument('--source',type=Path);p.add_argument('--files',type=Path);p.add_argument('--fail-at',type=int);a=p.parse_args(); j=a.root/'var/lib/nasj-deploy/bluegreen-install/install-transaction.json'
- if a.action=='apply': apply(a.root,a.source,json.loads(a.files.read_text()),a.fail_at)
+ p=argparse.ArgumentParser();p.add_argument('action',choices=('apply','rollback','recover','commit'));p.add_argument('--root',type=Path,required=True);p.add_argument('--source',type=Path);p.add_argument('--files',type=Path);p.add_argument('--fail-at',type=int);p.add_argument('--crash-at',type=int);p.add_argument('--owner-uid',type=int,default=0);p.add_argument('--owner-gid',type=int,default=0);a=p.parse_args(); j=a.root/'var/lib/nasj-deploy/bluegreen-install/install-transaction.json'
+ if a.action=='apply': apply(a.root,a.source,[x for x in a.files.read_text().splitlines() if x],a.fail_at,a.owner_uid,a.owner_gid,a.crash_at)
  elif a.action=='rollback': rollback(a.root,j)
+ elif a.action=='commit': commit(a.root,j)
  else: print(recover(a.root,j))
