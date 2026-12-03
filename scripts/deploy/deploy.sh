@@ -282,20 +282,63 @@ migration_approval=none
 case "$schema_status" in
   0) ;;
   10)
-    [[ -f "$config_dir/approvals/$sha" && "$(cat "$config_dir/approvals/$sha")" == "expand-contract $old_sha sha256:$digest" ]]
-    [[ -x "$config_dir/backup-before-migrate" ]]
+    approval_file=$config_dir/approvals/$sha
+    expected_approval="expand-contract $old_sha sha256:$digest"
+    if [[ ! -e $approval_file ]]; then
+      echo "MIGRATION_AUTHORIZATION_REQUIRED sha=$sha" >&2
+      exit 1
+    fi
+    if [[ ! -f $approval_file || -L $approval_file ||
+          $(stat -c '%u:%g:%a' "$approval_file") != 0:0:600 ||
+          $(cat "$approval_file") != "$expected_approval" ]]; then
+      echo "MIGRATION_AUTHORIZATION_INVALID sha=$sha" >&2
+      exit 1
+    fi
+    backup_helper=$config_dir/backup-before-migrate
+    if [[ ! -f $backup_helper || -L $backup_helper || ! -x $backup_helper ||
+          $(stat -c '%u:%g:%a' "$backup_helper") != 0:0:755 ]]; then
+      echo 'MIGRATION_BACKUP_UNAVAILABLE' >&2
+      exit 1
+    fi
     # Drain excess diagnostics without limiting the backup program's archive writes.
-    "$config_dir/backup-before-migrate" "$sha" > >(head -c 1048576 >"$log.backup"; cat >/dev/null) 2>&1
+    backup_status=0
+    "$backup_helper" "$sha" > >(head -c 1048576 >"$log.backup"; cat >/dev/null) 2>&1 || backup_status=$?
+    if (( backup_status != 0 )); then
+      echo "MIGRATION_BACKUP_FAILED status=$backup_status" >&2
+      exit 1
+    fi
+    migration_state=approved_expand_contract
+    backup_verified=true
+    migration_approval=$expected_approval
+    migration_transaction() {
+      local phase=$1
+      printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=%s\nmigration=%s\nbackup_verified=%s\nmigration_approval=%s\n' \
+        "$old_target" "$release" "$activation_strategy" "$sha" "$digest" "$phase" \
+        "$migration_state" "$backup_verified" "$migration_approval" > "$pending.tmp"
+      mv -T "$pending.tmp" "$pending"
+      sync -f "$state_dir"
+    }
+    # Persist migration under D5's existing authoritative transaction before
+    # Prisma can make any database change. Recovery retains ambiguous phases.
+    migration_transaction migration_running
+    migration_status=0
     (
       ulimit -f 1024
       cd "$release/apps/api"
       runuser -u "$MIGRATION_USER" -- "$NODE_BIN" --env-file="$MIGRATION_ENV" \
         node_modules/prisma/build/index.js migrate deploy
-    ) >"$log.migration" 2>&1
-    schema >"$log.schema" 2>&1
-    migration_state=approved_expand_contract
-    backup_verified=true
-    migration_approval=$(cat "$config_dir/approvals/$sha")
+    ) >"$log.migration" 2>&1 || migration_status=$?
+    if (( migration_status != 0 )); then
+      echo "MIGRATION_FAILED status=$migration_status; D5 transaction retained" >&2
+      exit 1
+    fi
+    schema_status=0
+    schema >"$log.schema" 2>&1 || schema_status=$?
+    if (( schema_status != 0 )); then
+      echo "MIGRATION_POSTCHECK_FAILED status=$schema_status; D5 transaction retained" >&2
+      exit 1
+    fi
+    migration_transaction migration_complete
     ;;
   *) echo 'SCHEMA_CHECK_FAILED: running application unchanged'; false ;;
 esac

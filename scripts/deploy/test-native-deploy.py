@@ -85,6 +85,12 @@ LEGACY_SHA={OLD}
         (root / "releases").chmod(0o755)
         scripts = {
             "chown": "#!/bin/sh\nexit 0\n",
+            "mv": """#!/bin/sh
+previous= last=
+for arg in "$@"; do previous=$last; last=$arg; done
+if [ "$last" = "$PENDING" ] && grep -qx 'phase=migration_complete' "$previous"; then touch "$MIGRATION_COMPLETE"; fi
+exec /bin/mv "$@"
+""",
             "systemctl": """#!/bin/sh
 printf '%s\n' "$*" >> "$CALLS"
 if [ "$FAILURE" = interrupted ] && [ "$1" = restart ] && [ "$(readlink "$LIVE")" = "$NEW_RELEASE" ]; then kill -TERM "$PPID"; fi
@@ -98,8 +104,16 @@ printf '{"status":"ready"}\n'
             "runuser": """#!/bin/sh
 printf '%s\n' "$*" >> "$CALLS"
 case "$*" in
-  *deploy-check-schema.mjs*) [ -e "$MIGRATED" ] && exit 0; exit "$SCHEMA";;
-  *'migrate deploy'*) [ "$FAILURE" = migration ] && exit 1; touch "$MIGRATED";;
+  *deploy-check-schema.mjs*)
+    if [ -e "$MIGRATED" ]; then
+      grep -qx 'phase=migration_running' "$PENDING" || exit 91
+      exit 0
+    fi
+    exit "$SCHEMA";;
+  *'migrate deploy'*)
+    grep -qx 'phase=migration_running' "$PENDING" || exit 92
+    [ "$FAILURE" = migration ] && exit 1
+    touch "$MIGRATED";;
   *--status*) if [ "$FAILURE" = worker ] && [ "$(readlink "$LIVE")" = "$NEW_RELEASE" ]; then exit 1; fi;;
 esac
 exit 0
@@ -112,13 +126,16 @@ exit 0
         if failure != "unauthorized":
             (root / "config/releases" / NEW).write_text(f"sha256:{digest}\n")
         if approval:
-            (root / "config/approvals" / NEW).write_text(
-                f"expand-contract {OLD} sha256:{digest}"
-            )
+            approval_text = f"expand-contract {OLD} sha256:{digest}"
+            if failure == "invalid-approval":
+                approval_text = f"expand-contract {OLD} sha256:{'0' * 64}"
+            approval_path = root / "config/approvals" / NEW
+            approval_path.write_text(approval_text)
+            approval_path.chmod(0o600)
         if backup:
             path = root / "config/backup-before-migrate"
             path.write_text(
-                "#!/bin/sh\nexit " + ("1" if failure == "backup" else "0") + "\n"
+                "#!/bin/sh\nexit " + ("42" if failure == "invalid-backup" else "1" if failure == "backup" else "0") + "\n"
             )
             path.chmod(0o755)
         env = {
@@ -132,6 +149,8 @@ exit 0
             "LIVE": str(root / "current"),
             "NEW_RELEASE": str(root / "releases" / NEW),
             "MIGRATED": str(root / "migrated"),
+            "PENDING": str(root / "state/pending"),
+            "MIGRATION_COMPLETE": str(root / "migration-complete-observed"),
             "FAILURE": failure,
             "SCHEMA": schema,
         }
@@ -161,6 +180,8 @@ exit 0
         source = source.replace('[[ $trusted_path != / ]]', f'[[ $trusted_path != "{root}" ]]')
         source = source.replace("== 0:0:755", f"== {os.getuid()}:{os.getgid()}:755")
         source = source.replace("== 0:0:600", f"== {os.getuid()}:{os.getgid()}:600")
+        source = source.replace("!= 0:0:755", f"!= {os.getuid()}:{os.getgid()}:755")
+        source = source.replace("!= 0:0:600", f"!= {os.getuid()}:{os.getgid()}:600")
         (root).chmod(0o755)
         if failure == "insecure-log":
             (root / "state/logs").chmod(0o775)
@@ -191,6 +212,17 @@ exit 0
         lock.close()
         if failure == "pending":
             assert b"RECOVERY_REQUIRED" in result.stdout
+        combined = result.stdout + result.stderr
+        if schema == "10" and not approval:
+            assert b"MIGRATION_AUTHORIZATION_REQUIRED" in combined
+        if failure == "invalid-approval":
+            assert b"MIGRATION_AUTHORIZATION_INVALID" in combined
+        if failure == "missing-backup":
+            assert b"MIGRATION_BACKUP_UNAVAILABLE" in combined
+        if failure == "backup":
+            assert b"MIGRATION_BACKUP_FAILED status=1" in combined
+        if failure == "invalid-backup":
+            assert b"MIGRATION_BACKUP_FAILED status=42" in combined
         if failure == "concurrent":
             assert b"DEPLOY_LOCK_TIMEOUT" in result.stdout
         assert (result.returncode == 0) == success, (
@@ -199,6 +231,15 @@ exit 0
             + result.stderr.decode()
         )
         calls = (root / "calls").read_text() if (root / "calls").exists() else ""
+        if failure in {"invalid-approval", "missing-backup", "backup", "invalid-backup"} or (schema == "10" and not approval):
+            assert "migrate deploy" not in calls
+        if schema == "10" and approval and backup and failure == "migration":
+            pending = root / "state/pending"
+            assert pending.is_file()
+            assert "phase=migration_running\n" in pending.read_text()
+            assert "migration=approved_expand_contract\n" in pending.read_text()
+        if schema == "10" and approval and backup and success:
+            assert (root / "migration-complete-observed").is_file()
         if success:
             assert (root / "current").resolve() == root / "releases" / NEW
             assert (root / "state/current").read_text().startswith(NEW)
@@ -252,6 +293,11 @@ case(failure="worker", attested=True)
 case(failure="public", attested=True)
 case(schema="10", attested=True)
 case(schema="10", approval=True, backup=True, failure="backup", attested=True)
+case(schema="10", approval=True, backup=True, failure="migration")
+case(schema="10", approval=True, backup=True, success=True)
+case(schema="10", approval=True, failure="invalid-approval")
+case(schema="10", approval=True, failure="missing-backup")
+case(schema="10", approval=True, backup=True, failure="invalid-backup")
 for fault in [
     "checksum",
     "unauthorized",

@@ -24,6 +24,7 @@ BLUE_GREEN_PHASES = {
     "old_slot_retiring", "activation_complete", "adapter_rolled_back",
     "recovery_rolled_back",
 }
+MIGRATION_PHASES = {"migration_running", "migration_complete"}
 
 
 class RecoveryError(RuntimeError):
@@ -94,16 +95,24 @@ def read_pending(path: Path, owner_uid: int) -> tuple[str, str, dict[str, str]]:
         if not key or key in fields:
             raise RecoveryError("duplicate or empty D5 pending field")
         fields[key] = value
-    if fields.get("strategy") != "blue-green":
-        raise RecoveryError("pending D5 transaction is not blue-green; operator recovery required")
+    strategy = fields.get("strategy")
+    phase = fields.get("phase")
+    if strategy not in {"native", "blue-green"}:
+        raise RecoveryError("pending D5 transaction has an unknown strategy; operator recovery required")
     if not SHA.fullmatch(fields.get("sha", "")) or not re.fullmatch(r"sha256:[0-9a-f]{64}", fields.get("digest", "")):
         raise RecoveryError("invalid D5 pending release identity")
-    if fields.get("phase") not in BLUE_GREEN_PHASES:
+    if phase not in BLUE_GREEN_PHASES | MIGRATION_PHASES:
         raise RecoveryError("unknown persisted activation phase; failing closed")
     if fields.get("migration") not in {"unchanged", "approved_expand_contract"}:
         raise RecoveryError("D5 migration state is absent or unresolved; failing closed")
     if fields.get("migration") == "approved_expand_contract" and fields.get("backup_verified") != "true":
         raise RecoveryError("approved migration has no verified backup evidence")
+    if phase in MIGRATION_PHASES:
+        if fields.get("migration") != "approved_expand_contract" or fields.get("backup_verified") != "true":
+            raise RecoveryError("interrupted migration lacks authorized backup evidence; failing closed")
+        approval = fields.get("migration_approval", "")
+        if not re.fullmatch(rf"expand-contract (?:bootstrap|[0-9a-f]{{40}}) sha256:{fields['digest'][7:]}", approval):
+            raise RecoveryError("interrupted migration authorization does not bind its release identities")
     return lines[0], lines[1], fields
 
 
@@ -349,6 +358,16 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
         return recover_active_slot(config, cmd, owner_uid)
 
     old_text, candidate_text, fields = read_pending(pending, owner_uid)
+    if fields.get("phase") in MIGRATION_PHASES:
+        # Prisma may have committed one or more schema effects before D5 could
+        # persist completion. Preserve the authoritative transaction and backup
+        # for operator-led reconciliation; never reverse a schema automatically.
+        raise RecoveryError(
+            f"D5 migration interrupted at {fields['phase']}; transaction retained; "
+            "verified release-bound backup required for manual recovery; no automatic schema reversal"
+        )
+    if fields.get("strategy") != "blue-green":
+        raise RecoveryError("pending D5 transaction is not blue-green; operator recovery required")
     if Path(config.get("migration_pending", "/var/lib/nasj-deploy/migration.pending")).exists():
         raise RecoveryError("D5 migration remains pending; retaining transaction for operator review")
 

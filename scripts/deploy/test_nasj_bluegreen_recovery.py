@@ -239,6 +239,41 @@ Path(config["migration_pending"]).touch()
 expect_error(config, lock, SimulatedHost(), "migration remains pending")
 t.cleanup()
 
+# D5 writes a migration_running record before invoking Prisma. Recovery accepts
+# a native-strategy migration only when its authorization and backup bind the
+# transaction, then fails closed without runtime mutation.
+t, root, config, lock, releases, routes, state, _ = fixture(phase="migration_running")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service"})
+before_pending = pending_path.read_bytes()
+before_current = (state / "current").read_bytes()
+before_route = Path(config["active_route"]).resolve()
+expect_error(config, lock, host, "D5 migration interrupted at migration_running")
+assert pending_path.read_bytes() == before_pending
+assert (state / "current").read_bytes() == before_current
+assert Path(config["active_route"]).resolve() == before_route
+assert host.calls == []
+t.cleanup()
+
+# A migration marker with mismatched release-specific approval fails before
+# recovery side effects.
+t, root, config, lock, *_ = fixture(phase="migration_complete")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", "migration_approval=expand-contract incorrect sha256:" + "b" * 64)
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+expect_error(config, lock, SimulatedHost(), "authorization does not bind")
+t.cleanup()
+
 t, root, config, lock, *_ = fixture()
 (Path(config["d5_state_dir"]) / "current").write_text("e" * 40 + " " + "f" * 64)
 expect_error(config, lock, SimulatedHost(), "matches neither")
