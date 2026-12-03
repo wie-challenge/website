@@ -164,3 +164,20 @@ authenticated invocation of the unchanged verifier. P6-B is not PASS until
 that check and the authorized activation gate are resolved. The existing
 missing migration approval is a D5 authorization boundary, not something this
 qualification run may create or bypass.
+
+## Replay-only attempt — 2026-12-03
+
+The prepared replay-only command reused the cached ZIP and release bundle;
+their expected digests were checked before execution. Actual output was
+`DEPLOY_FAILED`, and the expected `PROVENANCE_REPLAY_REJECTED` reason was not
+captured. The run created no pending transaction and did not reach migration
+or activation. Current and route pointers remained unchanged, public
+readiness remained HTTP 200, and the original root-owned replay claim digest
+remained present. The credential was removed on exit.
+
+The failure stage is not established from that attempt's captured output. The
+replay-only script was revised to run the unchanged verifier as a separate
+precheck, then tee the D5 command output while asserting the explicit replay
+reason. Its shell syntax and preflight state checks pass. The consumed claim
+has not been altered. A new short-lived credential is required to execute
+this authenticated check again.
