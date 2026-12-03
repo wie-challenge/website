@@ -5,23 +5,22 @@ does not authorize production changes, live replies, or unattended AI deployment
 
 ## Current decision
 
-AI-P1 contract qualification is accepted. AI-P2 capacity remains **unqualified** because the
-website latency and readiness gates failed. The matched no-assistant deployment control
-also failed readiness, which makes the current website cutover a likely contributor but
-does not prove an AI resource bottleneck. Do not provision RabbitMQ in production, enable
-`ASSISTANT_LIVE_ENABLED`, set `INFRA_WORKFLOW_ENABLED`, merge D6, or select an inference
-provider.
+AI-P1 contract qualification and the synthetic AI-P2 capacity matrix are **verified**. The
+20-trial matrix passed on its pinned website/backend/controller/workload inputs with five
+valid trials per scenario. This does not qualify production installation or live inference.
+Do not provision RabbitMQ or AI workers in production, enable `ASSISTANT_LIVE_ENABLED`, set
+`INFRA_WORKFLOW_ENABLED`, merge D6, or select an inference provider without separate
+approval.
 
-## Before any capacity decision
+## Historical exploratory evidence and production approval gates
 
 Use the standalone [deployment availability qualification](deployment-availability-qualification.md)
 workstream, [P2.1 prototype evidence](ai-p2.1-executable-prototype-evidence.md), and
 [P2.2/P2.3 native qualification evidence](ai-p2.2-p2.3-native-qualification-evidence.md).
-The executable prototype remains disposable and is not production qualified. The initial
-four native load cases have now been run once each. Both deployment-and-backup cases failed
-the website p95 limit, and assistant load added a further 12.8% p95 over the matched
-deployment control. Do not start the 20-trial matrix until the latency impact is diagnosed
-and corrected and the release-bound backup path is qualified. The existing D5 attestation,
+The executable prototype remains disposable and is not qualified for production installation.
+The initial four native load cases described in the historical evidence failed their original
+gates; those failures remain in the record. The later pinned 20-trial matrix is recorded in
+the final qualification addendum below. The existing D5 attestation,
 artifact digest, replay protection, exact-release
 authorization, migration approval and verified backup requirements remain mandatory. A
 blue-green prototype is not a replacement for those gates or for the existing production
@@ -45,9 +44,10 @@ reboot recovery, migration authorization, worker singleton ownership, streaming 
 drain and resource-exhaustion behavior. A local package smoke test or hosted CI result does
 not replace those guest trials.
 
-When and only when the availability correction passes the independent review and every
-trial-level gate passes, request the separate AI-P2 acceptance decision. This document does
-not record that approval.
+The synthetic AI-P2 capacity decision is recorded below. It does not authorize production
+installation, live replies, a real model/provider, or unattended delivery. Any production
+step still requires its separate operator approval, closed fault gates, a current verified
+backup and successful exact-revision preflight.
 
 ### Disposable qualification resource checks
 
@@ -73,6 +73,36 @@ publisher-confirmation outcomes. Wait for alarm clearance and verify a later ass
 request before resuming trials. Never treat an injected fault response as a normal workload
 success; a cancelled or interrupted load run retains its `.partial` evidence and
 `incomplete` status and does not count toward the matrix.
+
+## Final synthetic AI-P2 qualification — 2026-12-02
+
+The accepted 20-run matrix has exactly five valid trials in each scenario. Every run offered
+and completed 10,800 requests at 36 requests/s over 300 seconds, with zero errors, drops,
+cancellations, readiness failures or PostgreSQL probe failures. All five assistant
+deployment/backup runs completed 150/150 streams. Each of the ten deployment/backup runs
+has matching, independently verified local/off-host receipt evidence and meets the 10%
+matched website p95 limit. The final no-assistant replicate 3 retry measured 10.71 ms against
+an 11.03 ms matched control (−2.90%); its off-host lifecycle took 20 seconds. Earlier p95
+failures and preflight failures remain preserved and excluded.
+
+The final candidate package's website source revision is
+`873c90a456f67da559a178a67222be123764de49`; AI backend PR #3 is pinned to
+`cf5210ffb35573ae0b72f419e72ac6c1ab699311`; the tested controller is
+`89f566881874d8981039da872ef01020531b1a2b`; the workload-driver SHA-256 is
+`cd6012c77986ec0e94a57b1b5c6f3840e1eebe4ff6264d34c2b4e459712eef5a`. Validation-only
+PR #286 head `9b727cec3480f5c2ce45cb1995e09afc947e5adc` passed hosted run `46903691177`.
+The PR remains unmerged, and release/deploy jobs were skipped.
+
+Migration approval was tested both ways: missing release-specific approval was rejected;
+the approved synthetic migration ran only after a fresh release-bound local/off-host backup
+receipt matched, and the restored database retained the expected table/migration evidence.
+Independent off-host recovery passed. The disk-alarm, stopped-worker/broker, readiness,
+rollback and replay cases are retained as fault evidence. The full production fault set is
+not closed: a long-stream rollback sample completed, but the maximum drain-boundary
+distribution remains untested; singleton worker handover with an in-flight job remains
+unproven; and production-specific migration recovery remains unapproved. Keep public live
+replies disabled and preserve the guide fallback until those gates and the separate
+production approval are complete.
 
 In the disposable fault test, stopping RabbitMQ also stopped the dependent assistant
 worker; restarting RabbitMQ alone did not restart it. For a tested recovery, start the

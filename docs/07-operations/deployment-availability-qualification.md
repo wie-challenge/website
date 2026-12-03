@@ -1,12 +1,12 @@
 # Deployment availability correction qualification
 
-Status: **disposable executable prototype implemented and initially exercised; not qualified for production or AI-P2**. See [AI-P2.1 executable prototype evidence](ai-p2.1-executable-prototype-evidence.md).
+Status: **AI-P2 synthetic capacity qualification is accepted PASS; the production-compatible D5 blue-green adapter remains unqualified for production**. See [AI-P2.1 executable prototype evidence](ai-p2.1-executable-prototype-evidence.md) and the [P6.2/P6.3 continuation report](../../deployment/P6.2-P6.3-continuation-2026-12-03.md).
 
-This workstream is separate from website PR #270 and AI backend PR #3. The production
-`scripts/deploy/deploy.sh`, D5 artifact/attestation verification, release authorization,
-migration approval, backup hook, and automatic CD remain unchanged. Do not activate this
-prototype in production until it has independent review and the complete disposable
-acceptance matrix passes.
+This workstream is separate from website PR #270 and AI backend PR #3. The installed
+production D5 helper, provenance verifier, release authorization, migration approval,
+backup hook, and automatic CD remain unchanged. Source changes on the availability branch
+remain behind the native activation default. Do not activate blue-green deployment in
+production until the complete disposable acceptance matrix passes.
 
 ## Root cause
 
@@ -54,10 +54,9 @@ stream in this initial phase, so streaming completion remains unqualified.
 
 ## Capacity decision
 
-Do not infer that two simultaneous application releases fit FelCloud from the initial
-2-vCPU, 3,936-MiB trial. The executable prototype measured dual-release cgroup peaks, but
-only one matched steady baseline and a small number of cutover/fault runs exist; there is no
-five-trial distribution or AI workload. The AI-P2 gate therefore remains failed.
+The initial prototype measurements below were insufficient for qualification and are
+superseded by the accepted 20-trial AI-P2 synthetic capacity matrix. They remain historical
+evidence about the adapter and do not qualify production installation.
 If measured overlap exceeds the safety reserve, evaluate serial prewarming of static web
 assets, deferring the worker restart until after route verification, or a short bounded
 maintenance cutover with a readiness-preserving edge response. None is qualified here.
@@ -101,8 +100,9 @@ branch; it does not replace guest qualification.
 
 AI provisioning remains synthetic only. Keep `ASSISTANT_LIVE_ENABLED=false`, keep
 `INFRA_WORKFLOW_ENABLED` unset, leave D6 unmerged, and do not provision RabbitMQ in
-production or choose an inference provider. AI-P2 approval still requires the repeated
-capacity qualification. Do not mix deployment helpers into PR #270 or PR #3.
+production or choose an inference provider. AI-P2 synthetic qualification is accepted PASS.
+Production deployment still requires separate approval and completed P6 guest
+qualification. Do not mix deployment helpers into PR #270 or PR #3.
 
 ## Isolated Neon restore experiment
 
