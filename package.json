@@ -42,10 +42,10 @@
     "test:assistant": "pnpm --filter @nasj/contracts build && tsx --tsconfig apps/api/tsconfig.json --test apps/api/test/assistant.integration.test.ts"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
-    "@biomejs/biome": "2.6.3",
-    "@playwright/test": "1.64.1",
-    "@types/node": "24.19.2",
+    "@axe-core/playwright": "4.14.1",
+    "@biomejs/biome": "2.6.9",
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.4",
     "husky": "9.1.7",
     "tsx": "4.23.15",
     "typescript": "5.9.3"
