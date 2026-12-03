@@ -45,7 +45,7 @@ class SimulatedHost:
                 self.nginx = False
         elif argv[0] == "ps":
             result.stdout = self.ps_children
-        elif argv[:2] == ["systemctl", "reload"] and not self.reload_ok:
+        elif argv[:2] == ["nginx", "-s"] and not self.reload_ok:
             result.returncode = 1
         elif argv[:2] == ["curl", "-fsS"]:
             url = argv[-1]
@@ -193,7 +193,7 @@ host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "
 assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION"
 assert Path(config["active_route"]).resolve() == routes / "routes.blue.conf"
 assert "nasj-worker@blue.service" in host.units and "nasj-worker@green.service" not in host.units
-assert any(call[:2] == ["systemctl", "reload"] for call in host.calls)
+assert any(call[:3] == ["nginx", "-s", "reload"] for call in host.calls)
 t.cleanup()
 
 # Failed Nginx reload closes the daemon and retains the pending D5 transaction.
@@ -202,14 +202,14 @@ host = SimulatedHost(
     active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@green.service"},
     ready={"blue"}, reload_ok=False,
 )
-expect_error(config, lock, host, "systemctl failed")
+expect_error(config, lock, host, "nginx failed")
 assert not host.nginx and Path(config["pending"]).exists()
 t.cleanup()
 
 # A bounded drain expiration leaves both slots available and keeps D5 pending.
 t, root, config, lock, *_ = fixture(route="green")
 config["drain_timeout"] = 0
-host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-api@green.service", "nasj-web@green.service", "nasj-worker@green.service"}, ps_children="424242\n")
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-api@green.service", "nasj-web@green.service", "nasj-worker@blue.service"}, ps_children="424242\n")
 original_ticks = recovery_module.proc_start_ticks
 recovery_module.proc_start_ticks = lambda pid: 99
 try:

@@ -555,13 +555,16 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
             raise RecoveryError("singleton worker owner does not match selected release")
 
     def reconcile_route(route: Path) -> None:
-        if active.resolve() != route.resolve():
+        route_changed = active.resolve() != route.resolve()
+        if route_changed:
             tmp = active.with_name(f".routes.recovery.{os.getpid()}")
             tmp.unlink(missing_ok=True)
             tmp.symlink_to(route)
             os.replace(tmp, active)
         cmd([config["nginx_bin"], "-t", "-c", config["nginx_config"]])
         if active_unit(config.get("nginx_unit", "nginx.service")):
+            if not route_changed:
+                return
             if fields.get("recovery_drain_target") == str(route) and fields.get("recovery_drain_complete") == "true":
                 return
             target_matches = fields.get("recovery_drain_target") == str(route)
@@ -578,7 +581,11 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
                     "recovery_drain_complete": "false",
                 })
             try:
-                cmd(["systemctl", "reload", config.get("nginx_unit", "nginx.service")])
+                # Call the already-running Nginx master directly. This service
+                # is ordered Before=nginx.service during boot; asking systemd
+                # to reload Nginx from inside that unit can wait on its own
+                # ordering edge and deadlock the authoritative recovery.
+                cmd([config["nginx_bin"], "-s", "reload", "-c", config["nginx_config"]])
             except Exception:
                 # A failed reload leaves the old worker generation serving its
                 # previous configuration. Stop it to avoid traffic to a slot
