@@ -137,7 +137,7 @@ worker_ready() (
     systemctl is-active --quiet nasj-worker@blue.service && blue_active=true
     systemctl is-active --quiet nasj-worker@green.service && green_active=true
     systemctl is-active --quiet nasj-worker.service && legacy_active=true
-    [[ $legacy_active == false && $blue_active != $green_active ]] || return 1
+    [[ $legacy_active == false && $blue_active != "$green_active" ]] || return 1
     [[ ( $slot == blue && $blue_active == true ) || ( $slot == green && $green_active == true ) ]] || return 1
   else
     systemctl is-active --quiet nasj-worker.service || return 1
