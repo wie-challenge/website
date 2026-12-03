@@ -88,8 +88,37 @@ probe() {
   body=$(curl --fail --silent --show-error --connect-timeout 3 --max-time 5 "$1") || return 1
   [[ "$body" =~ \"status\"[[:space:]]*:[[:space:]]*\"ready\" ]]
 }
+bluegreen_slot() {
+  local active_route=/etc/nasj/blue-green/routes.active.conf target
+  [[ -L $active_route ]] || return 1
+  target=$(readlink -f -- "$active_route") || return 1
+  case "$target" in
+    /etc/nasj/blue-green/routes/routes.blue.conf) printf 'blue\n' ;;
+    /etc/nasj/blue-green/routes/routes.green.conf) printf 'green\n' ;;
+    *) return 1 ;;
+  esac
+}
+bluegreen_ready() {
+  local slot api_port web_port
+  slot=$(bluegreen_slot) || return 1
+  case "$slot" in
+    blue) api_port=3101; web_port=3100 ;;
+    green) api_port=3103; web_port=3102 ;;
+    *) return 1 ;;
+  esac
+  systemctl is-active --quiet "nasj-api@$slot.service" && \
+    systemctl is-active --quiet "nasj-web@$slot.service" && \
+    probe "http://127.0.0.1:$api_port/api/health/ready" && \
+    curl --fail --silent --show-error --connect-timeout 3 --max-time 5 \
+      --output /dev/null "http://127.0.0.1:$web_port/" && \
+    probe "$PUBLIC_HEALTH_URL"
+}
 ready() {
   local _attempt
+  if [[ ${activation_strategy:-native} == blue-green ]]; then
+    bluegreen_ready
+    return $?
+  fi
   for _attempt in {1..60}; do
     if probe http://127.0.0.1:3001/api/health/ready && \
        curl --fail --silent --show-error --max-time 5 --output /dev/null http://127.0.0.1:3000/; then
@@ -102,7 +131,17 @@ ready() {
 }
 worker_ready() (
   ulimit -f 1024
-  systemctl is-active --quiet nasj-worker.service || return 1
+  if [[ ${activation_strategy:-native} == blue-green ]]; then
+    local slot blue_active=false green_active=false legacy_active=false
+    slot=$(bluegreen_slot) || return 1
+    systemctl is-active --quiet nasj-worker@blue.service && blue_active=true
+    systemctl is-active --quiet nasj-worker@green.service && green_active=true
+    systemctl is-active --quiet nasj-worker.service && legacy_active=true
+    [[ $legacy_active == false && $blue_active != $green_active ]] || return 1
+    [[ ( $slot == blue && $blue_active == true ) || ( $slot == green && $green_active == true ) ]] || return 1
+  else
+    systemctl is-active --quiet nasj-worker.service || return 1
+  fi
   runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
     "$CURRENT_LINK/apps/api/dist/jobs/main.js" --status >"$log.worker" 2>&1
 )

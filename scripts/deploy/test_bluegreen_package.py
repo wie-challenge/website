@@ -14,7 +14,7 @@ assert cfg['p4_complete'] is False
 assert cfg['drain_timeout']==30 and cfg['worker_stop_timeout']==30
 unit=(pkg/'nasj-bluegreen-recover.service').read_text()
 assert 'ExecStart=/usr/local/libexec/nasj-bluegreen-recovery-guard' in unit
-assert 'ReadWritePaths=' in unit and ' /run /var/log/nginx\n' in unit
+assert 'ReadWritePaths=' in unit and ' /run /var/log/nginx /srv\n' in unit
 assert 'DefaultDependencies=no' in unit
 assert 'After=local-fs.target network.target' in unit
 assert 'Before=nginx.service multi-user.target' in unit

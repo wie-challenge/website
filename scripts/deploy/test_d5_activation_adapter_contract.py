@@ -13,6 +13,17 @@ assert 'adapter=/usr/local/libexec/nasj-bluegreen-activate' in script
 assert '$(stat -c \'%u:%g:%a\' "$adapter") == 0:0:755' in script
 assert 'NASJ_D5_LOCK_FD=9 NASJ_D5_PENDING="$pending"' in script
 assert '"$adapter" activate "$old_target" "$release" "$sha" "$digest" 9' in script
+assert 'bluegreen_slot() {' in script
+assert 'bluegreen_ready() {' in script
+assert 'if [[ ${activation_strategy:-native} == blue-green ]]; then\n    bluegreen_ready' in script
+assert 'nasj-worker@blue.service' in script and 'nasj-worker@green.service' in script
+assert 'legacy_active == false && $blue_active != $green_active' in script
+assert 'http://127.0.0.1:$api_port/api/health/ready' in script
+assert 'http://127.0.0.1:$web_port/' in script
+# Native remains the default and still uses its original service/port probes.
+assert 'activation_strategy=${ACTIVATION_STRATEGY:-native}' in script
+assert 'systemctl is-active --quiet nasj-worker.service || return 1' in script
+assert 'http://127.0.0.1:3001/api/health/ready' in script
 
 lock = script.index('flock -w 900 9')
 auth = script.index('"$verifier" "$incoming" "$sha" "$digest"')
