@@ -52,8 +52,17 @@ txjournal=$state/bluegreen-install/install-transaction.json
 if [[ -f $txjournal ]]; then python3 "$tx" recover --root "$txroot"; fi
 if [[ ${1:-} == --rollback ]]; then
   [[ -f $txjournal ]] || { echo 'INSTALL_ROLLBACK_UNAVAILABLE' >&2; exit 1; }
+  recovery_before=$(python3 - "$txjournal" <<'PY'
+import json,sys
+print(json.load(open(sys.argv[1])).get('recovery_enabled_before','disabled'))
+PY
+)
   python3 "$tx" rollback --root "$txroot"
-  if [[ -z $root ]]; then nginx -t; systemctl daemon-reload; fi
+  if [[ -z $root ]]; then
+    nginx -t
+    systemctl daemon-reload
+    if [[ $recovery_before == enabled ]]; then systemctl enable nasj-bluegreen-recover.service; else systemctl disable nasj-bluegreen-recover.service >/dev/null 2>&1 || true; fi
+  fi
   exit 0
 fi
 [[ -L $(path /srv/nasj) && -d $(readlink -f "$(path /srv/nasj)") && -f $state/current && -f $state/previous ]] || { echo 'D5 release/rollback state incomplete' >&2; exit 1; }
@@ -78,17 +87,18 @@ printf '%s\n' etc/nasj/activation-strategy >> "$list"
 if [[ -n ${NASJ_INSTALL_FAIL_AT:-} ]]; then fail=(--fail-at "$NASJ_INSTALL_FAIL_AT"); else fail=(); fi
 if [[ -n ${NASJ_INSTALL_CRASH_AT:-} ]]; then crash=(--crash-at "$NASJ_INSTALL_CRASH_AT"); else crash=(); fi
 if [[ ${NASJ_INSTALL_TEST_MODE:-} == true ]]; then owner_args=(--owner-uid "$expected_uid" --owner-gid "$(id -g)"); else owner_args=(); fi
-recovery_was_enabled=false
+recovery_was_enabled=disabled
 if [[ -z $root ]]; then
-  systemctl is-enabled --quiet nasj-bluegreen-recover.service && recovery_was_enabled=true || true
+  systemctl is-enabled --quiet nasj-bluegreen-recover.service && recovery_was_enabled=enabled || true
 fi
-python3 "$tx" apply --root "$txroot" --source "$stage" --files "$list" "${fail[@]}" "${crash[@]}" "${owner_args[@]}"
+recovery_args=()
+if [[ -z $root ]]; then recovery_args=(--recovery-enabled-before "$recovery_was_enabled"); fi
+python3 "$tx" apply --root "$txroot" --source "$stage" --files "$list" "${fail[@]}" "${crash[@]}" "${owner_args[@]}" "${recovery_args[@]}"
 transaction_applied=true
 rollback_failed_install() {
   local rc=$?
   if (( rc != 0 )) && [[ ${transaction_applied:-false} == true ]]; then
     python3 "$tx" rollback --root "$txroot" || { echo 'INSTALL_ROLLBACK_FAILED: preserve D5 lock and journal for operator recovery' >&2; exit 70; }
-    if [[ -z $root && $recovery_was_enabled == false ]]; then systemctl disable nasj-bluegreen-recover.service >/dev/null 2>&1 || true; fi
     if [[ -z $root ]]; then
       nginx -t || { echo 'RESTORED_NGINX_VALIDATION_FAILED' >&2; exit 71; }
       restored_units=()
@@ -97,6 +107,7 @@ rollback_failed_install() {
       done
       if ((${#restored_units[@]})) && ! systemd-analyze verify "${restored_units[@]}"; then echo 'RESTORED_UNIT_VALIDATION_FAILED' >&2; exit 71; fi
       systemctl daemon-reload || { echo 'RESTORED_SYSTEMD_RELOAD_FAILED' >&2; exit 71; }
+      if [[ $recovery_was_enabled == enabled ]]; then systemctl enable nasj-bluegreen-recover.service; else systemctl disable nasj-bluegreen-recover.service >/dev/null 2>&1 || true; fi
     fi
   fi
   rm -rf "$stage"; rm -f "$list"

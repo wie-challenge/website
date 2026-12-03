@@ -9,6 +9,10 @@ with tempfile.TemporaryDirectory() as td:
  try:m.apply(r,src,files,1,os.getuid(),os.getgid())
  except RuntimeError:pass
  assert target.read_text()=='old' and target.stat().st_mode&0o777==0o640
- m.apply(r,src,files,owner_uid=os.getuid(),owner_gid=os.getgid());assert target.read_text()=='new';m.rollback(r,r/'var/lib/nasj-deploy/bluegreen-install/install-transaction.json');assert target.read_text()=='old';m.rollback(r,r/'var/lib/nasj-deploy/bluegreen-install/install-transaction.json');assert target.read_text()=='old'
+ journal=r/'var/lib/nasj-deploy/bluegreen-install/install-transaction.json'
+ m.apply(r,src,files,owner_uid=os.getuid(),owner_gid=os.getgid(),recovery_enabled_before='disabled');assert target.read_text()=='new'
+ m.commit(r,journal);assert m.metadata(r,journal)['recovery_enabled_before']=='disabled'
+ m.rollback(r,journal);assert target.read_text()=='old' and m.metadata(r,journal)['recovery_enabled_before']=='disabled'
+ m.rollback(r,journal);assert target.read_text()=='old' and m.metadata(r,journal)['recovery_enabled_before']=='disabled'
  assert not (r/'srv').exists()
 print('PASS simulated package snapshot, replacement failure recovery, rollback and repeat rollback')
