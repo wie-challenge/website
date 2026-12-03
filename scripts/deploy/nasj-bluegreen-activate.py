@@ -125,8 +125,10 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
     record_phase(pending,old,candidate,fields,"activation_preparing")
     ports = config.get("ports", {"blue":{"api":3101,"web":3100},"green":{"api":3103,"web":3102}})[slot]
     envdir = Path(config.get("slot_env_dir", "/run/nasj-bluegreen")); envdir.mkdir(parents=True, exist_ok=True)
-    for kind in ("api", "web"):
-        env = f"RUNTIME_ENV={config['runtime_env']}\nRELEASE_PATH={candidate}\n{kind.upper()}_PORT={ports[kind]}\n"
+    for kind in ("api", "web", "worker"):
+        env = f"RUNTIME_ENV={config['runtime_env']}\nRELEASE_PATH={candidate}\n"
+        if kind != "worker":
+            env += f"{kind.upper()}_PORT={ports[kind]}\n"
         atomic(envdir / f"{kind}-{slot}.env", env.encode())
     switched = False; worker_old=config.get("legacy_worker_unit","nasj-worker.service"); worker_new=f"nasj-worker@{slot}.service"
     worker_owner=active_worker(run_cmd,worker_old)
