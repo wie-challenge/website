@@ -425,6 +425,144 @@
   object-position: 45% 50%;
 }
 
+/* Partners */
+.partners {
+  padding-block: clamp(56px, 6vw, 96px);
+  border-top: 1px solid color-mix(in srgb, var(--forest) 10%, transparent);
+  background: var(--ivory);
+}
+.partnersHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 32px;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-block-end: clamp(28px, 3.5vw, 44px);
+}
+.partnersCopy .heading {
+  margin-block-end: 10px;
+}
+.partnersLocales {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.partnersLocales button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid color-mix(in srgb, var(--forest) 26%, transparent);
+  border-radius: var(--radius);
+  background: var(--ivory-deep);
+  color: var(--forest);
+  font-family: var(--font-display-stack);
+  font-size: var(--text-small);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+.partnersLocales button:hover {
+  border-color: var(--forest);
+}
+.partnersLocales button[aria-pressed="true"] {
+  border-color: var(--forest);
+  background: var(--forest);
+  color: var(--ivory);
+}
+.partnersSingle {
+  display: flex;
+  justify-content: center;
+}
+.partnersGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: clamp(16px, 2vw, 24px);
+}
+.partnerCard {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(28px, 3.5vw, 40px) clamp(24px, 3vw, 32px);
+  border: 1px solid color-mix(in srgb, var(--forest) 14%, transparent);
+  border-radius: var(--radius);
+  background: var(--ivory-deep);
+  text-align: center;
+  text-decoration: none;
+  transition:
+    transform 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    background-color 180ms ease;
+}
+.partnersSingle .partnerCard {
+  width: min(100%, 420px);
+}
+.partnerCard:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--forest) 34%, transparent);
+  background: color-mix(in srgb, var(--ivory-deep) 60%, #ffffff);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--forest-deep) 8%, transparent);
+}
+.partnerLogoWrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 56px;
+}
+.partnerLogo {
+  width: auto;
+  max-width: min(100%, 220px);
+  height: auto;
+  max-height: 44px;
+  object-fit: contain;
+}
+.partnerMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+}
+.partnerName {
+  color: var(--forest);
+  font-family: var(--font-display-stack);
+  font-size: var(--text-lead);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.partnerLinkHint {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--charcoal);
+  font-size: var(--text-small);
+  font-weight: 500;
+  opacity: 0.85;
+}
+.partnerArrow {
+  flex: none;
+  transition: transform 180ms ease;
+}
+.partnerCard:hover .partnerArrow {
+  transform: translate(2px, -2px);
+}
+.partners[dir="rtl"] .partnerCard:hover .partnerArrow {
+  transform: translate(-2px, -2px);
+}
+.partnerDescription {
+  max-width: 32ch;
+  color: var(--charcoal);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
 /* Call to action */
 .cta {
   padding-block: clamp(56px, 6vw, 96px);
@@ -482,7 +620,10 @@
   .btn,
   .btnSmall,
   .btnGold,
-  .choice button {
+  .choice button,
+  .partnersLocales button,
+  .partnerCard,
+  .partnerArrow {
     transition: none;
   }
 }
