@@ -269,6 +269,13 @@ mv -T "$pending.tmp" "$pending"
 sync -f "$state_dir"
 switched=true
 activate_release
+# Blue-green activation owns traffic and slot services, while this existing D5
+# helper owns the canonical release symlink and durable current/previous files.
+# Update the symlink only after adapter success; startup recovery reconciles a
+# crash between this atomic switch and D5's pointer writes.
+if [[ "$activation_strategy" == blue-green ]]; then
+  switch_to "$release"
+fi
 printf '%s\n' "$old_target" > "$state_dir/previous.tmp"
 mv "$state_dir/previous.tmp" "$state_dir/previous"
 printf '%s %s\n' "$sha" "$digest" > "$state_dir/current.tmp"

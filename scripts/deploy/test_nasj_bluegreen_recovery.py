@@ -86,6 +86,8 @@ def fixture(route="green", phase="traffic_switched", current="old"):
         f"migration_approval=none\nactive_slot=blue\ncandidate_slot=green\n"
     )
     pending.chmod(0o600)
+    current_link = root / "nasj"
+    current_link.symlink_to(releases / "old")
     claim = claims / candidate_sha
     claim.mkdir()
     (claim / "digest").write_text(f"sha256:{candidate_digest}\n")
@@ -104,6 +106,7 @@ def fixture(route="green", phase="traffic_switched", current="old"):
     fcntl.flock(lock, fcntl.LOCK_EX)
     config = {
         "pending": str(pending), "release_root": str(releases), "authorization_dir": str(receipts),
+        "current_link": str(current_link),
         "claims_dir": str(claims), "routes_dir": str(routes), "active_route": str(active_route),
         "nginx_bin": "nginx", "nginx_config": "nginx.conf", "nginx_unit": "nginx.service",
         "d5_state_dir": str(state), "owner_uid": owner, "migration_pending": str(root / "migration.pending"),
@@ -130,6 +133,7 @@ assert recovery_module.recovery(config, lock, host) == "FINALIZED_D5_TRANSACTION
 assert not Path(config["pending"]).exists()
 assert (state / "current").read_text().strip() == f"{'a' * 40} {'b' * 64}"
 assert (state / "previous").read_text().strip() == str(releases / "old")
+assert Path(config["current_link"]).resolve() == releases / ("a" * 40)
 assert recovery_module.recovery(config, lock, host) == "NO_PENDING_D5_TRANSACTION"
 t.cleanup()
 
@@ -139,6 +143,7 @@ t, root, config, lock, releases, routes, state, journal = fixture(route="blue", 
 host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service"})
 assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION"
 assert Path(config["active_route"]).resolve() == routes / "routes.blue.conf"
+assert Path(config["current_link"]).resolve() == releases / "old"
 assert not Path(config["pending"]).exists()
 calls = len(host.calls)
 assert recovery_module.recovery(config, lock, host) == "NO_PENDING_D5_TRANSACTION"
@@ -228,6 +233,14 @@ t.cleanup()
 t, root, config, lock, *_ = fixture()
 (Path(config["d5_state_dir"]) / "current").write_text("e" * 40 + " " + "f" * 64)
 expect_error(config, lock, SimulatedHost(), "matches neither")
+t.cleanup()
+
+t, root, config, lock, releases, *_ = fixture()
+outside = root / "outside-release"
+outside.mkdir()
+Path(config["current_link"]).unlink()
+Path(config["current_link"]).symlink_to(outside)
+expect_error(config, lock, SimulatedHost(), "canonical release link matches neither")
 t.cleanup()
 
 t, root, config, lock, *_ = fixture(route="blue")

@@ -258,6 +258,32 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
     if current == candidate_identity and previous and previous != old_text:
         raise RecoveryError("D5 previous pointer conflicts with pending transaction")
 
+    current_link = Path(config.get("current_link", "/srv/nasj"))
+    secure_directory(current_link.parent, owner_uid)
+    if not current_link.is_symlink():
+        raise RecoveryError("D5 canonical release link is missing or not a symlink")
+    observed_release_link = current_link.resolve()
+    if observed_release_link not in (old.resolve(), candidate.resolve()):
+        raise RecoveryError("D5 canonical release link matches neither transaction release")
+
+    def reconcile_release_link(target: Path) -> None:
+        if target not in (old.resolve(), candidate.resolve()):
+            raise RecoveryError("refusing to point D5 canonical release link outside transaction")
+        if current_link.resolve() == target:
+            return
+        stage = Path(tempfile.mkdtemp(prefix=".nasj-recovery-switch.", dir=current_link.parent))
+        try:
+            link = stage / "current"
+            link.symlink_to(target)
+            os.replace(link, current_link)
+            dfd = os.open(current_link.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        finally:
+            stage.rmdir()
+
     routes, active = Path(config["routes_dir"]), Path(config["active_route"])
     secure_directory(routes, owner_uid)
     blue_route, green_route = routes / "routes.blue.conf", routes / "routes.green.conf"
@@ -412,6 +438,7 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
             cmd(["systemctl", "stop", unit], False)
             if active_unit(unit):
                 raise RecoveryError("old slot retirement did not complete; retaining D5 transaction")
+        reconcile_release_link(candidate)
         atomic_write(previous_path, (old_text + "\n").encode())
         atomic_write(current_path, (candidate_identity + "\n").encode())
         if not (active.resolve() == candidate_route.resolve() and service_ready(new_slot) and active_unit(f"nasj-worker@{new_slot}.service")):
@@ -443,6 +470,7 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
         raise RecoveryError("candidate worker remains active after rollback")
     # D5 release pointers and pending record are updated only after rollback has
     # been observed. Preserve the failed candidate as previous for diagnostics.
+    reconcile_release_link(old)
     atomic_write(previous_path, (candidate_text + "\n").encode())
     atomic_write(current_path, (old_identity + "\n").encode())
     if not service_ready(old_slot) or active.resolve() != old_route.resolve() or not (legacy_worker or active_unit(f"nasj-worker@{old_slot}.service")):

@@ -2,6 +2,7 @@
   "release_root":"/srv/nasj-releases",
   "pending":"/var/lib/nasj-deploy/pending",
   "state_dir":"/var/lib/nasj-deploy",
+  "current_link":"/srv/nasj",
   "d5_state_dir":"/var/lib/nasj-deploy",
   "claims_dir":"/var/lib/nasj-deploy/provenance-claims",
   "authorization_dir":"/etc/nasj/releases",

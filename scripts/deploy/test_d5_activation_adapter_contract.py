@@ -29,5 +29,6 @@ assert 'BLUE_GREEN_RECOVERY_REQUIRED: D5 pending transaction retained' in finish
 assert 'switch_to "$old_target"' in finish
 assert 'ROLLBACK_FAILED: operator intervention required' in finish
 assert '\nactivate_release\n' in script
+assert re.search(r"activate_release\n# Blue-green activation owns traffic.*?if \[\[ \"\$activation_strategy\" == blue-green \]\]; then\s+switch_to \"\$release\"\s+fi", script, re.S)
 
 print("PASS D5 activation adapter contract")
