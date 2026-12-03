@@ -38,7 +38,7 @@ assert c.get('p4_complete') is False
 assert c.get('ports') == {'blue':{'api':3101,'web':3100},'green':{'api':3103,'web':3102}}
 assert c.get('drain_timeout') == 30 and c.get('worker_stop_timeout') == 30
 PY
-for cmd in install systemctl nginx df find flock python3 ss rg awk stat systemd-analyze; do command -v "$cmd" >/dev/null || { echo "missing dependency: $cmd" >&2; exit 1; }; done
+for cmd in install systemctl nginx df find flock python3 ss grep awk stat systemd-analyze; do command -v "$cmd" >/dev/null || { echo "missing dependency: $cmd" >&2; exit 1; }; done
 etc=$(path /etc/nasj); state=$(path /var/lib/nasj-deploy); releases=$(path /srv/nasj-releases); systemd=$(path /etc/systemd/system)
 [[ -d $etc && -d $state && -d $releases && -x $(path /usr/local/sbin/nasj-deploy) ]] || { echo 'D5 installation not found' >&2; exit 1; }
 expected_uid=${NASJ_INSTALL_TEST_UID:-0}
@@ -58,7 +58,7 @@ if [[ ${1:-} == --rollback ]]; then
 fi
 [[ -L $(path /srv/nasj) && -d $(readlink -f "$(path /srv/nasj)") && -f $state/current && -f $state/previous ]] || { echo 'D5 release/rollback state incomplete' >&2; exit 1; }
 [[ -e $(path /etc/nasj/enable-attested) ]] || { echo 'D5 attested deployment is not enabled; installation still requires D5 compatibility' >&2; exit 1; }
-for port in 3100 3101 3102 3103; do ! ss -H -lnt "sport = :$port" | rg -q . || { echo "slot port $port is occupied" >&2; exit 1; }; done
+for port in 3100 3101 3102 3103; do ! ss -H -lnt "sport = :$port" | grep -q . || { echo "slot port $port is occupied" >&2; exit 1; }; done
 read -r free _ < <(df -Pk "$releases" | awk 'NR==2{print $4, $2}'); (( free > 5242880 )) || { echo 'insufficient release storage' >&2; exit 1; }
 inodes=$(df -Pi "$releases" | awk 'NR==2{print $4}'); (( inodes > 10000 )) || { echo 'insufficient release inodes' >&2; exit 1; }
 # Build the complete target-to-source tree before changing any installed package file.
