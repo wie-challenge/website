@@ -24,6 +24,8 @@ assert 'StateDirectory=nasj-bluegreen-worker' in worker
 assert 'User=nasj' in worker and 'Group=nasj' in worker
 assert 'flock -n /var/lib/nasj-bluegreen-worker/worker.lock' in worker
 assert 'flock -n /run/nasj-bluegreen/worker.lock' not in worker
+for name in ('nasj-api@.service','nasj-web@.service','nasj-worker@.service'):
+    assert 'SuccessExitStatus=143 SIGTERM' in (pkg/name).read_text(), name
 installer_text=installer.read_text()
 assert "printf 'native\\n'" in installer_text
 assert 'systemctl enable nasj-bluegreen-recover.service' in installer_text

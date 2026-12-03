@@ -13,6 +13,7 @@ ExecStart=/usr/local/libexec/nasj-bluegreen-api
 Restart=on-failure
 RestartSec=2
 KillSignal=SIGTERM
+SuccessExitStatus=143 SIGTERM
 TimeoutStopSec=30
 KillMode=mixed
 NoNewPrivileges=true

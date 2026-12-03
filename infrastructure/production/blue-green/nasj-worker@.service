@@ -15,6 +15,7 @@ ExecStart=/usr/bin/flock -n /var/lib/nasj-bluegreen-worker/worker.lock /usr/loca
 Restart=on-failure
 RestartSec=2
 KillSignal=SIGTERM
+SuccessExitStatus=143 SIGTERM
 TimeoutStopSec=30
 KillMode=control-group
 NoNewPrivileges=true
