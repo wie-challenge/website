@@ -19,6 +19,12 @@ assert 'After=local-fs.target network.target' in unit
 assert 'Before=nginx.service multi-user.target' in unit
 assert 'WantedBy=multi-user.target' in unit
 assert 'ExecStart' in (pkg/'nasj-api@.service').read_text() and 'ExecStart' in (pkg/'nasj-web@.service').read_text()
+worker=(pkg/'nasj-worker@.service').read_text()
+assert 'RuntimeDirectory=nasj-bluegreen-worker' in worker
+assert 'User=nasj' in worker and 'Group=nasj' in worker
+assert 'RuntimeDirectoryUser=' not in worker and 'RuntimeDirectoryGroup=' not in worker
+assert 'flock -n /run/nasj-bluegreen-worker/worker.lock' in worker
+assert 'flock -n /run/nasj-bluegreen/worker.lock' not in worker
 installer_text=installer.read_text()
 assert "printf 'native\\n'" in installer_text
 assert 'systemctl enable nasj-bluegreen-recover.service' in installer_text
