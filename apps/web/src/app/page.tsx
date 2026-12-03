@@ -4,6 +4,7 @@ import { Weave, Wordmark } from '@/components/brand';
 import { nasoujArt } from '@/components/assistant/nasouj-assets';
 import { LandingMotion } from '@/components/landing/landing-motion';
 import { LandingNasouj } from '@/components/landing/landing-nasouj';
+import { LandingPartners } from '@/components/landing/landing-partners';
 import styles from './landing.module.css';
 
 const people = [
@@ -44,6 +45,7 @@ export default function Home() {
           <a href="#how">How it works</a>
           <a href="#nasouj">Nasouj</a>
           <a href="#crafts">Crafts</a>
+          <a href="#partners">Partners</a>
         </nav>
         <div className={styles.barActions}>
           <Link href="/auth/login">Sign in</Link>
@@ -208,6 +210,8 @@ export default function Home() {
           </div>
         </section>
 
+        <LandingPartners />
+
         <section className={styles.cta} aria-labelledby="cta-title">
           <div className={`${styles.frame} ${styles.ctaInner}`}>
             <div>
@@ -238,6 +242,7 @@ export default function Home() {
             <a href="#how">How it works</a>
             <a href="#nasouj">Nasouj</a>
             <a href="#crafts">Crafts</a>
+            <a href="#partners">Partners</a>
             <Link href="/catalog">Catalog</Link>
             <Link href="/auth/login">Sign in</Link>
             <Link href="/auth/register">Create an account</Link>
