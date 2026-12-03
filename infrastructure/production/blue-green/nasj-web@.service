@@ -6,6 +6,7 @@ Type=simple
 User=nasj
 Group=nasj
 EnvironmentFile=/etc/nasj/bluegreen/runtime.env
+EnvironmentFile=/etc/nasj/deploy.conf
 EnvironmentFile=/run/nasj-bluegreen/web-%i.env
 ExecStart=/usr/local/libexec/nasj-bluegreen-web
 Restart=on-failure

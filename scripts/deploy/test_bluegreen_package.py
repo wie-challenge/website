@@ -7,7 +7,7 @@ repo=Path(__file__).resolve().parents[2]
 pkg=repo/'infrastructure/production/blue-green'
 installer=pkg/'install.sh'
 assert subprocess.run([str(installer),'--check-package'],capture_output=True,text=True).stdout.strip()=='PACKAGE_VALID'
-files=['adapter.json','nginx-blue-green.conf','recovery-guard.sh','nasj-api@.service','nasj-web@.service','nasj-worker@.service','nasj-bluegreen-recover.service','package-transaction.py']
+files=['adapter.json','nginx-blue-green.conf','recovery-guard.sh','nasj-api@.service','nasj-web@.service','nasj-worker@.service','nasj-bluegreen-api','nasj-bluegreen-web','nasj-bluegreen-worker','nasj-bluegreen-recover.service','package-transaction.py']
 for name in files: assert (pkg/name).is_file(), name
 cfg=json.loads((pkg/'adapter.json').read_text())
 assert cfg['p4_complete'] is False

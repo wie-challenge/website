@@ -25,6 +25,8 @@ for label in ('fresh install','repeated install'):
  assert out.returncode==0,(label,out.stderr,out.stdout)
  assert (r/'etc/nasj/activation-strategy').read_text().strip()=='native'
  assert (r/'usr/local/sbin/nasj-deploy').read_text()==(repo/'scripts/deploy/deploy.sh').read_text()
+ for helper in ('nasj-bluegreen-api','nasj-bluegreen-web','nasj-bluegreen-worker'):
+  assert (r/'usr/local/libexec'/helper).stat().st_mode&0o777==0o755
  assert (r/'srv/nasj').resolve().name=='old'
  assert not (r/'etc/nginx/conf.d/nasj-bluegreen-routes.conf').exists()
  assert not (r/'calls').exists()

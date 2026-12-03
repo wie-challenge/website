@@ -132,8 +132,11 @@ def recover_installation(config: dict, cmd) -> str:
             raise ValueError("unknown installation journal phase")
         allowed = {
             "usr/local/libexec/nasj-bluegreen-activate",
+            "usr/local/libexec/nasj-bluegreen-api",
             "usr/local/libexec/nasj-bluegreen-recovery-guard",
             "usr/local/libexec/nasj-bluegreen-recover.py",
+            "usr/local/libexec/nasj-bluegreen-web",
+            "usr/local/libexec/nasj-bluegreen-worker",
             "usr/local/libexec/nasj-package-transaction.py",
             "usr/local/sbin/nasj-deploy",
             "etc/nasj/bluegreen/adapter.json",
@@ -230,7 +233,9 @@ def recovery(config: dict, lock_fd: int, cmd=run) -> str:
     auth = auth_dir / sha
     auth_ok = False
     if auth.exists():
-        secure_file(auth, owner_uid, 0o077)
+        # D5's existing manual digest authorizations are root-owned and may be
+        # mode 0644 under /etc/nasj (directory mode 0711). Match D5's contract.
+        secure_file(auth, owner_uid, 0o022)
         auth_ok = auth.read_text().strip() == f"sha256:{digest}"
     if not (claim_ok or auth_ok):
         raise RecoveryError("D5 provenance claim or manual digest authorization is missing")

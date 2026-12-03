@@ -90,6 +90,9 @@ def fixture(route="green", phase="traffic_switched", current="old"):
     claim.mkdir()
     (claim / "digest").write_text(f"sha256:{candidate_digest}\n")
     (claim / "digest").chmod(0o600)
+    manual_auth = receipts / candidate_sha
+    manual_auth.write_text(f"sha256:{candidate_digest}\n")
+    manual_auth.chmod(0o644)
     (state / "current").write_text(f"{old_sha} {old_digest}\n")
     (state / "previous").write_text(f"{releases / 'older'}\n")
     (state / "current").chmod(0o600)
@@ -254,6 +257,7 @@ t.cleanup()
 t, root, config, lock, *_ = fixture()
 claim = Path(config["claims_dir"]) / ("a" * 40) / "digest"
 claim.unlink()
+Path(config["authorization_dir"], "a" * 40).unlink()
 expect_error(config, lock, SimulatedHost(), "authorization is missing")
 t.cleanup()
 

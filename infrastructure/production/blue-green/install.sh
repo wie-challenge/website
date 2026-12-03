@@ -4,7 +4,7 @@ umask 077
 source_root=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$source_root/../../.." && pwd)
 if [[ ${1:-} == --check-package ]]; then
-  for f in adapter.json nginx-blue-green.conf recovery-guard.sh nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-recover.service; do
+  for f in adapter.json nginx-blue-green.conf recovery-guard.sh nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-api nasj-bluegreen-web nasj-bluegreen-worker nasj-bluegreen-recover.service; do
     [[ -f $source_root/$f && ! -L $source_root/$f ]] || { echo "PACKAGE_INCOMPLETE: $f" >&2; exit 1; }
   done
   [[ -f $repo_root/scripts/deploy/nasj-bluegreen-activate.py && -f $repo_root/scripts/deploy/deploy.sh ]] || { echo 'PACKAGE_INCOMPLETE: D5 adapter sources missing' >&2; exit 1; }
@@ -26,7 +26,7 @@ root=${NASJ_INSTALL_ROOT:-}
 path() { printf '%s%s' "$root" "$1"; }
 # Test root redirection is for isolated filesystem tests only.
 [[ -z $root || ${NASJ_INSTALL_TEST_MODE:-} == true ]] || { echo 'refusing redirected install outside test mode' >&2; exit 1; }
-package_files=(adapter.json nginx-blue-green.conf recovery-guard.sh nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-recover.service)
+package_files=(adapter.json nginx-blue-green.conf recovery-guard.sh nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-api nasj-bluegreen-web nasj-bluegreen-worker nasj-bluegreen-recover.service)
 for f in "${package_files[@]}"; do [[ -f $source_root/$f && ! -L $source_root/$f ]] || { echo "PACKAGE_INCOMPLETE: $f" >&2; exit 1; }; done
 [[ -f $repo_root/scripts/deploy/nasj-bluegreen-activate.py && -f $repo_root/scripts/deploy/deploy.sh ]] || { echo 'PACKAGE_INCOMPLETE: D5 adapter sources missing' >&2; exit 1; }
 [[ -f $repo_root/scripts/deploy/nasj-bluegreen-recover.py && ! -L $repo_root/scripts/deploy/nasj-bluegreen-recover.py ]] || { echo 'PACKAGE_INCOMPLETE: D5 recovery source missing' >&2; exit 1; }
@@ -71,6 +71,7 @@ map_file usr/local/libexec/nasj-package-transaction.py "$source_root/package-tra
 map_file etc/nasj/bluegreen/adapter.json "$source_root/adapter.json"; chmod 0600 "$stage/etc/nasj/bluegreen/adapter.json"
 map_file etc/nasj/bluegreen/nginx-blue-green.conf.example "$source_root/nginx-blue-green.conf"
 for f in nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-recover.service; do map_file "etc/systemd/system/$f" "$source_root/$f"; done
+for f in nasj-bluegreen-api nasj-bluegreen-web nasj-bluegreen-worker; do map_file "usr/local/libexec/$f" "$source_root/$f"; chmod 0755 "$stage/usr/local/libexec/$f"; done
 strategy=$(path /etc/nasj/activation-strategy)
 if [[ -e $strategy ]]; then cp -p "$strategy" "$stage/etc/nasj/activation-strategy"; else printf 'native\n' > "$stage/etc/nasj/activation-strategy"; chmod 0600 "$stage/etc/nasj/activation-strategy"; fi
 printf '%s\n' etc/nasj/activation-strategy >> "$list"
@@ -87,8 +88,16 @@ rollback_failed_install() {
   local rc=$?
   if (( rc != 0 )) && [[ ${transaction_applied:-false} == true ]]; then
     python3 "$tx" rollback --root "$txroot" || { echo 'INSTALL_ROLLBACK_FAILED: preserve D5 lock and journal for operator recovery' >&2; exit 70; }
-    if [[ -z $root && $recovery_was_enabled == false ]]; then systemctl disable nasj-bluegreen-recover.service || true; fi
-    if [[ -z $root ]]; then nginx -t && systemd-analyze verify "$(path /etc/systemd/system/nasj-api@.service)" "$(path /etc/systemd/system/nasj-web@.service)" "$(path /etc/systemd/system/nasj-worker@.service)" "$(path /etc/systemd/system/nasj-bluegreen-recover.service)" && systemctl daemon-reload || { echo 'RESTORED_PACKAGE_VALIDATION_FAILED' >&2; exit 71; }; fi
+    if [[ -z $root && $recovery_was_enabled == false ]]; then systemctl disable nasj-bluegreen-recover.service >/dev/null 2>&1 || true; fi
+    if [[ -z $root ]]; then
+      nginx -t || { echo 'RESTORED_NGINX_VALIDATION_FAILED' >&2; exit 71; }
+      restored_units=()
+      for f in nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-recover.service; do
+        [[ ! -f $(path "/etc/systemd/system/$f") ]] || restored_units+=("$(path "/etc/systemd/system/$f")")
+      done
+      if ((${#restored_units[@]})) && ! systemd-analyze verify "${restored_units[@]}"; then echo 'RESTORED_UNIT_VALIDATION_FAILED' >&2; exit 71; fi
+      systemctl daemon-reload || { echo 'RESTORED_SYSTEMD_RELOAD_FAILED' >&2; exit 71; }
+    fi
   fi
   rm -rf "$stage"; rm -f "$list"
 }
