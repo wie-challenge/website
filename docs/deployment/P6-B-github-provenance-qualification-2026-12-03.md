@@ -181,3 +181,87 @@ precheck, then tee the D5 command output while asserting the explicit replay
 reason. Its shell syntax and preflight state checks pass. The consumed claim
 has not been altered. A new short-lived credential is required to execute
 this authenticated check again.
+
+## Replay and fresh-release preflight — 2026-12-03
+
+The deployed D5 control flow was inspected at the installed revision. Under
+D5's existing exclusive lock it rejects a pending transaction, verifies the
+artifact digest and provenance, and then attempts to create the durable claim
+directory keyed by source SHA. For an existing claim, D5 returns
+`PROVENANCE_REPLAY_REJECTED` unless that exact release is already the healthy
+active release. Immutable release/schema checks, release-specific migration
+authorization, backup, and migration occur only after this replay gate. Thus
+the expected replay test does not evaluate or bypass migration authorization.
+The installed D5 deploy helper SHA-256 was
+`01e8daeba2842190372d5e3883cb76ef9a0577896fb96da916a1b3b752409826`; the
+unchanged provenance verifier SHA-256 was
+`cb7b36580098a43b82092f941ed525faa61d33ea615bfa40521cecc239207cde`.
+
+The cached verified bundle is SHA-256
+`3dbd3204199fd5034096b6f8196a2ac9b9d94d67aac219f7d12e42d707446473`. That
+digest matches the existing claim's `digest` value. Its source SHA is
+`2593906e7a122e4b55ae67f4ebcb4c9b1c79c488`, which is also the claim directory
+key. The cached outer ZIP is SHA-256
+`52ab6c12d362b84735bf27ed77b313278e1cc9f05824726052c3cd17e454dcc0`.
+The root-only cache still contains the ZIP, tarball and checksum manifest.
+
+The unchanged standalone verifier was reviewed: it validates the supplied
+bundle, GitHub attestations, artifact binding, current main, and prerequisite
+CI. It does not reference or write the D5 replay-claim directory. An actual
+standalone invocation was started with the already-installed root-only
+credential; the guest process list showed the verifier invoking
+`gh attestation verify`. The local command-session output was not drained after
+the tool yielded, so its final verifier exit status is not asserted here. The
+claim checksum observed before and after remained
+`1fcae578cc65c4eac6310bc9f9e8de22bb54201e7e6e856917ea9518747a941f`. The
+credential cleanup trap ran and a subsequent guest check confirmed the file
+absent. The previously recorded actual provenance PASS remains the accepted
+provenance evidence; this extra invocation adds no PASS claim.
+
+Credential-independent tests passed:
+
+- `python3 scripts/deploy/qualification/test_synthetic_attestation.py`:
+  valid Ed25519 attestation accepted; invalid signature, changed artifact
+  digest, mismatched source and mismatched release identity rejected.
+- `python3 scripts/deploy/test-release-provenance.py`: all 35 simulated GitHub
+  run, artifact, provenance, signature-binding and prerequisite-CI cases
+  passed.
+- `bash -n` on the revised replay runner passed. A synthetic deployment
+  process emitted `PROVENANCE_REPLAY_REJECTED` on stderr and exited 1; the
+  runner's `tee`/`PIPESTATUS[0]` pattern captured exit 1 and both rejection
+  and sanitized diagnostic lines. This validates shell capture behavior,
+  not actual guest replay rejection.
+
+Unauthenticated GitHub API checks found only artifacts 15754670358
+(`production-release-2`) and 15747636072 (`production-release-1`) for the
+current source SHA. The current main SHA remains
+`2593906e7a122e4b55ae67f4ebcb4c9b1c79c488`, the already-consumed claim key;
+both listed artifacts are therefore ineligible for fresh attested activation
+under D5's source-SHA replay protection. The selected artifact
+15754670358 remains unexpired through `2026-12-10T17:20:32Z`. A new successful
+main push and CI release artifact with a new source SHA are required. No
+artifact was downloaded again.
+
+The disposable guest remains healthy with public readiness `ready`, blue
+routing and singleton blue worker, no pending D5 transaction, and unchanged
+current pointer. The migration configuration file referenced by
+`MIGRATION_ENV` (`/etc/nasj/blue-green/migration.env`) is absent. No matching
+approval exists for the consumed source SHA. D5 requires an approval file at
+`/etc/nasj/approvals/<new-source-sha>` whose exact content is
+`expand-contract <old-source-sha> sha256:<verified-bundle-digest>`; this must
+be reviewed and authorized for the new artifact, and must not be created for
+the already-consumed SHA. The backup helper is configured for the isolated
+database `nasj_p6_3_migration`; its archive destination is a separate ext4
+mount with `nodev,nosuid,noexec`, and both encryption key files are root:root
+0600. The helper creates an encrypted archive, restores and verifies it before
+publishing, and defaults the optional Neon path off. No backup or migration
+was run during this preflight.
+
+No credential installation is requested now. One authenticated replay run
+and fresh activation cannot be combined safely until a new eligible artifact
+exists, the migration environment is correctly prepared against the isolated
+database, and the new artifact's migration requirements and approval are
+reviewed. At that point, one short-lived qualification credential can be
+installed for the explicit replay runner and authenticated artifact
+verification/activation, with its mandatory cleanup trap enabled. Production
+remains untouched; P6-B is still incomplete.
