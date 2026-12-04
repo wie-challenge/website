@@ -295,6 +295,20 @@ fi
 expected_node=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"])' "$release/.release.json")
 [[ $("$NODE_BIN" --version) == "$expected_node" ]]
 echo "RELEASE_VERIFIED sha=$sha sha256=$digest"
+if [[ $activation_strategy == blue-green ]]; then
+  python3 -c '
+import json
+import sys
+from pathlib import Path
+
+old, candidate = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+protocol = old.get("worker_protocol")
+raise SystemExit(not isinstance(protocol, str) or not protocol or protocol != candidate.get("worker_protocol"))
+' "$old_target/.release.json" "$release/.release.json" || {
+    echo 'WORKER_PROTOCOL_UNPROVEN: refusing blue-green deployment before migration' >&2
+    exit 1
+  }
+fi
 schema() (
   ulimit -f 1024
   runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \

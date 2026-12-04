@@ -6,7 +6,6 @@ Requires=postgresql@16-main.service
 Type=simple
 User=nasj
 Group=nasj
-EnvironmentFile=/etc/nasj/bluegreen/runtime.env
 EnvironmentFile=/etc/nasj/deploy.conf
 EnvironmentFile=/run/nasj-bluegreen/api-%i.env
 ExecStart=/usr/local/libexec/nasj-bluegreen-api

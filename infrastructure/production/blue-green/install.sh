@@ -51,22 +51,6 @@ txroot=${root:-/}
 txjournal=$state/bluegreen-install/install-transaction.json
 # A prior interrupted file transaction is recovered only while holding D5's lock.
 if [[ -f $txjournal ]]; then python3 "$tx" recover --root "$txroot"; fi
-if [[ ${1:-} == --rollback ]]; then
-  [[ -f $txjournal ]] || { echo 'INSTALL_ROLLBACK_UNAVAILABLE' >&2; exit 1; }
-  recovery_before=$(python3 - "$txjournal" <<'PY'
-import json,sys
-print(json.load(open(sys.argv[1])).get('recovery_enabled_before','disabled'))
-PY
-)
-  python3 "$tx" rollback --root "$txroot"
-  if [[ -z $root ]]; then
-    nginx -t
-    systemctl daemon-reload
-    if [[ $recovery_before == enabled ]]; then systemctl enable nasj-bluegreen-recover.service; else systemctl disable nasj-bluegreen-recover.service >/dev/null 2>&1 || true; fi
-  fi
-  exit 0
-fi
-[[ -L $(path /srv/nasj) && -d $(readlink -f "$(path /srv/nasj)") && -f $state/current && -f $state/previous ]] || { echo 'D5 release/rollback state incomplete' >&2; exit 1; }
 # D5 reads its effective strategy from deploy.conf. Preserve the installed
 # adapter configuration when that strategy is already operational.
 effective_strategy=$(python3 - "$etc/deploy.conf" "$expected_uid" <<'PY'
@@ -87,8 +71,62 @@ if len(values) > 1 or (values and values[0] not in {"native", "blue-green"}):
 print(values[0] if values else "native")
 PY
 )
+if [[ ${1:-} == --rollback ]]; then
+  [[ $effective_strategy == native ]] || { echo "Fall back to native before rolling package files back" >&2; exit 1; }
+  [[ -f $txjournal ]] || { echo 'INSTALL_ROLLBACK_UNAVAILABLE' >&2; exit 1; }
+  recovery_before=$(python3 - "$txjournal" <<'PY'
+import json,sys
+print(json.load(open(sys.argv[1])).get('recovery_enabled_before','disabled'))
+PY
+)
+  python3 "$tx" rollback --root "$txroot"
+  if [[ -z $root ]]; then
+    nginx -t
+    systemctl daemon-reload
+    if [[ $recovery_before == enabled ]]; then systemctl enable nasj-bluegreen-recover.service; else systemctl disable nasj-bluegreen-recover.service >/dev/null 2>&1 || true; fi
+  fi
+  exit 0
+fi
+[[ -L $(path /srv/nasj) && -d $(readlink -f "$(path /srv/nasj)") && -f $state/current && -f $state/previous ]] || { echo 'D5 release/rollback state incomplete' >&2; exit 1; }
 if [[ $effective_strategy == native ]]; then
   for port in 3100 3101 3102 3103; do ! ss -H -lnt "sport = :$port" | grep -q . || { echo "slot port $port is occupied" >&2; exit 1; }; done
+elif [[ -z $root ]]; then
+  python3 - <<'PYTHON'
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+route = Path("/etc/nasj/blue-green/routes.active.conf")
+routes = route.parent / "routes"
+selected = next((slot for slot in ("blue", "green")
+                 if route.is_symlink() and route.resolve() == routes / f"routes.{slot}.conf"), None)
+if selected is None:
+    sys.exit("Unknown active route")
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+for slot, api, web in (("blue", 3101, 3100), ("green", 3103, 3102)):
+    for kind, port in (("api", api), ("web", web)):
+        listeners = output("ss", "-H", "-lntp", f"sport = :{port}").splitlines()
+        if slot != selected:
+            if listeners:
+                sys.exit(f"Inactive slot port {port} is occupied")
+            continue
+        unit = f"nasj-{kind}@{slot}.service"
+        group = output("systemctl", "show", "--value", "--property=ControlGroup", unit)
+        for listener in listeners:
+            pids = re.findall(r"pid=(\d+)", listener)
+            if "127.0.0.1:" + str(port) not in listener or not group or not pids or any(
+                not any(line.partition("::")[2] == group
+                        for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines())
+                for pid in pids
+            ):
+                sys.exit(f"Unexpected listener on active slot port {port}")
+        if not listeners:
+            sys.exit(f"Active slot port {port} has no listener")
+PYTHON
 fi
 read -r free _ < <(df -Pk "$releases" | awk 'NR==2{print $4, $2}'); (( free > 5242880 )) || { echo 'insufficient release storage' >&2; exit 1; }
 inodes=$(df -Pi "$releases" | awk 'NR==2{print $4}'); (( inodes > 10000 )) || { echo 'insufficient release inodes' >&2; exit 1; }
