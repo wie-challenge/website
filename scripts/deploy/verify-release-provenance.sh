@@ -5,14 +5,33 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 repo=wie-challenge/website
 token=/etc/nasj/github-provenance.token
-[[ -f $token && ! -L $token && $(stat -c '%u:%g:%a' "$token") == 0:0:600 ]]
+if [[ ! -f $token || -L $token || $(stat -c '%u:%g:%a' "$token") != 0:0:600 ]]; then
+  echo 'CREDENTIAL_REJECTED' >&2
+  exit 1
+fi
 IFS= read -r GH_TOKEN <"$token"
-[[ $GH_TOKEN =~ ^[A-Za-z0-9_]+$ ]]
+if [[ ! $GH_TOKEN =~ ^[A-Za-z0-9_]+$ ]]; then
+  echo 'CREDENTIAL_REJECTED' >&2
+  exit 1
+fi
 export GH_TOKEN
 main_matches() {
-  local head
-  head=$(timeout 20 gh api "repos/$repo/git/ref/heads/main" --jq .object.sha | head -c 42)
-  [[ $head == "$1" ]]
+  local head rc=0
+  # GitHub's ref is authoritative. A local origin/main checkout is not consulted.
+  head=$(timeout 20 gh api "repos/$repo/git/ref/heads/main" --jq .object.sha | head -c 42) || rc=$?
+  head=${head//[[:space:]]/}
+  if [[ $rc == 124 || $rc == 137 || $rc == 143 ]]; then
+    echo "SOURCE_ELIGIBILITY_NETWORK_FAILURE timeout=$rc candidate=$1" >&2
+    return 1
+  fi
+  if [[ $rc != 0 || ! $head =~ ^[0-9a-f]{40}$ ]]; then
+    echo "SOURCE_ELIGIBILITY_NETWORK_FAILURE exit=$rc candidate=$1" >&2
+    return 1
+  fi
+  if [[ $head != "$1" ]]; then
+    echo "SOURCE_ELIGIBILITY_REJECTED candidate=$1 authoritative_main=$head" >&2
+    return 1
+  fi
 }
 if [[ $# == 2 && $1 == --main-head && $2 =~ ^[a-f0-9]{40}$ ]]; then
   main_matches "$2"
@@ -34,8 +53,14 @@ type=https://github.com/wie-challenge/website/attestations/artifact-binding/v1
 verify=(gh attestation verify "$bundle" --repo "$repo"
   --signer-workflow "$repo/.github/workflows/ci.yml"
   --source-ref refs/heads/main --source-digest "$sha" --deny-self-hosted-runners --format json)
-verified=$(bounded 60 1048576 "${verify[@]}")
-bindings=$(bounded 60 1048576 "${verify[@]}" --predicate-type "$type")
+if ! verified=$(bounded 60 1048576 "${verify[@]}"); then
+  echo 'ATTESTATION_FAILURE stage=standard-attestation' >&2
+  exit 1
+fi
+if ! bindings=$(bounded 60 1048576 "${verify[@]}" --predicate-type "$type"); then
+  echo 'ATTESTATION_FAILURE stage=artifact-binding' >&2
+  exit 1
+fi
 main_matches "$sha"
 invocation=$(jq -er '
   [.[] .verificationResult |
