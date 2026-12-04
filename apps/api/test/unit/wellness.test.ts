@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+import { HttpException } from '@nestjs/common';
 import {
   aggregateDailyWellnessSummary,
   aggregateWeeklyWellnessSummary,
@@ -216,8 +217,9 @@ test('WellnessService rejects malformed consent and numeric settings without mut
       assert.throws(
         () => service.updateSettings(actor, { [key]: value }),
         (error) => {
+          assert.ok(error instanceof HttpException);
           assert.equal(error.getStatus(), 400);
-          assert.equal(error.getResponse().code, 'INVALID_SETTINGS');
+          assert.equal((error.getResponse() as { code?: string }).code, 'INVALID_SETTINGS');
           return true;
         },
       );
@@ -238,8 +240,9 @@ test('WellnessService rejects malformed consent and numeric settings without mut
     assert.throws(
       () => service.updateSettings(actor, { reminderIntervalMs: value }),
       (error) => {
+        assert.ok(error instanceof HttpException);
         assert.equal(error.getStatus(), 400);
-        assert.equal(error.getResponse().code, 'INVALID_SETTINGS');
+        assert.equal((error.getResponse() as { code?: string }).code, 'INVALID_SETTINGS');
         return true;
       },
     );
