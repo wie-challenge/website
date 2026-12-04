@@ -1,9 +1,8 @@
 # Reusable mandatory quality and security checks; called by ci.yml.
 name: Checks
+# Runs only through ci.yml (pull requests and main), so a PR push is checked once.
 on:
   workflow_call:
-  push:
-    branches-ignore: [main]
 permissions: {}
 jobs:
   quality:
@@ -22,7 +21,7 @@ jobs:
           version: 11.3.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: '24.20.0'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm setup:local
@@ -60,7 +59,7 @@ jobs:
           version: 11.3.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: '24.20.0'
       - run: pnpm audit --audit-level=high
 
   # Secrets in the commits of this push. Enforced from day one: a new secret is never acceptable.

@@ -11,7 +11,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - name: Install pinned validation tools
         run: python3 -m venv "$RUNNER_TEMP/ansible" && "$RUNNER_TEMP/ansible/bin/pip" install -r infrastructure/ansible/requirements.txt
       - name: Validate infrastructure and inventories
@@ -33,7 +32,3 @@ jobs:
           python3 scripts/ops/test-backup-flow.py
           python3 scripts/ops/test-backup-retention.py
           python3 scripts/ops/test-notify.py
-      - name: Scan tracked history for secrets
-        run: |
-          bash scripts/ci/install-gitleaks.sh
-          "$RUNNER_TEMP/gitleaks" git . --redact=100 --no-banner
