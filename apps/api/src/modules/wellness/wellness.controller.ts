@@ -50,7 +50,7 @@ export class WellnessController {
 
   @Post('telemetry')
   @Header('Cache-Control', 'private, no-store')
-  telemetry() {
-    return this.wellness.ingestPhysicalTelemetry();
+  telemetry(@CurrentUser() actor: Actor) {
+    return this.wellness.ingestPhysicalTelemetry(actor);
   }
 }

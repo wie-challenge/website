@@ -142,7 +142,8 @@ export class WellnessService {
     return { ...cur, consent: { ...cur.consent } };
   }
 
-  ingestPhysicalTelemetry(): never {
+  ingestPhysicalTelemetry(actor: Actor): never {
+    authorizeWearerSelfAccess(actor, actor.id);
     fail(
       503,
       'PHYSICAL_INGESTION_DISABLED',

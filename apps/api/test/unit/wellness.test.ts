@@ -194,9 +194,13 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and 
   assert.equal(device.physicalIngestionEnabled, false);
   assert.equal(device.provenance, 'simulated');
 
-  assert.throws(() => service.ingestPhysicalTelemetry(), {
+  assert.throws(() => service.ingestPhysicalTelemetry(actor), {
     status: 503,
   });
+  assert.throws(
+    () => service.ingestPhysicalTelemetry(makeActor({ id: 'user-admin-01', role: 'ADMIN' })),
+    { status: 403 },
+  );
 
   const weekly = aggregateWeeklyWellnessSummary({
     events: buildSimulatedWellnessScenarios(actor.id),

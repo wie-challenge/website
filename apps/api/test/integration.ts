@@ -240,6 +240,13 @@ try {
         (await alice.client.request('/api/v1/wellness/me/daily?date=2026-11-30')).status,
         403,
       );
+      const adminTelemetry = await mutate(
+        alice.client,
+        '/api/v1/wellness/me/telemetry',
+        'POST',
+        {},
+      );
+      assert.equal(adminTelemetry.status, 403);
       await db.user.update({ where: { id: alice.me.user.id }, data: { role: 'USER' } });
     },
   );
