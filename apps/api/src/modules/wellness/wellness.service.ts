@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   DEFAULT_WELLNESS_TIMEZONE,
   type DailyWellnessSummary,
@@ -6,14 +6,13 @@ import {
   type WellnessDeviceStatus,
   type WellnessEvent,
   type WellnessSettings,
-  type WellnessSettingsPatch,
   aggregateDailyWellnessSummary,
   aggregateWeeklyWellnessSummary,
   buildSimulatedWellnessScenarios,
-  wellnessSettingsPatchSchema,
 } from '@nasj/contracts';
 import { fail } from '../../common/errors.js';
 import type { Actor } from '../../common/identity.js';
+import { PrismaService } from '../../database/prisma.service.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALLOWED_TIMEZONES = new Set(['Africa/Tunis', 'UTC']);
@@ -28,43 +27,61 @@ export function authorizeWearerSelfAccess(actor: Actor | undefined, targetWearer
   }
 }
 
+function defaultWellnessSettings(wearerRef: string): WellnessSettings {
+  return {
+    wearerRef,
+    timezone: DEFAULT_WELLNESS_TIMEZONE,
+    reminderIntervalMs: 40 * 60_000,
+    restResetMs: 60_000,
+    cooldownMs: 5 * 60_000,
+    provenance: 'simulated',
+    syncedToPhysicalDevice: false,
+    consent: {
+      summaryAccessAllowed: true,
+      collectionEnabled: false,
+      syncEnabled: false,
+      researchOptIn: false,
+    },
+  };
+}
+
+function toWellnessSettings(row: {
+  wearerRef: string;
+  timezone: string;
+  reminderIntervalMs: number;
+  restResetMs: number;
+  cooldownMs: number;
+  syncedToPhysicalDevice: boolean;
+  summaryAccessAllowed: boolean;
+  collectionEnabled: boolean;
+  syncEnabled: boolean;
+  researchOptIn: boolean;
+}): WellnessSettings {
+  return {
+    wearerRef: row.wearerRef,
+    timezone: row.timezone,
+    reminderIntervalMs: row.reminderIntervalMs,
+    restResetMs: row.restResetMs,
+    cooldownMs: row.cooldownMs,
+    provenance: 'simulated',
+    syncedToPhysicalDevice: row.syncedToPhysicalDevice,
+    consent: {
+      summaryAccessAllowed: row.summaryAccessAllowed,
+      collectionEnabled: row.collectionEnabled,
+      syncEnabled: row.syncEnabled,
+      researchOptIn: row.researchOptIn,
+    },
+  };
+}
+
 @Injectable()
 export class WellnessService {
-  // Isolated simulator-backed in-memory state (no commercial DB writes; physical ingestion disabled)
-  private readonly settingsByWearer = new Map<string, WellnessSettings>();
-  private readonly eventsByWearer = new Map<string, WellnessEvent[]>();
   private readonly physicalIngestionEnabled = false;
 
-  private ensureSettings(wearerRef: string): WellnessSettings {
-    let cur = this.settingsByWearer.get(wearerRef);
-    if (!cur) {
-      cur = {
-        wearerRef,
-        timezone: DEFAULT_WELLNESS_TIMEZONE,
-        reminderIntervalMs: 40 * 60_000,
-        restResetMs: 60_000,
-        cooldownMs: 5 * 60_000,
-        provenance: 'simulated',
-        syncedToPhysicalDevice: false,
-        consent: {
-          summaryAccessAllowed: true,
-          collectionEnabled: false,
-          syncEnabled: false,
-          researchOptIn: false,
-        },
-      };
-      this.settingsByWearer.set(wearerRef, cur);
-    }
-    return { ...cur, consent: { ...cur.consent } };
-  }
+  constructor(@Inject(PrismaService) private readonly db: PrismaService) {}
 
   private ensureSimulatedEvents(wearerRef: string): WellnessEvent[] {
-    let evs = this.eventsByWearer.get(wearerRef);
-    if (!evs) {
-      evs = buildSimulatedWellnessScenarios(wearerRef);
-      this.eventsByWearer.set(wearerRef, evs);
-    }
-    return evs;
+    return buildSimulatedWellnessScenarios(wearerRef);
   }
 
   private validateDateAndTimezone(dateStr: string, timezone?: string): string {
@@ -119,31 +136,88 @@ export class WellnessService {
     };
   }
 
-  getSettings(actor: Actor): WellnessSettings {
+  async getSettings(actor: Actor): Promise<WellnessSettings> {
     authorizeWearerSelfAccess(actor, actor.id);
-    return this.ensureSettings(actor.id);
+    const row = await this.db.wellnessSettings.findUnique({
+      where: { wearerRef: actor.id },
+    });
+    return row ? toWellnessSettings(row) : defaultWellnessSettings(actor.id);
   }
 
-  updateSettings(actor: Actor, input: unknown): WellnessSettings {
+  async updateSettings(
+    actor: Actor,
+    patch: {
+      reminderIntervalMs?: number;
+      restResetMs?: number;
+      cooldownMs?: number;
+      collectionEnabled?: boolean;
+      syncEnabled?: boolean;
+      researchOptIn?: boolean;
+    },
+  ): Promise<WellnessSettings> {
     authorizeWearerSelfAccess(actor, actor.id);
-    const parsed = wellnessSettingsPatchSchema.safeParse(input);
-    if (!parsed.success) fail(400, 'INVALID_SETTINGS', 'Settings payload is invalid.');
-    const patch: WellnessSettingsPatch = parsed.data;
-    const cur = this.ensureSettings(actor.id);
-    if (patch.reminderIntervalMs !== undefined) cur.reminderIntervalMs = patch.reminderIntervalMs;
-    if (patch.restResetMs !== undefined) cur.restResetMs = patch.restResetMs;
-    if (patch.cooldownMs !== undefined) cur.cooldownMs = patch.cooldownMs;
-    if (patch.collectionEnabled !== undefined)
-      cur.consent.collectionEnabled = patch.collectionEnabled;
-    if (patch.syncEnabled !== undefined) cur.consent.syncEnabled = patch.syncEnabled;
-    if (patch.researchOptIn !== undefined) cur.consent.researchOptIn = patch.researchOptIn;
-    cur.syncedToPhysicalDevice = false;
-    this.settingsByWearer.set(actor.id, cur);
-    return { ...cur, consent: { ...cur.consent } };
+    if (patch.reminderIntervalMs !== undefined) {
+      if (
+        !Number.isSafeInteger(patch.reminderIntervalMs) ||
+        patch.reminderIntervalMs < 60_000 ||
+        patch.reminderIntervalMs > 14_400_000
+      ) {
+        fail(400, 'INVALID_SETTINGS', 'reminderIntervalMs out of bounds.');
+      }
+    }
+    if (patch.restResetMs !== undefined) {
+      if (
+        !Number.isSafeInteger(patch.restResetMs) ||
+        patch.restResetMs < 10_000 ||
+        patch.restResetMs > 3_600_000
+      ) {
+        fail(400, 'INVALID_SETTINGS', 'restResetMs out of bounds.');
+      }
+    }
+    if (patch.cooldownMs !== undefined) {
+      if (
+        !Number.isSafeInteger(patch.cooldownMs) ||
+        patch.cooldownMs < 30_000 ||
+        patch.cooldownMs > 3_600_000
+      ) {
+        fail(400, 'INVALID_SETTINGS', 'cooldownMs out of bounds.');
+      }
+    }
+
+    const row = await this.db.$transaction(async (tx) => {
+      const existing = await tx.wellnessSettings.findUnique({
+        where: { wearerRef: actor.id },
+      });
+      const base = existing ? toWellnessSettings(existing) : defaultWellnessSettings(actor.id);
+      const data = {
+        timezone: base.timezone,
+        reminderIntervalMs: patch.reminderIntervalMs ?? base.reminderIntervalMs,
+        restResetMs: patch.restResetMs ?? base.restResetMs,
+        cooldownMs: patch.cooldownMs ?? base.cooldownMs,
+        syncedToPhysicalDevice: false,
+        summaryAccessAllowed: base.consent.summaryAccessAllowed,
+        collectionEnabled:
+          patch.collectionEnabled !== undefined
+            ? Boolean(patch.collectionEnabled)
+            : base.consent.collectionEnabled,
+        syncEnabled:
+          patch.syncEnabled !== undefined ? Boolean(patch.syncEnabled) : base.consent.syncEnabled,
+        researchOptIn:
+          patch.researchOptIn !== undefined
+            ? Boolean(patch.researchOptIn)
+            : base.consent.researchOptIn,
+      };
+      return tx.wellnessSettings.upsert({
+        where: { wearerRef: actor.id },
+        create: { wearerRef: actor.id, ...data },
+        update: data,
+      });
+    });
+
+    return toWellnessSettings(row);
   }
 
-  ingestPhysicalTelemetry(actor: Actor): never {
-    authorizeWearerSelfAccess(actor, actor.id);
+  ingestPhysicalTelemetry(): never {
     fail(
       503,
       'PHYSICAL_INGESTION_DISABLED',

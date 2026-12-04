@@ -33,11 +33,18 @@ try {
     ready: response?.ok ?? false,
     oldestPendingAgeMs: status.oldestPendingAgeMs,
     failedCount,
+    quarantinedWebhooks: status.quarantinedWebhooks,
     backupAgeMs: backup?.ageMs,
   });
   if (backupUnavailable) alerts.push('BACKUP_UNAVAILABLE');
   console.log(
-    JSON.stringify({ alerts, backup, failedCount, oldestPendingAgeMs: status.oldestPendingAgeMs }),
+    JSON.stringify({
+      alerts,
+      backup,
+      failedCount,
+      quarantinedWebhooks: status.quarantinedWebhooks,
+      oldestPendingAgeMs: status.oldestPendingAgeMs,
+    }),
   );
   process.exitCode = alerts.length ? 1 : 0;
 } catch {

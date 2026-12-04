@@ -225,6 +225,28 @@ export async function runE16Scenarios({ db, register, mutate, check, config }: H
     const status = JSON.parse(result.stdout.trim());
     assert.ok(Array.isArray(status.counts));
     assert.equal(typeof status.oldestPendingAgeMs, 'number');
+    assert.equal(status.quarantinedWebhooks, 0);
+    await db.webhookInboxEvent.create({
+      data: {
+        provider: 'dhmad',
+        environment: 'sandbox',
+        webhookId: 'e16-quarantined-webhook',
+        eventType: 'escrow.funded',
+        eventTimestamp: new Date(),
+        signatureVerified: true,
+        payload: {},
+        status: 'QUARANTINED',
+      },
+    });
+    try {
+      const quarantinedResult = await promisify(execFile)('pnpm', ['worker', '--status'], options);
+      const quarantinedStatus = JSON.parse(quarantinedResult.stdout.trim());
+      assert.equal(quarantinedStatus.quarantinedWebhooks, 1);
+    } finally {
+      await db.webhookInboxEvent.deleteMany({
+        where: { provider: 'dhmad', environment: 'sandbox', webhookId: 'e16-quarantined-webhook' },
+      });
+    }
     // Own the unhealthy endpoint: a developer's real API may already be healthy on port 3001.
     const unavailable = createServer((_request, response) => response.writeHead(503).end());
     await new Promise<void>((resolve) => unavailable.listen(0, '127.0.0.1', resolve));

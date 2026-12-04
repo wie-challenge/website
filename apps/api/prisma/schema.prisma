@@ -3294,3 +3294,26 @@ model ReconciliationDiscrepancy {
   @@index([status, createdAt])
   @@index([obligationId])
 }
+
+model WellnessSettings {
+  wearerRef              String   @id
+  timezone               String   @default("Africa/Tunis")
+  reminderIntervalMs     Int      @default(2400000)
+  restResetMs            Int      @default(60000)
+  cooldownMs             Int      @default(300000)
+  syncedToPhysicalDevice Boolean  @default(false)
+  summaryAccessAllowed   Boolean  @default(true)
+  collectionEnabled      Boolean  @default(false)
+  syncEnabled            Boolean  @default(false)
+  researchOptIn          Boolean  @default(false)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+model AssistantActiveChat {
+  userId    String   @id
+  requestId String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
