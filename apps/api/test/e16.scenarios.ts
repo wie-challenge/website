@@ -296,4 +296,74 @@ export async function runE16Scenarios({ db, register, mutate, check, config }: H
       assert.equal(await db.eventReceipt.count({ where: { eventId: event.id } }), 1);
     },
   );
+  await check(
+    'E16 concurrent workers process distinct outbox events simultaneously without blocking',
+    async () => {
+      while (await dispatchBatch(db, 100)) {
+        /* Drain any prior pending/retry events so only the two test events are queued. */
+      }
+      await iamTransaction(db, actor, (tx) =>
+        audit(tx, actor, {
+          action: 'e16.concurrent.one',
+          targetType: 'ArtisanProfile',
+          targetId: profile.id,
+        }),
+      );
+      await iamTransaction(db, actor, (tx) =>
+        audit(tx, actor, {
+          action: 'e16.concurrent.two',
+          targetType: 'ArtisanProfile',
+          targetId: profile.id,
+        }),
+      );
+      const [first, second] = await Promise.all([
+        db.outboxEvent.findFirstOrThrow({
+          where: { actorId: actor.id, eventType: 'e16.concurrent.one' },
+        }),
+        db.outboxEvent.findFirstOrThrow({
+          where: { actorId: actor.id, eventType: 'e16.concurrent.two' },
+        }),
+      ]);
+      const entered = new Set<string>();
+      let releaseBarrier!: () => void;
+      const bothEntered = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () =>
+            reject(new Error('Concurrent outbox workers blocked instead of running in parallel')),
+          3000,
+        );
+        releaseBarrier = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      const barrierConsumer = async (
+        tx: Parameters<typeof recordReceipt>[0],
+        row: Parameters<typeof recordReceipt>[1],
+      ) => {
+        entered.add(row.id);
+        if (entered.size === 2) releaseBarrier();
+        await bothEntered;
+        await recordReceipt(tx, row);
+      };
+      const [processedA, processedB] = await Promise.all([
+        dispatchBatch(db, 1, barrierConsumer),
+        dispatchBatch(db, 1, barrierConsumer),
+      ]);
+      assert.equal(processedA, 1);
+      assert.equal(processedB, 1);
+      assert.equal(entered.size, 2);
+      assert.ok(entered.has(first.id) && entered.has(second.id));
+      assert.equal(
+        (await db.outboxEvent.findUniqueOrThrow({ where: { id: first.id } })).status,
+        'DELIVERED',
+      );
+      assert.equal(
+        (await db.outboxEvent.findUniqueOrThrow({ where: { id: second.id } })).status,
+        'DELIVERED',
+      );
+      assert.equal(await db.eventReceipt.count({ where: { eventId: first.id } }), 1);
+      assert.equal(await db.eventReceipt.count({ where: { eventId: second.id } }), 1);
+    },
+  );
 }
