@@ -1338,6 +1338,10 @@ def recovery(config: dict, lock_fd: int, cmd=run,
         # At boot Nginx is ordered after this unit. An explicit recovery
         # invocation can restart it if a maintenance cutover stopped it.
         nginx_running = not config.get("lifecycle_startup", False)
+        if not nginx_running and cmd(
+            ["systemctl", "is-active", "--quiet", config["nginx_unit"]], False
+        ).returncode == 0:
+            raise RecoveryError("Nginx is already active; run the manual D5 recovery command")
         return lifecycle_transition(config, release, digest, source, target, owner_uid, cmd,
                                     recover=True, nginx_running=nginx_running)
     if fields.get("phase") in MIGRATION_PHASES:
@@ -1525,6 +1529,8 @@ def recovery(config: dict, lock_fd: int, cmd=run,
             values = [f"RUNTIME_ENV={config['runtime_env']}", f"RELEASE_PATH={release}"]
             if kind != "worker":
                 values.append(f"{kind.upper()}_PORT={config['ports'][slot][kind]}")
+            if kind == "web":
+                values.append(f"API_INTERNAL_URL=http://127.0.0.1:{config['ports'][slot]['api']}")
             atomic_write(env_dir / f"{kind}-{slot}.env", ("\n".join(values) + "\n").encode())
 
     def ensure_ready(slot: str) -> None:
