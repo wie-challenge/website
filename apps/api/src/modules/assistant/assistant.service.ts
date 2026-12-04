@@ -6,30 +6,59 @@ import { APP_CONFIG, type AppConfig } from '../../config/env.js';
 import { fail } from '../../common/errors.js';
 import type { Actor } from '../../common/identity.js';
 import { logger } from '../../common/logging.js';
+import { PrismaService } from '../../database/prisma.service.js';
 import { AccessService } from '../foundation/access.service.js';
 import { openAssistantTransport } from './assistant.transport.js';
 
+const MAX_ACTIVE_ASSISTANT_CHATS = 20;
+const ACTIVE_CHAT_GRACE_MS = 5_000;
+
 @Injectable()
 export class AssistantService {
-  private readonly active = new Set<string>();
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(AccessService) private readonly access: AccessService,
+    @Inject(PrismaService) private readonly db: PrismaService,
     @Optional()
     @Inject('ASSISTANT_TRANSPORT')
     private readonly openTransport: typeof openAssistantTransport = openAssistantTransport,
   ) {}
 
+  private async acquireActiveChat(userId: string, requestId: string): Promise<void> {
+    const ttlMs = this.config.ASSISTANT_TIMEOUT_MS + ACTIVE_CHAT_GRACE_MS;
+    const rows = await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('assistant_active_chat'))`;
+      await tx.$executeRaw`DELETE FROM "AssistantActiveChat" WHERE "expiresAt" <= now()`;
+      return tx.$queryRaw<{ requestId: string }[]>`
+        INSERT INTO "AssistantActiveChat" ("userId", "requestId", "expiresAt")
+        SELECT ${userId}, ${requestId}, now() + ${ttlMs} * interval '1 millisecond'
+        WHERE (SELECT COUNT(*) FROM "AssistantActiveChat" WHERE "expiresAt" > now()) < ${MAX_ACTIVE_ASSISTANT_CHATS}
+        ON CONFLICT ("userId") DO NOTHING
+        RETURNING "requestId"
+      `;
+    });
+    if (rows.length === 0) {
+      fail(429, 'ASSISTANT_BUSY', 'Please wait before starting another conversation.');
+    }
+  }
+
+  private async releaseActiveChat(userId: string, requestId: string): Promise<void> {
+    await this.db.$executeRaw`
+      DELETE FROM "AssistantActiveChat"
+      WHERE "userId" = ${userId} AND "requestId" = ${requestId}
+    `.catch((err) => {
+      logger.warn({ err, requestId }, 'Failed to release assistant active chat slot');
+    });
+  }
+
   async stream(actor: Actor, chat: AssistantChat, res: Response) {
     if (!this.config.ASSISTANT_AMQP_URL)
       fail(503, 'ASSISTANT_NOT_CONFIGURED', 'Live Nasouj replies are not configured.');
-    if (this.active.has(actor.id) || this.active.size >= 20)
-      fail(429, 'ASSISTANT_BUSY', 'Please wait before starting another conversation.');
-    this.active.add(actor.id);
+    const requestId = randomUUID();
+    await this.acquireActiveChat(actor.id, requestId);
     const abort = new AbortController();
     let transport: Awaited<ReturnType<typeof openAssistantTransport>> | undefined;
     const disconnected = () => abort.abort();
-    const requestId = randomUUID();
     let seq = 0;
     let length = 0;
     let count = 0;
@@ -117,7 +146,7 @@ export class AssistantService {
       clearTimeout(timeout);
       res.removeListener('close', disconnected);
       await transport?.close();
-      this.active.delete(actor.id);
+      await this.releaseActiveChat(actor.id, requestId);
       if (res.headersSent && !res.destroyed && !res.writableEnded) res.end();
     }
   }

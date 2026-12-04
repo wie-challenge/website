@@ -10,8 +10,48 @@ import {
   type openAssistantTransport,
 } from '../../src/modules/assistant/assistant.transport.js';
 import type { AccessService } from '../../src/modules/foundation/access.service.js';
+import type { PrismaService } from '../../src/database/prisma.service.js';
 import type { Actor } from '../../src/common/identity.js';
 import { validateEnvironment } from '../../src/config/env.js';
+
+type ActiveChatRow = { userId: string; requestId: string; expiresAt: number };
+
+function makeAssistantDb(active = new Map<string, ActiveChatRow>()): PrismaService {
+  const exec = {
+    $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join('?');
+      if (sql.includes('DELETE FROM "AssistantActiveChat" WHERE "expiresAt" <= now()')) {
+        const now = Date.now();
+        for (const [k, v] of active) if (v.expiresAt <= now) active.delete(k);
+        return 0;
+      }
+      if (sql.includes('DELETE FROM "AssistantActiveChat"') && values.length === 2) {
+        const [userId, requestId] = values as [string, string];
+        const row = active.get(userId);
+        if (row && row.requestId === requestId) active.delete(userId);
+        return 1;
+      }
+      return 0;
+    },
+    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join('?');
+      if (sql.includes('INSERT INTO "AssistantActiveChat"')) {
+        const [userId, requestId, ttlMs, maxChats] = values as [string, string, number, number];
+        const now = Date.now();
+        let count = 0;
+        for (const v of active.values()) if (v.expiresAt > now) count++;
+        if (count >= maxChats || active.has(userId)) return [];
+        active.set(userId, { userId, requestId, expiresAt: now + ttlMs });
+        return [{ requestId }];
+      }
+      return [];
+    },
+  };
+  return {
+    ...exec,
+    $transaction: async <T>(fn: (tx: typeof exec) => Promise<T>) => fn(exec),
+  } as unknown as PrismaService;
+}
 
 const actor = (id: string): Actor => ({
   id,
@@ -83,7 +123,7 @@ test('requests contain server personas and no identity; terminal event cleans up
       emit({ version: 1, requestId: id, seq: 1, type: 'done', provider: 'fake' });
     },
   });
-  const service = new AssistantService(config(), access, transport);
+  const service = new AssistantService(config(), access, makeAssistantDb(), transport);
   const out = new Output();
   await service.stream(actor('one'), chat, response(out));
   assert.deepEqual(
@@ -105,7 +145,7 @@ test('parallel users have distinct streams; disconnect releases the per-user slo
       started.push({ id, emit });
     },
   });
-  const service = new AssistantService(config(), access, transport);
+  const service = new AssistantService(config(), access, makeAssistantDb(), transport);
   const one = new Output(),
     two = new Output();
   const a = service.stream(actor('one'), chat, response(one));
@@ -143,7 +183,7 @@ test('out-of-order stream and transport failure produce safe terminal errors', a
       },
     });
     const out = new Output();
-    await new AssistantService(config(), access, transport).stream(
+    await new AssistantService(config(), access, makeAssistantDb(), transport).stream(
       actor(mode),
       chat,
       response(out),
@@ -162,11 +202,12 @@ test('missing broker config and denied identity never open transport', async () 
     throw new Error();
   };
   await assert.rejects(
-    new AssistantService(config({ ASSISTANT_AMQP_URL: '' }), access, transport).stream(
-      actor('one'),
-      chat,
-      response(new Output()),
-    ),
+    new AssistantService(
+      config({ ASSISTANT_AMQP_URL: '' }),
+      access,
+      makeAssistantDb(),
+      transport,
+    ).stream(actor('one'), chat, response(new Output())),
   );
   const denied = {
     context: async () => {
@@ -174,7 +215,7 @@ test('missing broker config and denied identity never open transport', async () 
     },
   } as unknown as AccessService;
   await assert.rejects(
-    new AssistantService(config(), denied, transport).stream(
+    new AssistantService(config(), denied, makeAssistantDb(), transport).stream(
       actor('one'),
       chat,
       response(new Output()),
@@ -192,14 +233,46 @@ test('silent worker times out and closes transport', async () => {
     start: async () => {},
   });
   const out = new Output();
-  await new AssistantService(config({ ASSISTANT_TIMEOUT_MS: 1000 }), access, transport).stream(
-    actor('one'),
-    chat,
-    response(out),
-  );
+  await new AssistantService(
+    config({ ASSISTANT_TIMEOUT_MS: 1000 }),
+    access,
+    makeAssistantDb(),
+    transport,
+  ).stream(actor('one'), chat, response(out));
   assert.equal(out.chunks[0].type, 'error');
   assert.equal(out.chunks[0].type === 'error' && out.chunks[0].code, 'ASSISTANT_TIMEOUT');
   assert.equal(closed, true);
+});
+
+test('two AssistantService replicas sharing a DB enforce the per-user chat limit', async () => {
+  const shared = new Map<string, ActiveChatRow>();
+  const started: { id: string; emit: (e: AssistantEvent) => void }[] = [];
+  const transport: typeof openAssistantTransport = async () => ({
+    close: async () => {},
+    start: async (id, _body, emit) => {
+      started.push({ id, emit });
+    },
+  });
+  const replicaA = new AssistantService(config(), access, makeAssistantDb(shared), transport);
+  const replicaB = new AssistantService(config(), access, makeAssistantDb(shared), transport);
+
+  const outA = new Output();
+  const streamA = replicaA.stream(actor('one'), chat, response(outA));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  await assert.rejects(replicaB.stream(actor('one'), chat, response(new Output())), {
+    status: 429,
+  });
+
+  started[0].emit({ version: 1, requestId: started[0].id, seq: 0, type: 'done', provider: 'fake' });
+  await streamA;
+
+  const outB = new Output();
+  const streamB = replicaB.stream(actor('one'), chat, response(outB));
+  await new Promise((resolve) => setImmediate(resolve));
+  started[1].emit({ version: 1, requestId: started[1].id, seq: 0, type: 'done', provider: 'fake' });
+  await streamB;
+  assert.equal(outB.chunks[0]?.type, 'done');
 });
 
 test('broker response decoder rejects forged correlation, payload IDs, malformed and oversized replies', () => {
@@ -218,4 +291,31 @@ test('broker response decoder rejects forged correlation, payload IDs, malformed
   assert.throws(() =>
     decodeAssistantEvent(Buffer.from(JSON.stringify({ ...event, seq: -1 })), id, id),
   );
+});
+
+test('two AssistantService replicas sharing DB enforce per-user chat concurrency limit', async () => {
+  const sharedStore = new Map<string, ActiveChatRow>();
+  const started: { id: string; emit: (e: AssistantEvent) => void }[] = [];
+  const transport: typeof openAssistantTransport = async () => ({
+    close: async () => {},
+    start: async (id, _body, emit) => {
+      started.push({ id, emit });
+    },
+  });
+  const replica1 = new AssistantService(config(), access, makeAssistantDb(sharedStore), transport);
+  const replica2 = new AssistantService(config(), access, makeAssistantDb(sharedStore), transport);
+  const out1 = new Output();
+  const s1 = replica1.stream(actor('shared-user'), chat, response(out1));
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(replica2.stream(actor('shared-user'), chat, response(new Output())), {
+    status: 429,
+  });
+  started[0].emit({ version: 1, requestId: started[0].id, seq: 0, type: 'done', provider: 'fake' });
+  await s1;
+  const out2 = new Output();
+  const s2 = replica2.stream(actor('shared-user'), chat, response(out2));
+  await new Promise((resolve) => setImmediate(resolve));
+  started[1].emit({ version: 1, requestId: started[1].id, seq: 0, type: 'done', provider: 'fake' });
+  await s2;
+  assert.equal(out2.chunks[0]?.type, 'done');
 });
