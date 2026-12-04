@@ -4,6 +4,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 permissions: {}
 # Do not cancel a run once it could have started a production deployment.
 concurrency:
