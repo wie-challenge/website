@@ -125,9 +125,9 @@ def fixture(route="green", phase="traffic_switched", current="old"):
     return temp, root, config, lock, releases, routes, state, install_journal
 
 
-def expect_error(config, lock, host, match):
+def expect_error(config, lock, host, match, migration_observation=None):
     try:
-        recovery_module.recovery(config, lock, host)
+        recovery_module.recovery(config, lock, host, migration_observation=migration_observation)
         raise AssertionError(f"expected recovery error matching {match}")
     except recovery_module.RecoveryError as error:
         assert match in str(error), str(error)
@@ -237,6 +237,135 @@ t.cleanup()
 t, root, config, lock, *_ = fixture()
 Path(config["migration_pending"]).touch()
 expect_error(config, lock, SimulatedHost(), "migration remains pending")
+t.cleanup()
+
+# D5 writes a migration_running record before invoking Prisma. An ambiguous
+# observation fails closed and preserves the authoritative transaction.
+t, root, config, lock, releases, routes, state, _ = fixture(phase="migration_running")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service"})
+before_pending = pending_path.read_bytes()
+before_current = (state / "current").read_bytes()
+before_route = Path(config["active_route"]).resolve()
+expect_error(config, lock, host, "migration observation must be explicitly classified")
+assert pending_path.read_bytes() == before_pending
+assert (state / "current").read_bytes() == before_current
+assert Path(config["active_route"]).resolve() == before_route
+assert host.calls == []
+t.cleanup()
+
+# A separately established no-effect observation can reconcile through the
+# D5 recovery entrypoint after the release-bound backup comparison succeeds.
+# This is a unit simulation; guest execution is recorded separately.
+t, root, config, lock, releases, routes, state, _ = fixture(phase="migration_running")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+config["migration_recovery_enabled"] = True
+before_current = (state / "current").read_bytes()
+before_route = Path(config["active_route"]).resolve()
+comparison = {"database_state": "identical_to_verified_backup", "backup_id": "synthetic-backup",
+              "backup_digest": "e" * 64, "schema_live": "f" * 64, "schema_backup": "f" * 64,
+              "data_live": "1" * 64, "data_backup": "1" * 64}
+original_compare = recovery_module.compare_database_with_backup
+recovery_module.compare_database_with_backup = lambda *args: comparison
+try:
+    result = recovery_module.recovery(config, lock, SimulatedHost(),
+                                      migration_observation="transaction_rolled_back")
+    assert result.startswith("D5_MIGRATION_RECOVERED_NO_EFFECT")
+    assert not pending_path.exists()
+    assert (state / "current").read_bytes() == before_current
+    assert Path(config["current_link"]).resolve() == releases / "old"
+    assert Path(config["active_route"]).resolve() == before_route
+    assert list((state / "recovery-history").glob("migration-*.json"))
+    assert recovery_module.recovery(config, lock, SimulatedHost()) == "NO_PENDING_D5_TRANSACTION"
+finally:
+    recovery_module.compare_database_with_backup = original_compare
+t.cleanup()
+
+# A crash after the authoritative pending record is durably advanced but
+# before unlink is idempotently completed by the next invocation.
+t, root, config, lock, releases, routes, state, _ = fixture(phase="migration_running")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+config["migration_recovery_enabled"] = True
+original_compare = recovery_module.compare_database_with_backup
+original_atomic = recovery_module.atomic_write
+recovery_module.compare_database_with_backup = lambda *args: comparison
+def crash_after_pending_advance(path, data, mode=0o600):
+    original_atomic(path, data, mode)
+    if path == pending_path and b"phase=migration_reconciled_no_effect" in data:
+        raise RuntimeError("injected crash after durable D5 phase update")
+recovery_module.atomic_write = crash_after_pending_advance
+try:
+    try:
+        recovery_module.recovery(config, lock, SimulatedHost(),
+                                 migration_observation="never_started")
+        raise AssertionError("injected recovery crash did not fire")
+    except RuntimeError as error:
+        assert "injected crash" in str(error)
+    assert pending_path.exists()
+finally:
+    recovery_module.atomic_write = original_atomic
+try:
+    assert recovery_module.recovery(config, lock, SimulatedHost()).startswith(
+        "D5_MIGRATION_RECOVERED_NO_EFFECT classification=never_started")
+    assert not pending_path.exists()
+finally:
+    recovery_module.compare_database_with_backup = original_compare
+t.cleanup()
+
+# Changed schema/data is never automatically restored or cleared, regardless
+# of an operator's no-effect classification.
+t, root, config, lock, *_ = fixture(phase="migration_running")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+config["migration_recovery_enabled"] = True
+original_compare = recovery_module.compare_database_with_backup
+recovery_module.compare_database_with_backup = lambda *args: {"database_state": "changed_since_verified_backup"}
+try:
+    try:
+        recovery_module.recovery(config, lock, SimulatedHost(),
+                                 migration_observation="transaction_rolled_back")
+        raise AssertionError("changed database must fail closed")
+    except recovery_module.RecoveryError as error:
+        assert "database differs from its release-bound backup" in str(error)
+    assert pending_path.exists()
+finally:
+    recovery_module.compare_database_with_backup = original_compare
+t.cleanup()
+
+# A migration marker with mismatched release-specific approval fails before
+# recovery side effects.
+t, root, config, lock, *_ = fixture(phase="migration_complete")
+pending_path = Path(config["pending"])
+pending_text = pending_path.read_text().replace("strategy=blue-green", "strategy=native")
+pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+pending_text = pending_text.replace("migration_approval=none", "migration_approval=expand-contract incorrect sha256:" + "b" * 64)
+pending_path.write_text(pending_text)
+pending_path.chmod(0o600)
+expect_error(config, lock, SimulatedHost(), "authorization does not bind")
 t.cleanup()
 
 t, root, config, lock, *_ = fixture()
@@ -368,6 +497,134 @@ t.cleanup()
 t, root, config, lock, *_ = fixture()
 Path(config["pending"]).write_text(Path(config["pending"]).read_text().replace("strategy=blue-green", "strategy=native"))
 expect_error(config, lock, SimulatedHost(), "not blue-green")
+t.cleanup()
+
+# Even when the previous slot worker remained running across an interrupted
+# traffic switch, recovery restores its worker env file so future worker restarts succeed.
+t, root, config, lock, releases, routes, state, journal = fixture(route="green", phase="traffic_switched")
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service", "nasj-api@green.service", "nasj-web@green.service"})
+assert not (Path(config["slot_env_dir"]) / "worker-blue.env").exists()
+assert recovery_module.recovery(config, lock, host) == "ROLLED_BACK_D5_TRANSACTION"
+assert f"RELEASE_PATH={releases / 'old'}" in (Path(config["slot_env_dir"]) / "worker-blue.env").read_text()
+t.cleanup()
+
+# Finalizing a candidate release also ensures all slot env files exist on disk.
+t, root, config, lock, releases, routes, state, journal = fixture(route="green", phase="worker_handover_complete")
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-api@green.service", "nasj-web@green.service", "nasj-worker@green.service"})
+assert not (Path(config["slot_env_dir"]) / "worker-green.env").exists()
+assert recovery_module.recovery(config, lock, host) == "FINALIZED_D5_TRANSACTION"
+for kind in ("api", "web", "worker"):
+    assert f"RELEASE_PATH={releases / ('a' * 40)}" in (Path(config["slot_env_dir"]) / f"{kind}-green.env").read_text()
+t.cleanup()
+
+# P6-D unit simulations: post-backup application writes, partial_applied with
+# explicit operator authorization, completed_unrecorded migration verification,
+# and incompatible rollback rejection.
+def migration_fixture(strategy="native", phase="migration_running"):
+    t, root, config, lock, releases, routes, state, _ = fixture(phase=phase)
+    pending_path = Path(config["pending"])
+    pending_text = pending_path.read_text().replace("strategy=blue-green", f"strategy={strategy}")
+    pending_text = pending_text.replace("migration=unchanged", "migration=approved_expand_contract")
+    pending_text = pending_text.replace("backup_verified=false", "backup_verified=true")
+    pending_text = pending_text.replace("migration_approval=none", f"migration_approval=expand-contract {'c' * 40} sha256:{'b' * 64}")
+    pending_path.write_text(pending_text)
+    pending_path.chmod(0o600)
+    approvals = root / "approvals"
+    approvals.mkdir(mode=0o700)
+    config["approvals_dir"] = str(approvals)
+    config["migration_recovery_enabled"] = True
+    old_scripts = releases / "old/apps/api/scripts"
+    old_scripts.mkdir(parents=True)
+    (old_scripts / "deploy-check-schema.mjs").write_text("")
+    cand_dir = releases / ("a" * 40)
+    (cand_dir / "apps/api/scripts").mkdir(parents=True)
+    (cand_dir / "apps/api/scripts/deploy-check-schema.mjs").write_text("")
+    mig_dir = cand_dir / "apps/api/prisma/migrations/202612040001_test"
+    mig_dir.mkdir(parents=True)
+    (mig_dir / "migration.sql").write_text("CREATE TABLE public.test_mig(id int);\n")
+    return t, root, config, lock, releases, state, pending_path, approvals
+
+# 1. Legitimate post-backup application writes (schema identical, data changed).
+t, root, config, lock, releases, state, pending_path, approvals = migration_fixture()
+orig_cmp = recovery_module.compare_database_with_backup
+orig_insp = recovery_module.inspect_prisma_migrations
+recovery_module.compare_database_with_backup = lambda *a: {
+    "database_state": "changed_since_verified_backup", "backup_id": "b-app", "backup_digest": "e" * 64,
+    "schema_live": "s1", "schema_backup": "s1", "data_live": "d2", "data_backup": "d1",
+}
+recovery_module.inspect_prisma_migrations = lambda *a: {"expected": {}, "unresolved": [], "completed": {"m0": "sum0"}, "public_tables": 146}
+try:
+    res = recovery_module.recovery(config, lock, SimulatedHost(), migration_observation="post_backup_app_writes")
+    assert res == "D5_MIGRATION_RECOVERED_NO_EFFECT classification=post_backup_app_writes backup_id=b-app"
+    assert not pending_path.exists()
+finally:
+    recovery_module.compare_database_with_backup = orig_cmp
+    recovery_module.inspect_prisma_migrations = orig_insp
+t.cleanup()
+
+# 2. Partial migration requires both root-owned .reconcile approval and 0 unresolved rows.
+t, root, config, lock, releases, state, pending_path, approvals = migration_fixture()
+orig_cmp = recovery_module.compare_database_with_backup
+orig_insp = recovery_module.inspect_prisma_migrations
+recovery_module.compare_database_with_backup = lambda *a: {
+    "database_state": "changed_since_verified_backup", "backup_id": "b-part", "backup_digest": "e" * 64,
+    "schema_live": "s2", "schema_backup": "s1", "data_live": "d1", "data_backup": "d1",
+}
+recovery_module.inspect_prisma_migrations = lambda *a: {"expected": {}, "unresolved": ["202612040001_test"], "completed": {}, "public_tables": 147}
+try:
+    expect_error(config, lock, SimulatedHost(), "operator reconciliation approval is missing", migration_observation="partial_applied")
+    rec_file = approvals / f"{'a' * 40}.reconcile"
+    rec_file.write_text(f"reconcile partial_applied {'c' * 40} sha256:{'b' * 64}\n")
+    rec_file.chmod(0o600)
+    expect_error(config, lock, SimulatedHost(), "unresolved failed migration row remains", migration_observation="partial_applied")
+    recovery_module.inspect_prisma_migrations = lambda *a: {"expected": {}, "unresolved": [], "completed": {}, "public_tables": 146}
+    res = recovery_module.recovery(config, lock, SimulatedHost(), migration_observation="partial_applied")
+    assert res == "D5_MIGRATION_RECOVERED_PARTIAL classification=partial_applied backup_id=b-part"
+    assert not pending_path.exists()
+finally:
+    recovery_module.compare_database_with_backup = orig_cmp
+    recovery_module.inspect_prisma_migrations = orig_insp
+t.cleanup()
+
+# 3. Completed migration before durable phase recording verifies checksum + _prisma_migrations + schema.
+t, root, config, lock, releases, state, pending_path, approvals = migration_fixture()
+import hashlib as _hl
+expected_mig_sum = _hl.sha256((releases / ("a" * 40) / "apps/api/prisma/migrations/202612040001_test/migration.sql").read_bytes()).hexdigest()
+orig_insp = recovery_module.inspect_prisma_migrations
+orig_bak = recovery_module.release_bound_backup
+recovery_module.release_bound_backup = lambda *a: ({"id": "b-comp", "sha256": "e" * 64}, root / "dummy")
+recovery_module.inspect_prisma_migrations = lambda *a: {
+    "expected": {"202612040001_test": "wrong"}, "unresolved": [], "completed": {"202612040001_test": expected_mig_sum}, "public_tables": 147,
+}
+try:
+    # Real checksum from release must match completed row; force mismatch in completed to test rejection.
+    recovery_module.inspect_prisma_migrations = lambda *a: {
+        "expected": {"202612040001_test": expected_mig_sum}, "unresolved": [], "completed": {"202612040001_test": "0" * 64}, "public_tables": 147,
+    }
+    expect_error(config, lock, SimulatedHost(), "checksum mismatch", migration_observation="completed_unrecorded")
+    recovery_module.inspect_prisma_migrations = lambda *a: {
+        "expected": {"202612040001_test": expected_mig_sum}, "unresolved": [], "completed": {"202612040001_test": expected_mig_sum}, "public_tables": 147,
+    }
+    host = SimulatedHost(active={"nasj-api.service", "nasj-web.service", "nasj-worker.service"})
+    res = recovery_module.recovery(config, lock, host, migration_observation="completed_unrecorded")
+    assert res == f"D5_MIGRATION_COMPLETED_AND_ACTIVATED sha={'a' * 40} migrations=1 backup_id=b-comp"
+    assert not pending_path.exists()
+    assert Path(config["current_link"]).resolve() == (releases / ("a" * 40)).resolve()
+    assert (state / "current").read_text().strip() == f"{'a' * 40} {'b' * 64}"
+finally:
+    recovery_module.inspect_prisma_migrations = orig_insp
+    recovery_module.release_bound_backup = orig_bak
+t.cleanup()
+
+# 4. Incompatible rollback rejection (rollback_compatible=false and old schema check failure).
+t, root, config, lock, releases, routes, state, _ = fixture(route="green", phase="traffic_switched")
+cand_manifest_path = releases / ("a" * 40) / ".release.json"
+cand_manifest_path.write_text(json.dumps({"sha": "a" * 40, "worker_protocol": "v1", "rollback_compatible": False}))
+host = SimulatedHost(active={"nasj-api@blue.service", "nasj-web@blue.service", "nasj-worker@blue.service"})
+before_calls = list(host.calls)
+expect_error(config, lock, host, "INCOMPATIBLE_ROLLBACK_REJECTED")
+assert not any(c[:2] == ["systemctl", "start"] for c in host.calls)
+assert Path(config["active_route"]).resolve() == routes / "routes.green.conf"
 t.cleanup()
 
 print("PASS D5 recovery mocked-service fault simulations: finalize/rollback, fail-closed states, D5 lock, install journal coordination, idempotent repeat; no guest reboot qualification")
