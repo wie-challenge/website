@@ -3,15 +3,31 @@ set -euo pipefail
 umask 077
 failed=false
 fault() { printf 'NASJ_MONITOR_FAILURE check=%s\n' "$1" >&2; failed=true; }
-for unit in nasj-api nasj-web nasj-worker postgresql nginx; do
+
+# shellcheck source=/dev/null
+source /etc/nasj/deploy.conf
+strategy=${ACTIVATION_STRATEGY:-native}
+if [[ $strategy == blue-green ]]; then
+  route_target=$(readlink -f /etc/nasj/blue-green/routes.active.conf 2>/dev/null || true)
+  case "$route_target" in
+    */routes.blue.conf) slot=blue; web_port=3100; api_port=3101 ;;
+    */routes.green.conf) slot=green; web_port=3102; api_port=3103 ;;
+    *) fault blue-green-route; slot=unknown; web_port=3100; api_port=3101 ;;
+  esac
+  units=("nasj-api@$slot" "nasj-web@$slot" "nasj-worker@$slot" postgresql nginx)
+else
+  web_port=3000
+  api_port=3001
+  units=(nasj-api nasj-web nasj-worker postgresql nginx)
+fi
+
+for unit in "${units[@]}"; do
   systemctl is-active --quiet "$unit" || fault "$unit"
 done
 pg_isready -h 127.0.0.1 -q || fault postgres-tcp
-curl -fsS --max-time 10 http://127.0.0.1:3000/ >/dev/null || fault web
-curl -fsS --max-time 10 http://127.0.0.1:3001/api/health/ready |
+curl -fsS --max-time 10 "http://127.0.0.1:${web_port}/" >/dev/null || fault web
+curl -fsS --max-time 10 "http://127.0.0.1:${api_port}/api/health/ready" |
   python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "ready")' || fault api
-# shellcheck source=/dev/null
-source /etc/nasj/deploy.conf
 timeout 15 runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
   "$CURRENT_LINK/apps/api/dist/jobs/main.js" --status >/dev/null 2>&1 || fault worker-status
 curl -fsS --max-time 10 "$PUBLIC_HEALTH_URL" |
