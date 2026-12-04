@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     verifier = d / "verify.sh"
     verifier.write_text(source.replace("export PATH=/usr/sbin:/usr/bin:/sbin:/bin", "")
                         .replace("/etc/nasj/github-provenance.token", str(token))
+                        .replace("!= 0:0:600", f"!= {os.getuid()}:{os.getgid()}:600")
                         .replace("== 0:0:600", f"== {os.getuid()}:{os.getgid()}:600"))
     bundle = d / "release.tar.gz"
     bundle.write_bytes(b"synthetic artifact")
@@ -64,6 +65,8 @@ if cmd[0] == "attestation":
 elif cmd[0] == "api":
     target = cmd[1]
     if target.endswith("/git/ref/heads/main"):
+        if case == "main-unavailable":
+            sys.exit(1)
         print("0"*40 if case=="stale" else sha)
     elif target.endswith("/runs/11/attempts/2"):
         status, conclusion = {"in-progress":("in_progress",None),
@@ -97,7 +100,7 @@ else: sys.exit(1)
 ''')
     gh.chmod(0o700)
     cases = ("exact", "in-progress", "modified", "unattested", "wrong-signer", "wrong-source",
-             "wrong-repo", "wrong-ref", "stale", "failed-run", "cancelled", "queued",
+             "wrong-repo", "wrong-ref", "stale", "main-unavailable", "failed-run", "cancelled", "queued",
              "incomplete-required", "incomplete-release", "wrong-attempt", "wrong-job-attempt",
              "failed-required", "skipped-required", "missing-artifact", "api-unavailable", "oversized", "malformed", "expired", "another-run",
              "missing-binding", "invalid-binding", "untrusted-binding", "wrong-type", "wrong-schema",
@@ -110,5 +113,13 @@ else: sys.exit(1)
         r = subprocess.run(["bash", str(verifier), str(bundle), sha,
                             "0"*64 if case=="modified" else digest],
                            env=env, capture_output=True, timeout=15)
-        assert (r.returncode == 0) == (case in {"exact","in-progress"}), (case, r.stderr)
+        assert (r.returncode == 0) == (case in {"exact","in-progress"}), (case, r.returncode, r.stderr)
+        if case == "stale":
+            assert b"SOURCE_ELIGIBILITY_REJECTED" in r.stderr
+            assert f"candidate={sha}".encode() in r.stderr
+            assert b"authoritative_main=" + b"0"*40 in r.stderr
+        if case == "main-unavailable":
+            assert b"SOURCE_ELIGIBILITY_NETWORK_FAILURE" in r.stderr
+        if case in {"unattested", "missing-binding"}:
+            assert b"ATTESTATION_FAILURE" in r.stderr
         print(case, "passed")

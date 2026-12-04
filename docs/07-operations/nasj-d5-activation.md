@@ -367,3 +367,82 @@ The bundle SHA-256 is
 `33e160c4049e8b6b988c7c0061387cd4832678c96fe83f1aea35feecf9073fa2`.
 Compare these values with the live `previous` state when using the procedure,
 since later deployments can change the rollback target.
+
+## Changing the activation strategy
+
+An authorized root operator can move the same committed D5 release from native
+to blue or from the active slot back to native. The package defaults to native.
+Schedule a maintenance window. The lifecycle temporarily stops Nginx using
+its configured graceful shutdown, starts it against the ready target, then
+transfers the singleton worker and retires the source services.
+
+Prepare the existing HTTPS virtual host to use the package's managed include
+at `/etc/nasj/blue-green/routes.active.conf`. Preserve the existing TLS
+configuration and proxy headers. Within the HTTP context, define that include
+once. For a native installation it must point to the root-controlled
+`/etc/nasj/blue-green/routes/routes.native.conf` with the following contents.
+
+```nginx
+upstream nasj_api { server 127.0.0.1:3001; }
+upstream nasj_web { server 127.0.0.1:3000; }
+```
+
+Point the API and web locations at `http://nasj_api` and `http://nasj_web`
+respectively. Validate and reload Nginx while it still routes to native. Make
+sure native units can be enabled for fallback and the packaged startup recovery
+unit is enabled. Reserve at least 1 GiB of available memory alongside the D5
+fresh extraction disk and inode budget. The active release must declare its
+worker protocol, and the installed manifests, authorization and release pointers
+must agree. Each blue-green candidate must declare that same protocol.
+
+```bash
+sudo /usr/local/libexec/nasj-bluegreen-recover.py --lifecycle status
+sudo /usr/local/libexec/nasj-bluegreen-recover.py --lifecycle preflight
+sudo /usr/local/libexec/nasj-bluegreen-recover.py --lifecycle adopt
+# To return the currently deployed release to native:
+sudo /usr/local/libexec/nasj-bluegreen-recover.py --lifecycle fallback
+# To restore the source strategy after an interrupted transition:
+sudo /usr/local/libexec/nasj-bluegreen-recover.py
+```
+
+The command holds the D5 deployment lock and checkpoints the lifecycle in the
+existing pending transaction. Recovery restores the source strategy and leaves
+the pending record intact if readiness cannot be established. Adoption and
+fallback preserve both release pointers and all provenance claims. They do not
+run migrations. The controller records completion only after service ownership,
+routing, release identity and schema checks. Startup recovery restores private
+readiness before Nginx starts.
+
+For a package upgrade, run the reviewed installer under the normal change
+window. The installer validates the expected active slot listeners and preserves
+the selected strategy, active route and enabled adapter configuration. If an
+upgrade fails, the package transaction restores the pre-upgrade files. For an
+explicit package rollback, first use the lifecycle command to fall back to native.
+
+### Worker protocol and qualified release order
+
+The application owns its persisted worker compatibility version in
+`apps/api/src/jobs/worker-protocol.ts`. The compiled worker reports the
+version with `--protocol` before loading its runtime configuration. The
+builder compares this output with the source contract and records it in the
+immutable release manifest. The release smoke test verifies the archive
+checksum and runs that same command from the extracted package. Review and
+bump the contract when workers can no longer safely resume each other's
+persisted jobs, leases, retries or idempotent effects. Historical manifests
+without a contract remain eligible for native deployment under existing D5
+rules. Blue-green requires two matching valid contracts.
+
+With automatic production D5 disarmed under separately authorized change
+control, generate the compatible baseline from a reviewed main revision.
+Install that baseline on the disposable guests in native mode and adopt it.
+Generate the candidate from a second reviewed main revision. Keep that
+candidate revision at main throughout the genuine attestation and replay
+tests. Complete an authorized attested candidate activation on the replay
+guest to create its genuine claim. Use the existing authorized manual release
+path to return that guest to the compatible baseline, retaining the candidate
+claim. Redeliver the same attested candidate while it still matches main.
+The verifier can then pass and D5 must reject the consumed claim because the
+candidate is no longer active. Redelivery while the candidate is active and
+healthy can return DEPLOY_ALREADY_CURRENT. Moving main first makes the
+artifact ineligible. Use a separate D5 state directory on the independent
+activation guest and obtain a new migration approval when any binding changes.

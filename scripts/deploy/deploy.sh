@@ -88,8 +88,37 @@ probe() {
   body=$(curl --fail --silent --show-error --connect-timeout 3 --max-time 5 "$1") || return 1
   [[ "$body" =~ \"status\"[[:space:]]*:[[:space:]]*\"ready\" ]]
 }
+bluegreen_slot() {
+  local active_route=/etc/nasj/blue-green/routes.active.conf target
+  [[ -L $active_route ]] || return 1
+  target=$(readlink -f -- "$active_route") || return 1
+  case "$target" in
+    /etc/nasj/blue-green/routes/routes.blue.conf) printf 'blue\n' ;;
+    /etc/nasj/blue-green/routes/routes.green.conf) printf 'green\n' ;;
+    *) return 1 ;;
+  esac
+}
+bluegreen_ready() {
+  local slot api_port web_port
+  slot=$(bluegreen_slot) || return 1
+  case "$slot" in
+    blue) api_port=3101; web_port=3100 ;;
+    green) api_port=3103; web_port=3102 ;;
+    *) return 1 ;;
+  esac
+  systemctl is-active --quiet "nasj-api@$slot.service" && \
+    systemctl is-active --quiet "nasj-web@$slot.service" && \
+    probe "http://127.0.0.1:$api_port/api/health/ready" && \
+    curl --fail --silent --show-error --connect-timeout 3 --max-time 5 \
+      --output /dev/null "http://127.0.0.1:$web_port/" && \
+    probe "$PUBLIC_HEALTH_URL"
+}
 ready() {
   local _attempt
+  if [[ ${activation_strategy:-native} == blue-green ]]; then
+    bluegreen_ready
+    return $?
+  fi
   for _attempt in {1..60}; do
     if probe http://127.0.0.1:3001/api/health/ready && \
        curl --fail --silent --show-error --max-time 5 --output /dev/null http://127.0.0.1:3000/; then
@@ -102,16 +131,70 @@ ready() {
 }
 worker_ready() (
   ulimit -f 1024
-  systemctl is-active --quiet nasj-worker.service || return 1
+  if [[ ${activation_strategy:-native} == blue-green ]]; then
+    local slot blue_active=false green_active=false legacy_active=false
+    slot=$(bluegreen_slot) || return 1
+    systemctl is-active --quiet nasj-worker@blue.service && blue_active=true
+    systemctl is-active --quiet nasj-worker@green.service && green_active=true
+    systemctl is-active --quiet nasj-worker.service && legacy_active=true
+    [[ $legacy_active == false && $blue_active != "$green_active" ]] || return 1
+    [[ ( $slot == blue && $blue_active == true ) || ( $slot == green && $green_active == true ) ]] || return 1
+  else
+    systemctl is-active --quiet nasj-worker.service || return 1
+  fi
   runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
     "$CURRENT_LINK/apps/api/dist/jobs/main.js" --status >"$log.worker" 2>&1
 )
+
+# Activation is deliberately downstream of D5 authorization, artifact digest,
+# provenance/replay, schema, migration and backup gates. Adapters receive the
+# already-locked D5 transaction context; they must not acquire another lock or
+# create another authoritative pending/current record.
+activation_strategy=${ACTIVATION_STRATEGY:-native}
+activate_release() {
+  case "$activation_strategy" in
+    native)
+      systemctl stop nasj-worker.service
+      switch_to "$release"
+      systemctl restart nasj-api.service nasj-web.service
+      ready
+      systemctl start nasj-worker.service
+      worker_ready
+      ;;
+    blue-green)
+      local adapter=/usr/local/libexec/nasj-bluegreen-activate
+      [[ -f $adapter && ! -L $adapter && $(stat -c '%u:%g:%a' "$adapter") == 0:0:755 ]] || {
+        echo 'BLUE_GREEN_ADAPTER_UNAVAILABLE' >&2
+        return 1
+      }
+      # fd 9 is D5's exclusive deployment lock. D5's pending record already
+      # exists and is durable before this call. The adapter may only update
+      # slot/routing state; D5 finalizes current/previous after it succeeds.
+      NASJ_D5_LOCK_FD=9 NASJ_D5_PENDING="$pending" \
+        "$adapter" activate "$old_target" "$release" "$sha" "$digest" 9
+      ;;
+    *)
+      echo "INVALID_ACTIVATION_STRATEGY: $activation_strategy" >&2
+      return 2
+      ;;
+  esac
+}
 finish() {
   local status=$?
   trap - EXIT
   if [[ "$status" != 0 ]]; then
     echo "DEPLOY_FAILED sha=$sha"
-    if [[ "$switched" == true ]]; then
+    if [[ "$activation_strategy" == blue-green ]]; then
+      # The blue-green adapter owns Nginx routing and slot services. A native
+      # stop-start rollback here could disagree with the actual Nginx route.
+      # Preserve a transaction only when D5 created one. Authorization,
+      # provenance and replay failures happen before that durable boundary.
+      if [[ -e "$pending" ]]; then
+        echo 'BLUE_GREEN_RECOVERY_REQUIRED: D5 pending transaction retained'
+      else
+        echo 'BLUE_GREEN_RECOVERY_NOT_NEEDED: no D5 pending transaction'
+      fi
+    elif [[ "$switched" == true ]]; then
       if systemctl stop nasj-worker.service && switch_to "$old_target" && \
          systemctl restart nasj-api.service nasj-web.service && ready && \
          systemctl start nasj-worker.service && worker_ready; then
@@ -132,9 +215,18 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 # The transport credential alone cannot approve code for execution on this host.
 authorization="$config_dir/releases/$sha"
-if [[ $mode == manual ]] && [[ ! -f "$authorization" || -L "$authorization" || $(cat "$authorization") != "sha256:$digest" ]]; then
-  echo 'RELEASE_AUTHORIZATION_REQUIRED'
-  exit 1
+if [[ $mode == manual ]]; then
+  if [[ ! -f "$authorization" || -L "$authorization" || $(stat -c '%u' "$authorization") != 0 ]]; then
+    echo 'RELEASE_AUTHORIZATION_REQUIRED'
+    exit 1
+  fi
+  authorization_permissions=$(stat -c '%a' "$authorization")
+  # Octal digits 2, 3, 6 and 7 carry write permission.
+  if [[ $authorization_permissions =~ [2367][0-7]$ || $authorization_permissions =~ [2367]$ ||
+        $(cat "$authorization") != "sha256:$digest" ]]; then
+    echo 'RELEASE_AUTHORIZATION_REQUIRED'
+    exit 1
+  fi
 fi
 # Limit the authenticated upload before considering any live-service changes (1 GiB compressed).
 timeout 600 head -c 1073741825 > "$incoming"
@@ -169,8 +261,25 @@ if [[ $mode == --attested ]]; then
 fi
 if [[ -e "$release" ]]; then
   [[ -f "$release/.artifact-sha256" && "$(cat "$release/.artifact-sha256")" == "$digest" ]]
+  min_free_bytes=${MIN_DEPLOY_FREE_BYTES:-4536870912}
+  min_free_inodes=${MIN_DEPLOY_FREE_INODES:-10000}
 else
   [[ ! -e "$release" && ! -L "$release" ]]
+  # Enforce RabbitMQ 4.0 GB disk guard + 512 MiB recovery reserve + 1.5 GiB extraction budget.
+  min_free_bytes=$(( ${MIN_DEPLOY_FREE_BYTES:-4536870912} + ${RELEASE_EXTRACT_RESERVE_BYTES:-1610612736} ))
+  min_free_inodes=${MIN_DEPLOY_INODES_EXTRACT:-60000}
+fi
+avail_bytes=$(df -PB1 "$RELEASE_ROOT" | awk 'NR==2{print $4}')
+avail_inodes=$(df -Pi "$RELEASE_ROOT" | awk 'NR==2{print $4}')
+if [[ -z $avail_bytes || $avail_bytes -lt $min_free_bytes ]]; then
+  echo "INSUFFICIENT_DEPLOY_STORAGE avail_bytes=${avail_bytes:-0} required_bytes=$min_free_bytes" >&2
+  exit 1
+fi
+if [[ -z $avail_inodes || $avail_inodes -lt $min_free_inodes ]]; then
+  echo "INSUFFICIENT_DEPLOY_INODES avail_inodes=${avail_inodes:-0} required_inodes=$min_free_inodes" >&2
+  exit 1
+fi
+if [[ ! -e "$release" ]]; then
   python3 "$extractor" "$incoming" "$staging" "$sha"
   chown -R root:root "$staging"
   expected_node=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"])' "$staging/.release.json")
@@ -186,6 +295,22 @@ fi
 expected_node=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"])' "$release/.release.json")
 [[ $("$NODE_BIN" --version) == "$expected_node" ]]
 echo "RELEASE_VERIFIED sha=$sha sha256=$digest"
+if [[ $activation_strategy == blue-green ]]; then
+  python3 -c '
+import json
+import re
+import sys
+from pathlib import Path
+
+old, candidate = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+protocol = old.get("worker_protocol")
+valid = isinstance(protocol, str) and len(protocol) <= 64 and re.fullmatch(r"(?:[a-z][a-z0-9.-]*-)?v[1-9][0-9]*", protocol)
+raise SystemExit(not valid or protocol != candidate.get("worker_protocol"))
+' "$old_target/.release.json" "$release/.release.json" || {
+    echo 'WORKER_PROTOCOL_UNPROVEN: refusing blue-green deployment before migration' >&2
+    exit 1
+  }
+fi
 schema() (
   ulimit -f 1024
   runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
@@ -193,20 +318,73 @@ schema() (
 )
 schema_status=0
 schema >"$log.schema" 2>&1 || schema_status=$?
+migration_state=unchanged
+backup_verified=false
+migration_approval=none
 case "$schema_status" in
   0) ;;
   10)
-    [[ -f "$config_dir/approvals/$sha" && "$(cat "$config_dir/approvals/$sha")" == "expand-contract $old_sha sha256:$digest" ]]
-    [[ -x "$config_dir/backup-before-migrate" ]]
+    approval_file=$config_dir/approvals/$sha
+    expected_approval="expand-contract $old_sha sha256:$digest"
+    if [[ ! -e $approval_file ]]; then
+      echo "MIGRATION_AUTHORIZATION_REQUIRED sha=$sha" >&2
+      exit 1
+    fi
+    if [[ ! -f $approval_file || -L $approval_file ||
+          $(stat -c '%u:%g:%a' "$approval_file") != 0:0:600 ||
+          $(cat "$approval_file") != "$expected_approval" ]]; then
+      echo "MIGRATION_AUTHORIZATION_INVALID sha=$sha" >&2
+      exit 1
+    fi
+    backup_helper=$config_dir/backup-before-migrate
+    if [[ ! -f $backup_helper || -L $backup_helper || ! -x $backup_helper ||
+          $(stat -c '%u:%g:%a' "$backup_helper") != 0:0:755 ]]; then
+      echo 'MIGRATION_BACKUP_UNAVAILABLE' >&2
+      exit 1
+    fi
     # Drain excess diagnostics without limiting the backup program's archive writes.
-    "$config_dir/backup-before-migrate" "$sha" > >(head -c 1048576 >"$log.backup"; cat >/dev/null) 2>&1
+    backup_status=0
+    "$backup_helper" "$sha" > >(head -c 1048576 >"$log.backup"; cat >/dev/null) 2>&1 || backup_status=$?
+    if (( backup_status != 0 )); then
+      echo "MIGRATION_BACKUP_FAILED status=$backup_status" >&2
+      exit 1
+    fi
+    migration_state=approved_expand_contract
+    backup_verified=true
+    migration_approval=$expected_approval
+    migration_transaction() {
+      local phase=$1
+      printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=%s\nmigration=%s\nbackup_verified=%s\nmigration_approval=%s\n' \
+        "$old_target" "$release" "$activation_strategy" "$sha" "$digest" "$phase" \
+        "$migration_state" "$backup_verified" "$migration_approval" > "$pending.tmp"
+      mv -T "$pending.tmp" "$pending"
+      sync -f "$state_dir"
+    }
+    # Persist migration under D5's existing authoritative transaction before
+    # Prisma can make any database change. Recovery retains ambiguous phases.
+    migration_transaction migration_running
+    migration_status=0
     (
       ulimit -f 1024
       cd "$release/apps/api"
       runuser -u "$MIGRATION_USER" -- "$NODE_BIN" --env-file="$MIGRATION_ENV" \
         node_modules/prisma/build/index.js migrate deploy
-    ) >"$log.migration" 2>&1
-    schema >"$log.schema" 2>&1
+    ) >"$log.migration" 2>&1 || migration_status=$?
+    if (( migration_status != 0 )); then
+      echo "MIGRATION_FAILED status=$migration_status; D5 transaction retained" >&2
+      exit 1
+    fi
+    schema_status=0
+    schema >"$log.schema" 2>&1 || schema_status=$?
+    if (( schema_status != 0 )); then
+      echo "MIGRATION_POSTCHECK_FAILED status=$schema_status; D5 transaction retained" >&2
+      exit 1
+    fi
+    migration_transaction migration_complete
+    ;;
+  11)
+    echo 'INCOMPATIBLE_ROLLBACK_REJECTED: target release is incompatible with current database schema' >&2
+    exit 1
     ;;
   *) echo 'SCHEMA_CHECK_FAILED: running application unchanged'; false ;;
 esac
@@ -218,16 +396,19 @@ fi
 if [[ $mode == --attested ]]; then
   "$verifier" --main-head "$sha"
 fi
-printf '%s\n%s\n' "$old_target" "$release" > "$pending.tmp"
+printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=activating\nmigration=%s\nbackup_verified=%s\nmigration_approval=%s\n' \
+  "$old_target" "$release" "$activation_strategy" "$sha" "$digest" "$migration_state" "$backup_verified" "$migration_approval" > "$pending.tmp"
 mv -T "$pending.tmp" "$pending"
 sync -f "$state_dir"
 switched=true
-systemctl stop nasj-worker.service
-switch_to "$release"
-systemctl restart nasj-api.service nasj-web.service
-ready
-systemctl start nasj-worker.service
-worker_ready
+activate_release
+# Blue-green activation owns traffic and slot services, while this existing D5
+# helper owns the canonical release symlink and durable current/previous files.
+# Update the symlink only after adapter success; startup recovery reconciles a
+# crash between this atomic switch and D5's pointer writes.
+if [[ "$activation_strategy" == blue-green ]]; then
+  switch_to "$release"
+fi
 printf '%s\n' "$old_target" > "$state_dir/previous.tmp"
 mv "$state_dir/previous.tmp" "$state_dir/previous"
 printf '%s %s\n' "$sha" "$digest" > "$state_dir/current.tmp"
