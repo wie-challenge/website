@@ -3,6 +3,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { loadConfig } from '../config/env.js';
 import { dispatchBatch, outboxStatus } from './outbox.js';
 import { dispatchNotifications } from './notifications.js';
+import { pruneExpiredRateBuckets } from './rate-buckets.js';
 import { rebuildAnalyticsBatch } from './commerce-consumer.js';
 import { logger } from '../common/logging.js';
 import { PaymentProviderRegistry } from '../modules/payments/provider.factory.js';
@@ -46,12 +47,19 @@ try {
     logger.info({ count: result.count }, 'Failed outbox event requeued by operator');
   } else {
     const providerRegistry = new PaymentProviderRegistry(config);
+    const rateBucketPruneIntervalMs = 60_000;
+    let lastRateBucketPruneAt = 0;
     do {
       if (config.PAYMENTS_ENABLED) {
         await processWebhookInboxBatch(db, providerRegistry.getProvider());
       }
       await dispatchBatch(db);
       await dispatchNotifications(db, config);
+      if (Date.now() - lastRateBucketPruneAt >= rateBucketPruneIntervalMs) {
+        const deleted = await pruneExpiredRateBuckets(db);
+        lastRateBucketPruneAt = Date.now();
+        if (deleted > 0) logger.info({ deleted }, 'Expired rate buckets pruned');
+      }
       if (mode === '--watch' && !stopping)
         await new Promise((resolve) => setTimeout(resolve, 1000));
     } while (mode === '--watch' && !stopping);
