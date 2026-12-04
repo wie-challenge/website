@@ -26,8 +26,6 @@ export async function dispatchBatch(
   for (; processed < limit; processed++) {
     const found = await db.$transaction(
       async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(724631902)`;
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(724631903)`;
         const [event] = await tx.$queryRaw<OutboxEvent[]>`
         SELECT * FROM "OutboxEvent" WHERE "status" IN ('PENDING', 'RETRY')
         AND "availableAt" <= CURRENT_TIMESTAMP
