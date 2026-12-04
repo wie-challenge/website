@@ -215,7 +215,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 # The transport credential alone cannot approve code for execution on this host.
 authorization="$config_dir/releases/$sha"
-if [[ $mode == manual ]] && [[ ! -f "$authorization" || -L "$authorization" || $(cat "$authorization") != "sha256:$digest" ]]; then
+if [[ $mode == manual ]] && [[ ! -f "$authorization" || -L "$authorization" || $(stat -c '%u' "$authorization") != 0 || $((8#$(stat -c '%a' "$authorization") & 022)) != 0 || $(cat "$authorization") != "sha256:$digest" ]]; then
   echo 'RELEASE_AUTHORIZATION_REQUIRED'
   exit 1
 fi
@@ -252,8 +252,25 @@ if [[ $mode == --attested ]]; then
 fi
 if [[ -e "$release" ]]; then
   [[ -f "$release/.artifact-sha256" && "$(cat "$release/.artifact-sha256")" == "$digest" ]]
+  min_free_bytes=${MIN_DEPLOY_FREE_BYTES:-4536870912}
+  min_free_inodes=${MIN_DEPLOY_FREE_INODES:-10000}
 else
   [[ ! -e "$release" && ! -L "$release" ]]
+  # Enforce RabbitMQ 4.0 GB disk guard + 512 MiB recovery reserve + 1.5 GiB extraction budget.
+  min_free_bytes=$(( ${MIN_DEPLOY_FREE_BYTES:-4536870912} + ${RELEASE_EXTRACT_RESERVE_BYTES:-1610612736} ))
+  min_free_inodes=${MIN_DEPLOY_INODES_EXTRACT:-60000}
+fi
+avail_bytes=$(df -PB1 "$RELEASE_ROOT" | awk 'NR==2{print $4}')
+avail_inodes=$(df -Pi "$RELEASE_ROOT" | awk 'NR==2{print $4}')
+if [[ -z $avail_bytes || $avail_bytes -lt $min_free_bytes ]]; then
+  echo "INSUFFICIENT_DEPLOY_STORAGE avail_bytes=${avail_bytes:-0} required_bytes=$min_free_bytes" >&2
+  exit 1
+fi
+if [[ -z $avail_inodes || $avail_inodes -lt $min_free_inodes ]]; then
+  echo "INSUFFICIENT_DEPLOY_INODES avail_inodes=${avail_inodes:-0} required_inodes=$min_free_inodes" >&2
+  exit 1
+fi
+if [[ ! -e "$release" ]]; then
   python3 "$extractor" "$incoming" "$staging" "$sha"
   chown -R root:root "$staging"
   expected_node=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"])' "$staging/.release.json")
@@ -339,6 +356,10 @@ case "$schema_status" in
       exit 1
     fi
     migration_transaction migration_complete
+    ;;
+  11)
+    echo 'INCOMPATIBLE_ROLLBACK_REJECTED: target release is incompatible with current database schema' >&2
+    exit 1
     ;;
   *) echo 'SCHEMA_CHECK_FAILED: running application unchanged'; false ;;
 esac

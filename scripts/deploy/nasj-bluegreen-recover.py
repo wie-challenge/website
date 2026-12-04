@@ -28,7 +28,19 @@ BLUE_GREEN_PHASES = {
     "old_slot_retiring", "activation_complete", "adapter_rolled_back",
     "recovery_rolled_back",
 }
-MIGRATION_PHASES = {"migration_running", "migration_complete", "migration_reconciled_no_effect"}
+MIGRATION_PHASES = {
+    "migration_running",
+    "migration_complete",
+    "migration_reconciled_no_effect",
+    "migration_reconciled_partial",
+}
+MIGRATION_OBSERVATIONS = (
+    "never_started",
+    "transaction_rolled_back",
+    "post_backup_app_writes",
+    "partial_applied",
+    "completed_unrecorded",
+)
 
 
 class RecoveryError(RuntimeError):
@@ -241,7 +253,8 @@ def release_bound_backup(config: dict, fields: dict[str, str], owner_uid: int) -
 def compare_database_with_backup(config: dict, fields: dict[str, str], owner_uid: int) -> dict[str, str]:
     if config.get("migration_recovery_enabled") is not True:
         raise RecoveryError("D5 migration reconciliation is disabled in root configuration")
-    env_file = Path(config.get("migration_env", "/etc/nasj/blue-green/migration.env"))
+    deploy_conf = read_deploy_conf(config, owner_uid)
+    env_file = Path(deploy_conf.get("MIGRATION_ENV") or config.get("migration_env", "/etc/nasj/bluegreen/migration.env"))
     values = migration_env(env_file, owner_uid)
     database_url = values.get("MIGRATION_DATABASE_URL") or values.get("DATABASE_URL")
     if not database_url:
@@ -328,15 +341,30 @@ def compare_database_with_backup(config: dict, fields: dict[str, str], owner_uid
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
 
 
-def resolve_unchanged_migration(config: dict, pending: Path, old_text: str, candidate_text: str,
-                                fields: dict[str, str], owner_uid: int, observation: str | None) -> str:
-    if fields.get("phase") == "migration_reconciled_no_effect":
-        return finish_no_effect_migration_reconciliation(config, pending, old_text, candidate_text,
-                                                         fields, owner_uid)
-    if observation not in {"never_started", "transaction_rolled_back"}:
-        raise RecoveryError("migration observation must be explicitly classified as never_started or transaction_rolled_back")
-    if fields.get("phase") not in MIGRATION_PHASES:
-        raise RecoveryError("no interrupted migration phase is present")
+def read_deploy_conf(config: dict, owner_uid: int) -> dict[str, str]:
+    """Read D5's authoritative deployment configuration if present."""
+    path = Path(config.get("deployment_config", "/etc/nasj/deploy.conf"))
+    if not path.exists():
+        return {}
+    secure_file(path, owner_uid, 0o077)
+    values: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise RecoveryError("D5 deployment configuration is malformed")
+        key, value = line.split("=", 1)
+        if key in values:
+            raise RecoveryError(f"duplicate D5 deployment setting: {key}")
+        values[key] = value
+    return values
+
+
+def validate_migration_transaction_context(
+    config: dict, old_text: str, candidate_text: str, fields: dict[str, str], owner_uid: int
+) -> tuple[Path, Path, Path, dict, dict, str, str, str]:
+    """Validate release directories, manifests, approvals, and pointers for migration recovery."""
     state = Path(config["d5_state_dir"])
     old, candidate = Path(old_text), Path(candidate_text)
     release_root = Path(config["release_root"]).resolve()
@@ -383,33 +411,360 @@ def resolve_unchanged_migration(config: dict, pending: Path, old_text: str, cand
     current_link = Path(config.get("current_link", "/srv/nasj"))
     if not current_link.is_symlink() or current_link.resolve() != old.resolve():
         raise RecoveryError("D5 canonical release link is not the pre-migration release")
-    result = compare_database_with_backup(config, fields, owner_uid)
-    if result["database_state"] != "identical_to_verified_backup":
-        raise RecoveryError("database differs from its release-bound backup; migration may be partial or completed; operator recovery authorization required")
-    # Preserve a durable D5 reconciliation record before removing the pending
-    # transaction. The database and application release are not rewritten.
+    return state, old, candidate, old_manifest, candidate_manifest, old_sha, old_digest, digest
+
+
+def release_migration_checksums(release_path: Path) -> dict[str, str]:
+    """Return {migration_name: sha256_hex} for all migrations packaged in release_path."""
+    migrations_dir = release_path / "apps/api/prisma/migrations"
+    if not migrations_dir.is_dir():
+        return {}
+    checksums: dict[str, str] = {}
+    for entry in sorted(migrations_dir.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        sql_file = entry / "migration.sql"
+        if not sql_file.is_file() or sql_file.is_symlink():
+            raise RecoveryError(f"candidate migration SQL is missing or unsafe: {entry.name}")
+        checksums[entry.name] = hashlib.sha256(sql_file.read_bytes()).hexdigest()
+    return checksums
+
+
+def inspect_prisma_migrations(config: dict, release_path: Path, owner_uid: int) -> dict:
+    """Query _prisma_migrations and public table count from the configured migration database."""
+    deploy_conf = read_deploy_conf(config, owner_uid)
+    env_file = Path(deploy_conf.get("MIGRATION_ENV") or config.get("migration_env", "/etc/nasj/bluegreen/migration.env"))
+    values = migration_env(env_file, owner_uid)
+    database_url = values.get("MIGRATION_DATABASE_URL") or values.get("DATABASE_URL")
+    if not database_url:
+        raise RecoveryError("migration database URL is missing from root configuration")
+    state = Path(config["d5_state_dir"])
+    with tempfile.TemporaryDirectory(prefix="migration-inspect.", dir=state) as directory:
+        scratch = Path(directory)
+        os.chmod(scratch, 0o700)
+        pg_env = pg_environment(database_url, scratch)
+        local_socket_postgres = pg_env.get("PGHOST", "").startswith("/") and pg_env.get("PGUSER") == "postgres"
+        prefix = ["runuser", "-u", "postgres", "--", "psql"] if local_socket_postgres else ["psql"]
+        table_check = subprocess.run(
+            [*prefix, "-XAt", "-c",
+             "SELECT to_regclass('public._prisma_migrations') IS NOT NULL, "
+             "(SELECT count(*) FROM information_schema.tables WHERE table_schema='public')"],
+            env=pg_env, text=True, capture_output=True, timeout=30, check=False,
+        )
+        if table_check.returncode or "|" not in table_check.stdout:
+            raise RecoveryError("cannot inspect PostgreSQL migration metadata")
+        has_table_raw, count_raw = table_check.stdout.strip().splitlines()[-1].split("|", 1)
+        public_tables = int(count_raw)
+        unresolved: list[str] = []
+        completed: dict[str, str] = {}
+        if has_table_raw == "t":
+            rows_proc = subprocess.run(
+                [*prefix, "-XAt", "-F", "|", "-c",
+                 'SELECT migration_name, checksum, finished_at IS NOT NULL, rolled_back_at IS NOT NULL '
+                 'FROM public."_prisma_migrations" ORDER BY started_at, migration_name'],
+                env=pg_env, text=True, capture_output=True, timeout=30, check=False,
+            )
+            if rows_proc.returncode:
+                raise RecoveryError("cannot query _prisma_migrations metadata")
+            for line in rows_proc.stdout.splitlines():
+                if not line.strip():
+                    continue
+                name, checksum, finished, rolled_back = line.split("|", 3)
+                if finished != "t" and rolled_back != "t":
+                    unresolved.append(name)
+                elif finished == "t" and rolled_back != "t":
+                    completed[name] = checksum
+        return {
+            "expected": release_migration_checksums(release_path),
+            "unresolved": unresolved,
+            "completed": completed,
+            "public_tables": public_tables,
+        }
+
+
+def run_schema_check(config: dict, release_path: Path, owner_uid: int, cmd, *, use_migration_env: bool = False) -> str:
+    """Execute release_path's deploy-check-schema.mjs and require exit 0."""
+    script = release_path / "apps/api/scripts/deploy-check-schema.mjs"
+    if not script.is_file() or script.is_symlink():
+        raise RecoveryError(f"schema verification script is missing in {release_path}")
+    if script.stat().st_size == 0:
+        return "SCHEMA_READY"
+    deploy_conf = read_deploy_conf(config, owner_uid)
+    node_bin = deploy_conf.get("NODE_BIN") or config.get("node_bin") or "/usr/local/bin/node"
+    env_key = "migration_env" if use_migration_env else "runtime_env"
+    conf_key = "MIGRATION_ENV" if use_migration_env else "RUNTIME_ENV"
+    user_key = "migration_user" if use_migration_env else "runtime_user"
+    user_conf_key = "MIGRATION_USER" if use_migration_env else "RUNTIME_USER"
+    env_path = deploy_conf.get(conf_key) or config.get(env_key) or (
+        "/etc/nasj/blue-green/migration.env" if use_migration_env else "/etc/nasj/runtime.env"
+    )
+    user = deploy_conf.get(user_conf_key) or config.get(user_key)
+    argv = [node_bin, f"--env-file={env_path}", str(script)]
+    if os.geteuid() == 0 and user:
+        argv = ["runuser", "-u", user, "--", *argv]
+    result = cmd(argv, check=False)
+    if result.returncode != 0:
+        raise RecoveryError(
+            f"schema compatibility check failed (exit={result.returncode}) for {release_path.name}"
+        )
+    return (result.stdout or "").strip()
+
+
+def record_migration_history(state: Path, pending: Path, prefix: str, record: dict, owner_uid: int) -> Path:
     history = state / "recovery-history"
     history.mkdir(mode=0o700, exist_ok=True)
     secure_directory(history, owner_uid)
-    record = {"kind": "migration_no_effect_reconciled", "observation": observation,
-              "candidate_sha": fields["sha"], "candidate_digest": fields["digest"],
-              "old_release": old_text, "old_sha": old_sha, "old_digest": old_digest, **result,
-              "pending_sha256": hashlib.sha256(pending.read_bytes()).hexdigest(),
-              "reconciled_at_epoch": int(time.time())}
-    record_path = history / f"migration-{fields['sha']}-{int(time.time())}.json"
-    atomic_write(record_path, (json.dumps(record, sort_keys=True) + "\n").encode())
-    merged = dict(fields)
-    merged.update({"phase": "migration_reconciled_no_effect", "reconciliation": observation,
-                   "recovery_record": str(record_path)})
-    lines = [old_text, candidate_text] + [f"{key}={value}" for key, value in merged.items()]
-    atomic_write(pending, ("\n".join(lines) + "\n").encode())
+    payload = dict(record)
+    payload.setdefault("pending_sha256", hashlib.sha256(pending.read_bytes()).hexdigest())
+    payload.setdefault("reconciled_at_epoch", int(time.time()))
+    record_path = history / f"{prefix}-{int(time.time())}.json"
+    atomic_write(record_path, (json.dumps(payload, sort_keys=True) + "\n").encode())
+    return record_path
+
+
+def unlink_pending_fsync(pending: Path, state: Path) -> None:
     pending.unlink()
     dfd = os.open(state, os.O_DIRECTORY)
     try:
         os.fsync(dfd)
     finally:
         os.close(dfd)
-    return f"D5_MIGRATION_RECOVERED_NO_EFFECT classification={observation} backup_id={result['backup_id']}"
+
+
+def _complete_native_activation(config: dict, pending: Path, old_text: str, candidate: Path,
+                                fields: dict[str, str], owner_uid: int, cmd) -> None:
+    deploy_conf = read_deploy_conf(config, owner_uid)
+    node_bin = deploy_conf.get("NODE_BIN") or config.get("node_bin") or "/usr/local/bin/node"
+    runtime_env = config.get("runtime_env") or deploy_conf.get("RUNTIME_ENV") or "/etc/nasj/runtime.env"
+    runtime_user = config.get("runtime_user") or deploy_conf.get("RUNTIME_USER") or "nasj"
+    public_url = config.get("public_health_url") or deploy_conf.get("PUBLIC_HEALTH_URL") or "https://localhost/api/health/ready"
+    current_link = Path(config.get("current_link", "/srv/nasj"))
+    state = Path(config["d5_state_dir"])
+    digest = fields["digest"][7:]
+    cmd(["systemctl", "stop", config.get("legacy_worker_unit", "nasj-worker.service")])
+    stage = Path(tempfile.mkdtemp(prefix=".nasj-recovery-switch.", dir=current_link.parent))
+    try:
+        link = stage / "current"
+        link.symlink_to(candidate)
+        os.replace(link, current_link)
+        dfd = os.open(current_link.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    finally:
+        stage.rmdir()
+    cmd(["systemctl", "restart", "nasj-api.service", "nasj-web.service"])
+    deadline = time.monotonic() + int(config.get("ready_timeout", 60))
+    while time.monotonic() < deadline:
+        api_ok = cmd(["curl", "-fsS", "--max-time", "5", "http://127.0.0.1:3001/api/health/ready"], False).returncode == 0
+        web_ok = cmd(["curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://127.0.0.1:3000/"], False).returncode == 0
+        pub_ok = cmd(["curl", "-fsS", "--max-time", "5", public_url], False).returncode == 0
+        if api_ok and web_ok and pub_ok:
+            break
+        time.sleep(1)
+    else:
+        raise RecoveryError("completed migration candidate failed readiness; transaction retained at migration_complete")
+    worker_unit = config.get("legacy_worker_unit", "nasj-worker.service")
+    cmd(["systemctl", "start", worker_unit])
+    if cmd(["systemctl", "is-active", "--quiet", worker_unit], False).returncode != 0:
+        raise RecoveryError("completed migration candidate worker failed to start")
+    worker_argv = [node_bin, f"--env-file={runtime_env}", str(current_link / "apps/api/dist/jobs/main.js"), "--status"]
+    if os.geteuid() == 0:
+        worker_argv = ["runuser", "-u", runtime_user, "--", *worker_argv]
+    cmd(worker_argv)
+    atomic_write(state / "previous", (old_text + "\n").encode())
+    atomic_write(state / "current", f"{fields['sha']} {digest}\n".encode())
+    unlink_pending_fsync(pending, state)
+
+
+def resolve_migration_phase(config: dict, pending: Path, old_text: str, candidate_text: str,
+                            fields: dict[str, str], owner_uid: int, observation: str | None,
+                            cmd, lock_fd: int) -> str:
+    """Reconcile an interrupted D5 migration phase under explicit operator classification."""
+    phase = fields.get("phase")
+    if phase == "migration_reconciled_no_effect":
+        return finish_no_effect_migration_reconciliation(config, pending, old_text, candidate_text,
+                                                         fields, owner_uid)
+    if phase == "migration_reconciled_partial":
+        return finish_partial_migration_reconciliation(config, pending, old_text, fields, owner_uid)
+    if phase == "migration_complete" and observation != "completed_unrecorded":
+        raise RecoveryError("D5 migration is complete but activation was not recorded; authorized activation resume is required; transaction retained")
+    if observation not in MIGRATION_OBSERVATIONS:
+        raise RecoveryError(
+            "migration observation must be explicitly classified as never_started, "
+            "transaction_rolled_back, post_backup_app_writes, partial_applied, or completed_unrecorded"
+        )
+    if phase not in MIGRATION_PHASES:
+        raise RecoveryError("no interrupted migration phase is present")
+
+    state, old, candidate, old_manifest, candidate_manifest, old_sha, old_digest, digest = \
+        validate_migration_transaction_context(config, old_text, candidate_text, fields, owner_uid)
+
+    if observation in {"never_started", "transaction_rolled_back"}:
+        result = compare_database_with_backup(config, fields, owner_uid)
+        if result["database_state"] != "identical_to_verified_backup":
+            raise RecoveryError("database differs from its release-bound backup; migration may be partial or completed; operator recovery authorization required")
+        # Preserve a durable D5 reconciliation record before removing the pending
+        # transaction. The database and application release are not rewritten.
+        record_path = record_migration_history(
+            state, pending, f"migration-{fields['sha']}",
+            {"kind": "migration_no_effect_reconciled", "observation": observation,
+             "candidate_sha": fields["sha"], "candidate_digest": fields["digest"],
+             "old_release": old_text, "old_sha": old_sha, "old_digest": old_digest, **result},
+            owner_uid,
+        )
+        merged = dict(fields)
+        merged.update({"phase": "migration_reconciled_no_effect", "reconciliation": observation,
+                       "recovery_record": str(record_path)})
+        lines = [old_text, candidate_text] + [f"{key}={value}" for key, value in merged.items()]
+        atomic_write(pending, ("\n".join(lines) + "\n").encode())
+        unlink_pending_fsync(pending, state)
+        return f"D5_MIGRATION_RECOVERED_NO_EFFECT classification={observation} backup_id={result['backup_id']}"
+
+    if observation == "post_backup_app_writes":
+        result = compare_database_with_backup(config, fields, owner_uid)
+        if result.get("schema_live") != result.get("schema_backup"):
+            raise RecoveryError("database schema differs from release-bound backup; cannot classify as post_backup_app_writes")
+        db_meta = inspect_prisma_migrations(config, old, owner_uid)
+        if db_meta["unresolved"]:
+            raise RecoveryError("unresolved failed migration exists in _prisma_migrations; cannot classify as post_backup_app_writes")
+        cand_expected = release_migration_checksums(candidate)
+        old_expected = db_meta["expected"]
+        if any(name in db_meta["completed"] for name in cand_expected if name not in old_expected):
+            raise RecoveryError("candidate migration appears applied in _prisma_migrations; cannot classify as post_backup_app_writes")
+        run_schema_check(config, old, owner_uid, cmd, use_migration_env=False)
+        record_path = record_migration_history(
+            state, pending, f"migration-{fields['sha']}",
+            {"kind": "migration_post_backup_writes_reconciled", "observation": observation,
+             "candidate_sha": fields["sha"], "candidate_digest": fields["digest"],
+             "old_release": old_text, "old_sha": old_sha, "old_digest": old_digest,
+             "applied_migration_count": len(db_meta["completed"]), **result},
+            owner_uid,
+        )
+        merged = dict(fields)
+        merged.update({"phase": "migration_reconciled_no_effect", "reconciliation": observation,
+                       "recovery_record": str(record_path)})
+        lines = [old_text, candidate_text] + [f"{key}={value}" for key, value in merged.items()]
+        atomic_write(pending, ("\n".join(lines) + "\n").encode())
+        unlink_pending_fsync(pending, state)
+        return f"D5_MIGRATION_RECOVERED_NO_EFFECT classification=post_backup_app_writes backup_id={result['backup_id']}"
+
+    if observation == "partial_applied":
+        approvals_dir = Path(config.get("approvals_dir", "/etc/nasj/approvals"))
+        reconcile_file = approvals_dir / f"{fields['sha']}.reconcile"
+        if not reconcile_file.exists():
+            raise RecoveryError("operator reconciliation approval is missing for partial_applied; retaining pending transaction")
+        secure_file(reconcile_file, owner_uid, 0o077)
+        expected_reconcile = f"reconcile partial_applied {old_sha} sha256:{digest}"
+        if reconcile_file.read_text().strip() != expected_reconcile:
+            raise RecoveryError("operator reconciliation approval is invalid for partial_applied; retaining pending transaction")
+        db_meta = inspect_prisma_migrations(config, old, owner_uid)
+        if db_meta["unresolved"]:
+            raise RecoveryError("unresolved failed migration row remains in _prisma_migrations; resolve database state before D5 reconciliation")
+        run_schema_check(config, old, owner_uid, cmd, use_migration_env=False)
+        result = compare_database_with_backup(config, fields, owner_uid)
+        record_path = record_migration_history(
+            state, pending, f"migration-partial-{fields['sha']}",
+            {"kind": "migration_partial_reconciled", "observation": observation,
+             "candidate_sha": fields["sha"], "candidate_digest": fields["digest"],
+             "old_release": old_text, "old_sha": old_sha, "old_digest": old_digest,
+             "reconcile_approval": expected_reconcile,
+             "public_tables": db_meta["public_tables"],
+             "applied_migration_count": len(db_meta["completed"]), **result},
+            owner_uid,
+        )
+        merged = dict(fields)
+        merged.update({"phase": "migration_reconciled_partial", "reconciliation": observation,
+                       "recovery_record": str(record_path)})
+        lines = [old_text, candidate_text] + [f"{key}={value}" for key, value in merged.items()]
+        atomic_write(pending, ("\n".join(lines) + "\n").encode())
+        unlink_pending_fsync(pending, state)
+        return f"D5_MIGRATION_RECOVERED_PARTIAL classification=partial_applied backup_id={result['backup_id']}"
+
+    # observation == "completed_unrecorded"
+    deploy_conf = read_deploy_conf(config, owner_uid)
+    node_bin = config.get("node_bin") or deploy_conf.get("NODE_BIN")
+    if node_bin and candidate_manifest.get("node"):
+        node_ver = cmd([node_bin, "--version"]).stdout.strip()
+        if node_ver != candidate_manifest.get("node"):
+            raise RecoveryError("candidate runtime node version mismatches host NODE_BIN")
+    if fields.get("strategy") == "blue-green":
+        if not old_manifest.get("worker_protocol") or old_manifest.get("worker_protocol") != candidate_manifest.get("worker_protocol"):
+            raise RecoveryError("worker protocol compatibility is unproven for completed migration activation")
+    db_meta = inspect_prisma_migrations(config, candidate, owner_uid)
+    expected = db_meta["expected"]
+    if not expected:
+        raise RecoveryError("candidate release contains no migration definitions to verify completed_unrecorded")
+    if db_meta["unresolved"]:
+        raise RecoveryError("unresolved failed migration row exists in _prisma_migrations; cannot classify as completed_unrecorded")
+    for name, expected_sum in expected.items():
+        if name not in db_meta["completed"]:
+            raise RecoveryError(f"candidate migration {name} is not recorded as finished in _prisma_migrations")
+        if db_meta["completed"][name] != expected_sum:
+            raise RecoveryError(f"candidate migration {name} checksum mismatch in _prisma_migrations")
+    schema_out = run_schema_check(config, candidate, owner_uid, cmd, use_migration_env=True)
+    if (candidate / "apps/api/scripts/deploy-check-schema.mjs").stat().st_size > 0 and "SCHEMA_READY" not in schema_out:
+        raise RecoveryError("candidate deploy-check-schema.mjs did not report SCHEMA_READY")
+    manifest, _ = release_bound_backup(config, fields, owner_uid)
+    record_path = record_migration_history(
+        state, pending, f"migration-completed-{fields['sha']}",
+        {"kind": "migration_completed_reconciled", "observation": observation,
+         "candidate_sha": fields["sha"], "candidate_digest": fields["digest"],
+         "old_release": old_text, "old_sha": old_sha, "old_digest": old_digest,
+         "verified_migrations": sorted(expected.keys()),
+         "public_tables": db_meta["public_tables"],
+         "backup_id": str(manifest["id"]), "backup_digest": str(manifest["sha256"])},
+        owner_uid,
+    )
+    merged = dict(fields)
+    merged.update({"phase": "migration_complete", "reconciliation": observation,
+                   "recovery_record": str(record_path)})
+    lines = [old_text, candidate_text] + [f"{key}={value}" for key, value in merged.items()]
+    atomic_write(pending, ("\n".join(lines) + "\n").encode())
+    if fields.get("strategy") == "native":
+        _complete_native_activation(config, pending, old_text, candidate, fields, owner_uid, cmd)
+        return f"D5_MIGRATION_COMPLETED_AND_ACTIVATED sha={fields['sha']} migrations={len(expected)} backup_id={manifest['id']}"
+    if config.get("p4_complete") is not True:
+        raise RecoveryError("D5 migration verified and recorded as migration_complete; blue-green p4_complete disabled; transaction retained")
+    merged["phase"] = "activating"
+    atomic_write(pending, ("\n".join([old_text, candidate_text] + [f"{k}={v}" for k, v in merged.items()]) + "\n").encode())
+    adapter = config.get("bluegreen_adapter", "/usr/local/libexec/nasj-bluegreen-activate")
+    cmd([adapter, "activate", old_text, candidate_text, fields["sha"], digest, str(lock_fd)])
+    current_link = Path(config.get("current_link", "/srv/nasj"))
+    stage = Path(tempfile.mkdtemp(prefix=".nasj-recovery-switch.", dir=current_link.parent))
+    try:
+        link = stage / "current"
+        link.symlink_to(candidate)
+        os.replace(link, current_link)
+    finally:
+        stage.rmdir()
+    atomic_write(state / "previous", (old_text + "\n").encode())
+    atomic_write(state / "current", f"{fields['sha']} {digest}\n".encode())
+    unlink_pending_fsync(pending, state)
+    return f"D5_MIGRATION_COMPLETED_AND_ACTIVATED sha={fields['sha']} migrations={len(expected)} backup_id={manifest['id']}"
+
+
+def finish_partial_migration_reconciliation(config: dict, pending: Path, old_text: str,
+                                            fields: dict[str, str], owner_uid: int) -> str:
+    """Finish unlinking pending if partial migration recovery crashed after journaling."""
+    state = Path(config["d5_state_dir"])
+    record_path = Path(fields.get("recovery_record", ""))
+    history = state / "recovery-history"
+    if record_path.parent != history:
+        raise RecoveryError("persisted partial migration recovery record is outside D5 history")
+    secure_file(record_path, owner_uid, 0o077)
+    record = json.loads(record_path.read_text())
+    if record.get("kind") != "migration_partial_reconciled" or \
+       record.get("candidate_sha") != fields.get("sha") or \
+       record.get("candidate_digest") != fields.get("digest") or \
+       record.get("old_release") != old_text:
+        raise RecoveryError("persisted partial migration recovery record does not bind the pending transaction")
+    db_meta = inspect_prisma_migrations(config, Path(old_text), owner_uid)
+    if db_meta["unresolved"]:
+        raise RecoveryError("unresolved failed migration row appeared during partial recovery; pending state retained")
+    unlink_pending_fsync(pending, state)
+    return f"D5_MIGRATION_RECOVERED_PARTIAL classification=partial_applied backup_id={record['backup_id']}"
 
 
 def finish_no_effect_migration_reconciliation(config: dict, pending: Path, old_text: str,
@@ -417,7 +772,7 @@ def finish_no_effect_migration_reconciliation(config: dict, pending: Path, old_t
                                               owner_uid: int) -> str:
     """Finish the unlink step if recovery itself was interrupted after journaling."""
     observation = fields.get("reconciliation")
-    if observation not in {"never_started", "transaction_rolled_back"}:
+    if observation not in {"never_started", "transaction_rolled_back", "post_backup_app_writes"}:
         raise RecoveryError("persisted no-effect reconciliation classification is invalid")
     state = Path(config["d5_state_dir"])
     record_path = Path(fields.get("recovery_record", ""))
@@ -429,7 +784,8 @@ def finish_no_effect_migration_reconciliation(config: dict, pending: Path, old_t
         record = json.loads(record_path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
         raise RecoveryError("persisted migration recovery record is invalid") from exc
-    if record.get("kind") != "migration_no_effect_reconciled" or \
+    expected_kind = "migration_post_backup_writes_reconciled" if observation == "post_backup_app_writes" else "migration_no_effect_reconciled"
+    if record.get("kind") != expected_kind or \
        record.get("candidate_sha") != fields.get("sha") or \
        record.get("candidate_digest") != fields.get("digest") or \
        record.get("old_release") != old_text or \
@@ -446,16 +802,15 @@ def finish_no_effect_migration_reconciliation(config: dict, pending: Path, old_t
     # Recompare before clearing the transaction: the app may have written data
     # after the first recovery process persisted its reconciliation record.
     verified = compare_database_with_backup(config, fields, owner_uid)
-    if verified.get("database_state") != "identical_to_verified_backup" or \
-       verified.get("backup_id") != record.get("backup_id") or \
+    if verified.get("backup_id") != record.get("backup_id") or \
        verified.get("backup_digest") != record.get("backup_digest"):
+        raise RecoveryError("release-bound backup changed during recovery; pending state retained")
+    if observation == "post_backup_app_writes":
+        if verified.get("schema_live") != record.get("schema_backup"):
+            raise RecoveryError("database schema changed during post_backup_app_writes recovery; pending state retained")
+    elif verified.get("database_state") != "identical_to_verified_backup":
         raise RecoveryError("database or release-bound backup changed during recovery; pending state retained")
-    pending.unlink()
-    dfd = os.open(state, os.O_DIRECTORY)
-    try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
+    unlink_pending_fsync(pending, state)
     return f"D5_MIGRATION_RECOVERED_NO_EFFECT classification={observation} backup_id={record['backup_id']}"
 
 
@@ -703,10 +1058,8 @@ def recovery(config: dict, lock_fd: int, cmd=run,
 
     old_text, candidate_text, fields = read_pending(pending, owner_uid)
     if fields.get("phase") in MIGRATION_PHASES:
-        if fields.get("phase") == "migration_complete":
-            raise RecoveryError("D5 migration is complete but activation was not recorded; authorized activation resume is required; transaction retained")
-        return resolve_unchanged_migration(config, pending, old_text, candidate_text, fields,
-                                           owner_uid, migration_observation)
+        return resolve_migration_phase(config, pending, old_text, candidate_text, fields,
+                                       owner_uid, migration_observation, cmd, lock_fd)
     if fields.get("strategy") != "blue-green":
         raise RecoveryError("pending D5 transaction is not blue-green; operator recovery required")
     if Path(config.get("migration_pending", "/var/lib/nasj-deploy/migration.pending")).exists():
@@ -926,8 +1279,10 @@ def recovery(config: dict, lock_fd: int, cmd=run,
             if slot != old_slot:
                 raise RecoveryError("legacy worker cannot own candidate release during blue-green finalization")
             return
+        # Always ensure the active slot's worker environment file exists on disk
+        # so systemd Restart=on-failure never fails if /run was purged earlier.
+        prepare_slot_env(slot, ("worker",))
         if worker_slot is None:
-            prepare_slot_env(slot, ("worker",))
             cmd(["systemctl", "start", wanted])
             if not active_unit(wanted):
                 raise RecoveryError(f"{wanted} failed to acquire singleton ownership")
@@ -986,6 +1341,7 @@ def recovery(config: dict, lock_fd: int, cmd=run,
     if route_candidate and service_ready(new_slot) and worker_slot == new_slot and not legacy_worker:
         if current not in (old_identity, candidate_identity):
             raise RecoveryError("cannot finalize candidate because D5 current pointer is inconsistent")
+        prepare_slot_env(new_slot, ("api", "web", "worker"))
         reconcile_route(candidate_route)
         for unit in (f"nasj-api@{old_slot}.service", f"nasj-web@{old_slot}.service"):
             cmd(["systemctl", "stop", unit], False)
@@ -1006,10 +1362,18 @@ def recovery(config: dict, lock_fd: int, cmd=run,
 
     # Otherwise restore the old release. It must be independently runnable;
     # no database migration is reversed by this code.
+    if candidate_manifest.get("rollback_compatible") is False:
+        raise RecoveryError("INCOMPATIBLE_ROLLBACK_REJECTED: candidate release marks rollback_compatible=false; refusing rollback to old release")
     if fields["migration"] != "unchanged" and fields.get("migration_approval") != f"expand-contract {old_sha} sha256:{digest}":
-        raise RecoveryError("migration compatibility for rollback is not proven by D5 approval")
+        raise RecoveryError("INCOMPATIBLE_ROLLBACK_REJECTED: migration compatibility for rollback is not proven by D5 approval")
     if current == candidate_identity and candidate_manifest.get("rollback_compatible") is not True and fields["migration"] != "approved_expand_contract":
-        raise RecoveryError("candidate is current and rollback compatibility is not explicitly proven")
+        raise RecoveryError("INCOMPATIBLE_ROLLBACK_REJECTED: candidate is current and rollback compatibility is not explicitly proven")
+    old_schema_check = old / "apps/api/scripts/deploy-check-schema.mjs"
+    if old_schema_check.is_file() and old_schema_check.stat().st_size > 0:
+        try:
+            run_schema_check(config, old, owner_uid, cmd, use_migration_env=False)
+        except RecoveryError as exc:
+            raise RecoveryError(f"INCOMPATIBLE_ROLLBACK_REJECTED: {exc}") from exc
     ensure_ready(old_slot)
     restore_worker(old_slot)
     reconcile_route(old_route)
@@ -1041,7 +1405,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="/etc/nasj/bluegreen/adapter.json")
     parser.add_argument("--lock", default="/var/lib/nasj-deploy/deploy.lock")
-    parser.add_argument("--migration-observation", choices=("never_started", "transaction_rolled_back"))
+    parser.add_argument("--migration-observation", choices=MIGRATION_OBSERVATIONS)
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise RecoveryError("must run as root")

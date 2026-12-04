@@ -176,6 +176,7 @@ exit 0
         source = source.replace("== 0:755", f"== {os.getuid()}:755")
         source = source.replace("== 0:700", f"== {os.getuid()}:700")
         source = source.replace("== 0 &&", f"== {os.getuid()} &&")
+        source = source.replace('stat -c \'%u\' "$authorization") != 0', f'stat -c \'%u\' "$authorization") != {os.getuid()}')
         source = source.replace("== 0:0:700", f"== {os.getuid()}:{os.getgid()}:700")
         source = source.replace('[[ $trusted_path != / ]]', f'[[ $trusted_path != "{root}" ]]')
         source = source.replace("== 0:0:755", f"== {os.getuid()}:{os.getgid()}:755")
@@ -193,6 +194,14 @@ exit 0
         if failure == "log-budget":
             with (root / "state/logs/retained.log").open("wb") as log:
                 log.truncate(62914560)
+        if failure == "low-disk":
+            (root / "config/deploy.conf").write_text(
+                (root / "config/deploy.conf").read_text() + "MIN_DEPLOY_FREE_BYTES=999999999999999\n"
+            )
+        if failure == "low-inodes":
+            (root / "config/deploy.conf").write_text(
+                (root / "config/deploy.conf").read_text() + "MIN_DEPLOY_INODES_EXTRACT=999999999999\n"
+            )
         source = source.replace("flock -w 900", "flock -w 0")
         helper.write_text(source)
         if failure == "pending":
@@ -223,6 +232,12 @@ exit 0
             assert b"MIGRATION_BACKUP_FAILED status=1" in combined
         if failure == "invalid-backup":
             assert b"MIGRATION_BACKUP_FAILED status=42" in combined
+        if schema == "11":
+            assert b"INCOMPATIBLE_ROLLBACK_REJECTED" in combined
+        if failure == "low-disk":
+            assert b"INSUFFICIENT_DEPLOY_STORAGE" in combined
+        if failure == "low-inodes":
+            assert b"INSUFFICIENT_DEPLOY_INODES" in combined
         if failure == "concurrent":
             assert b"DEPLOY_LOCK_TIMEOUT" in result.stdout
         assert (result.returncode == 0) == success, (
@@ -311,9 +326,12 @@ for fault in [
     "insecure-state",
     "log-symlink",
     "log-budget",
+    "low-disk",
+    "low-inodes",
 ]:
     case(failure=fault)
 case(schema="1")
+case(schema="11")
 case(schema="10")
 case(schema="10", approval=True)
 case(schema="10", approval=True, backup=True, failure="backup")

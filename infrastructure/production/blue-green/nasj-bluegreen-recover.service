@@ -10,6 +10,7 @@ RemainAfterExit=yes
 TimeoutStartSec=180
 RuntimeDirectory=nasj-bluegreen
 RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
