@@ -338,6 +338,9 @@ export function workspaceNavigation(
     label: 'Account',
     items: [
       ...(own ? [{ href: '/team', label: 'Your team', icon: 'users' as const }] : []),
+      ...(!personas.includes('PLATFORM_ADMIN')
+        ? [{ href: '/wellness', label: 'Personal wellness', icon: 'privacy' as const }]
+        : []),
       { href: '/settings/profile', label: 'Your profile', icon: 'profile' },
     ],
   });
