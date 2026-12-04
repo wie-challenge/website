@@ -197,7 +197,30 @@ export async function runE16Scenarios({ db, register, mutate, check, config }: H
       env: { ...process.env, ...environment },
       timeout: 30000,
     };
-    await promisify(execFile)('pnpm', ['worker', '--once'], options);
+    const expiredBucketKey = 'e16-expired-rate-bucket';
+    const activeBucketKey = 'e16-active-rate-bucket';
+    await db.rateBucket.createMany({
+      data: [
+        { key: expiredBucketKey, count: 3, resetAt: new Date(Date.now() - 60_000) },
+        { key: activeBucketKey, count: 2, resetAt: new Date(Date.now() + 60_000) },
+      ],
+    });
+    try {
+      await promisify(execFile)('pnpm', ['worker', '--once'], options);
+      assert.equal(
+        await db.rateBucket.findUnique({ where: { key: expiredBucketKey } }),
+        null,
+        'worker must prune expired RateBucket rows',
+      );
+      assert.ok(
+        await db.rateBucket.findUnique({ where: { key: activeBucketKey } }),
+        'worker must preserve unexpired RateBucket rows',
+      );
+    } finally {
+      await db.rateBucket.deleteMany({
+        where: { key: { in: [expiredBucketKey, activeBucketKey] } },
+      });
+    }
     const result = await promisify(execFile)('pnpm', ['worker', '--status'], options);
     const status = JSON.parse(result.stdout.trim());
     assert.ok(Array.isArray(status.counts));
