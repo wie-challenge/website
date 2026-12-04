@@ -1,5 +1,6 @@
 'use client';
 
+import { WELLNESS_SETTINGS_LIMITS, wellnessSettingsPatchSchema } from '@nasj/contracts';
 import type {
   DailyWellnessSummary,
   WeeklyWellnessSummary,
@@ -18,6 +19,19 @@ import {
 } from './wellness-i18n';
 
 const DEFAULT_DEMO_DATE = '2026-11-30';
+const MINUTES_PER_MILLISECOND = 1 / 60_000;
+const reminderMinutesRange = {
+  min: Math.ceil(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs.min * MINUTES_PER_MILLISECOND),
+  max: Math.floor(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs.max * MINUTES_PER_MILLISECOND),
+};
+const restResetMinutesRange = {
+  min: Math.ceil(WELLNESS_SETTINGS_LIMITS.restResetMs.min * MINUTES_PER_MILLISECOND),
+  max: Math.floor(WELLNESS_SETTINGS_LIMITS.restResetMs.max * MINUTES_PER_MILLISECOND),
+};
+const cooldownMinutesRange = {
+  min: Math.ceil(WELLNESS_SETTINGS_LIMITS.cooldownMs.min * MINUTES_PER_MILLISECOND),
+  max: Math.floor(WELLNESS_SETTINGS_LIMITS.cooldownMs.max * MINUTES_PER_MILLISECOND),
+};
 
 export function WellnessDashboard() {
   const [locale, setLocale] = useState<WellnessLocale>('fr');
@@ -90,16 +104,25 @@ export function WellnessDashboard() {
     setSavedNotice(false);
     setErrorMessage(null);
     try {
+      const patch = wellnessSettingsPatchSchema.parse({
+        reminderIntervalMs:
+          Math.max(reminderMinutesRange.min, Math.min(reminderMinutesRange.max, reminderMinutes)) *
+          60_000,
+        restResetMs:
+          Math.max(
+            restResetMinutesRange.min,
+            Math.min(restResetMinutesRange.max, restResetMinutes),
+          ) * 60_000,
+        cooldownMs:
+          Math.max(cooldownMinutesRange.min, Math.min(cooldownMinutesRange.max, cooldownMinutes)) *
+          60_000,
+        collectionEnabled,
+        syncEnabled,
+        researchOptIn,
+      });
       const updated = await apiFetch<WellnessSettings>('/api/v1/wellness/me/settings', {
         method: 'PATCH',
-        body: {
-          reminderIntervalMs: Math.max(5, Math.min(240, reminderMinutes)) * 60_000,
-          restResetMs: Math.max(1, Math.min(60, restResetMinutes)) * 60_000,
-          cooldownMs: Math.max(1, Math.min(120, cooldownMinutes)) * 60_000,
-          collectionEnabled,
-          syncEnabled,
-          researchOptIn,
-        },
+        body: patch,
       });
       setSettings(updated);
       setSavedNotice(true);
@@ -199,9 +222,7 @@ export function WellnessDashboard() {
         </div>
       </section>
 
-      {loading ? (
-        <Card className="p-6 text-sm text-black/70">{copy.loadingLabel}</Card>
-      ) : null}
+      {loading ? <Card className="p-6 text-sm text-black/70">{copy.loadingLabel}</Card> : null}
 
       {!loading && !unauthorized && daily ? (
         <>
@@ -373,8 +394,8 @@ export function WellnessDashboard() {
                       <input
                         id="reminder-interval"
                         type="number"
-                        min={5}
-                        max={240}
+                        min={reminderMinutesRange.min}
+                        max={reminderMinutesRange.max}
                         value={reminderMinutes}
                         onChange={(e) => setReminderMinutes(Number(e.target.value))}
                         className="mt-1 w-full rounded-md border border-black/20 px-2.5 py-1.5 text-sm"
@@ -391,8 +412,8 @@ export function WellnessDashboard() {
                       <input
                         id="rest-reset"
                         type="number"
-                        min={1}
-                        max={60}
+                        min={restResetMinutesRange.min}
+                        max={restResetMinutesRange.max}
                         value={restResetMinutes}
                         onChange={(e) => setRestResetMinutes(Number(e.target.value))}
                         className="mt-1 w-full rounded-md border border-black/20 px-2.5 py-1.5 text-sm"
@@ -409,8 +430,8 @@ export function WellnessDashboard() {
                       <input
                         id="cooldown-min"
                         type="number"
-                        min={1}
-                        max={120}
+                        min={cooldownMinutesRange.min}
+                        max={cooldownMinutesRange.max}
                         value={cooldownMinutes}
                         onChange={(e) => setCooldownMinutes(Number(e.target.value))}
                         className="mt-1 w-full rounded-md border border-black/20 px-2.5 py-1.5 text-sm"

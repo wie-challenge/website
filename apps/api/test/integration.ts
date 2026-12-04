@@ -31,6 +31,7 @@ import { runLifecycleScenarios } from './lifecycle.scenarios.js';
 import { runMfaScenarios } from './mfa.scenarios.js';
 import { runGovernanceScenarios } from './governance.scenarios.js';
 import { readdir } from 'node:fs/promises';
+import { createHmac } from 'node:crypto';
 import {
   runOrganizationScenarios,
   runOrganizationVerificationScenario,
@@ -46,6 +47,7 @@ import { createApp } from '../src/app.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { logger } from '../src/common/logging.js';
 import { captureMail, disposableDatabase, testConfig } from './support.js';
+import { startWellnessProxy } from './wellness-proxy.js';
 logger.level = 'silent';
 const database = await disposableDatabase();
 const mail = await captureMail();
@@ -54,6 +56,7 @@ const config = testConfig(database.url, mail.port, { RATE_API_MAX: 3000 });
 let app: INestApplication | undefined,
   limited: INestApplication | undefined,
   proxied: INestApplication | undefined;
+let wellnessProxy: Awaited<ReturnType<typeof startWellnessProxy>> | undefined;
 let assertions = 0;
 const password = 'Foundation-test-password-2026!';
 try {
@@ -147,6 +150,122 @@ try {
   });
   const alice = await register('alice@example.com', 'Alice Maker');
   const bob = await register('bob@example.com', 'Bob Buyer');
+  await check(
+    'wellness routes use protected API prefix, wearer session and strict settings validation',
+    async () => {
+      const anon = client();
+      const apiRoute = `/api/v1/wellness/me/daily?date=2026-11-30&wearerRef=${bob.me.user.id}`;
+      assert.equal((await anon.request(apiRoute)).status, 401);
+      assert.equal((await anon.request('/wellness/me/daily')).status, 404);
+
+      const before = await db.rateBucket.findUnique({
+        where: {
+          key: createHmac('sha256', config.BETTER_AUTH_SECRET)
+            .update('api:127.0.0.1')
+            .digest('hex'),
+        },
+      });
+      const daily = await alice.client.request(apiRoute);
+      assert.equal(daily.status, 200);
+      assert.equal(daily.body.wearerRef, alice.me.user.id);
+      assert.deepEqual(daily.body.provenanceSummary, ['simulated']);
+      assert.equal(daily.headers.get('cache-control'), 'private, no-store');
+      const after = await db.rateBucket.findUniqueOrThrow({
+        where: {
+          key: createHmac('sha256', config.BETTER_AUTH_SECRET)
+            .update('api:127.0.0.1')
+            .digest('hex'),
+        },
+      });
+      assert.ok(
+        after.count > (before?.count ?? 0),
+        'SecurityService.protect must increment the API bucket',
+      );
+
+      for (const [path, query] of [
+        ['weekly', `?startDate=2026-11-24&userId=${bob.me.user.id}`],
+        ['device', `?wearerRef=${bob.me.user.id}`],
+        ['settings', `?wearerRef=${bob.me.user.id}`],
+      ]) {
+        const response = await alice.client.request(`/api/v1/wellness/me/${path}${query}`);
+        assert.equal(response.status, 200, path);
+        assert.equal(response.body.wearerRef, alice.me.user.id, path);
+        if (path === 'device' || path === 'settings')
+          assert.equal(response.body.provenance, 'simulated');
+        assert.equal(response.headers.get('cache-control'), 'private, no-store', path);
+      }
+      assert.equal(
+        (await bob.client.request('/api/v1/wellness/me/daily?date=2026-11-30')).status,
+        200,
+      );
+
+      const original = (await alice.client.request('/api/v1/wellness/me/settings')).body;
+      const invalidCsrf = await alice.client.request('/api/v1/wellness/me/settings', 'PATCH', {
+        collectionEnabled: true,
+      });
+      assert.equal(invalidCsrf.status, 403);
+      for (const value of ['false', 'true', 0, 1, null, [], {}]) {
+        const rejected = await mutate(alice.client, '/api/v1/wellness/me/settings', 'PATCH', {
+          collectionEnabled: value,
+        });
+        assert.equal(rejected.status, 400, JSON.stringify(value));
+        assert.equal(rejected.body.code, 'INVALID_SETTINGS');
+      }
+      for (const value of [NaN, Infinity, 59_999, 14_400_001, '300000']) {
+        const rejected = await mutate(alice.client, '/api/v1/wellness/me/settings', 'PATCH', {
+          reminderIntervalMs: value,
+        });
+        assert.equal(rejected.status, 400, String(value));
+      }
+      assert.deepEqual((await alice.client.request('/api/v1/wellness/me/settings')).body, original);
+      const updated = await mutate(alice.client, '/api/v1/wellness/me/settings', 'PATCH', {
+        reminderIntervalMs: 60_000,
+        collectionEnabled: true,
+        syncEnabled: false,
+        researchOptIn: false,
+      });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.body.reminderIntervalMs, 60_000);
+      assert.equal(updated.body.consent.collectionEnabled, true);
+      assert.equal(updated.headers.get('cache-control'), 'private, no-store');
+
+      const telemetryAnon = await anon.request('/api/v1/wellness/me/telemetry', 'POST', {});
+      assert.equal(telemetryAnon.status, 401);
+      const telemetry = await mutate(alice.client, '/api/v1/wellness/me/telemetry', 'POST', {});
+      assert.equal(telemetry.status, 503);
+      assert.equal(telemetry.body.code, 'PHYSICAL_INGESTION_DISABLED');
+
+      await db.user.update({ where: { id: alice.me.user.id }, data: { role: 'ADMIN' } });
+      assert.equal(
+        (await alice.client.request('/api/v1/wellness/me/daily?date=2026-11-30')).status,
+        403,
+      );
+      await db.user.update({ where: { id: alice.me.user.id }, data: { role: 'USER' } });
+    },
+  );
+  await check(
+    'wellness routes survive production-equivalent Nginx proxy path preservation',
+    async () => {
+      wellnessProxy = await startWellnessProxy(Number(new URL(origin).port));
+      const routed = client(wellnessProxy.baseUrl);
+      assert.equal((await routed.request('/api/v1/wellness/me/daily?date=2026-11-30')).status, 401);
+      assert.equal((await routed.request('/wellness/me/daily')).status, 404);
+      assert.equal((await routed.request('/api/v1/commerce/catalog')).status, 401);
+      const signedIn = client(wellnessProxy.baseUrl);
+      assert.equal(
+        (
+          await signedIn.request('/api/auth/sign-in/email', 'POST', {
+            email: 'alice@example.com',
+            password,
+          })
+        ).status,
+        200,
+      );
+      const daily = await signedIn.request('/api/v1/wellness/me/daily?date=2026-11-30');
+      assert.equal(daily.status, 200);
+      assert.equal(daily.headers.get('cache-control'), 'private, no-store');
+    },
+  );
   await check(
     'real signup, SMTP verification, login and safe cookie/session projections',
     async () => {
@@ -589,6 +708,7 @@ try {
     `Integration passed: ${assertions} scenarios against a newly created disposable PostgreSQL database and local SMTP capture.`,
   );
 } finally {
+  await wellnessProxy?.stop();
   await proxied?.close();
   await limited?.close();
   await app?.close();
