@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+import { HttpException } from '@nestjs/common';
 import {
   aggregateDailyWellnessSummary,
   aggregateWeeklyWellnessSummary,
@@ -176,10 +177,7 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and 
   assert.equal(initial.provenance, 'simulated');
   assert.equal(initial.consent.collectionEnabled, false);
 
-  assert.throws(
-    () => service.updateSettings(actor, { reminderIntervalMs: 1000 }),
-    { status: 400 },
-  );
+  assert.throws(() => service.updateSettings(actor, { reminderIntervalMs: 1000 }), { status: 400 });
 
   const updated = service.updateSettings(actor, {
     reminderIntervalMs: 300_000, // 5 min minimum
@@ -196,9 +194,13 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and 
   assert.equal(device.physicalIngestionEnabled, false);
   assert.equal(device.provenance, 'simulated');
 
-  assert.throws(() => service.ingestPhysicalTelemetry(), {
+  assert.throws(() => service.ingestPhysicalTelemetry(actor), {
     status: 503,
   });
+  assert.throws(
+    () => service.ingestPhysicalTelemetry(makeActor({ id: 'user-admin-01', role: 'ADMIN' })),
+    { status: 403 },
+  );
 
   const weekly = aggregateWeeklyWellnessSummary({
     events: buildSimulatedWellnessScenarios(actor.id),
@@ -206,6 +208,51 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and 
     startDate: '2026-11-24',
   });
   assert.equal(weekly.dailySummaries.length, 7);
+});
+
+test('WellnessService rejects malformed consent and numeric settings without mutating state', () => {
+  const service = new WellnessService();
+  const actor = makeActor();
+  const before = service.getSettings(actor);
+  const malformed = ['false', 'true', 0, 1, null, [], {}];
+
+  for (const key of ['collectionEnabled', 'syncEnabled', 'researchOptIn'] as const) {
+    for (const value of malformed) {
+      assert.throws(
+        () => service.updateSettings(actor, { [key]: value }),
+        (error) => {
+          assert.ok(error instanceof HttpException);
+          assert.equal(error.getStatus(), 400);
+          assert.equal((error.getResponse() as { code?: string }).code, 'INVALID_SETTINGS');
+          return true;
+        },
+      );
+    }
+  }
+
+  for (const value of [
+    '60000',
+    null,
+    [],
+    {},
+    60_000.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    59_999,
+    14_400_001,
+  ]) {
+    assert.throws(
+      () => service.updateSettings(actor, { reminderIntervalMs: value }),
+      (error) => {
+        assert.ok(error instanceof HttpException);
+        assert.equal(error.getStatus(), 400);
+        assert.equal((error.getResponse() as { code?: string }).code, 'INVALID_SETTINGS');
+        return true;
+      },
+    );
+  }
+
+  assert.deepEqual(service.getSettings(actor), before);
 });
 
 test('TypeScript summary aggregation matches Python Phase 5A reference implementation semantics when ai-backend venv is present', () => {

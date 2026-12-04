@@ -6,9 +6,11 @@ import {
   type WellnessDeviceStatus,
   type WellnessEvent,
   type WellnessSettings,
+  type WellnessSettingsPatch,
   aggregateDailyWellnessSummary,
   aggregateWeeklyWellnessSummary,
   buildSimulatedWellnessScenarios,
+  wellnessSettingsPatchSchema,
 } from '@nasj/contracts';
 import { fail } from '../../common/errors.js';
 import type { Actor } from '../../common/identity.js';
@@ -76,11 +78,7 @@ export class WellnessService {
     return tz;
   }
 
-  getDailySummary(
-    actor: Actor,
-    dateStr: string,
-    timezone?: string,
-  ): DailyWellnessSummary {
+  getDailySummary(actor: Actor, dateStr: string, timezone?: string): DailyWellnessSummary {
     const wearerRef = actor.id;
     authorizeWearerSelfAccess(actor, wearerRef);
     const tz = this.validateDateAndTimezone(dateStr, timezone);
@@ -93,11 +91,7 @@ export class WellnessService {
     });
   }
 
-  getWeeklySummary(
-    actor: Actor,
-    startDate: string,
-    timezone?: string,
-  ): WeeklyWellnessSummary {
+  getWeeklySummary(actor: Actor, startDate: string, timezone?: string): WeeklyWellnessSummary {
     const wearerRef = actor.id;
     authorizeWearerSelfAccess(actor, wearerRef);
     const tz = this.validateDateAndTimezone(startDate, timezone);
@@ -130,46 +124,26 @@ export class WellnessService {
     return this.ensureSettings(actor.id);
   }
 
-  updateSettings(
-    actor: Actor,
-    patch: {
-      reminderIntervalMs?: number;
-      restResetMs?: number;
-      cooldownMs?: number;
-      collectionEnabled?: boolean;
-      syncEnabled?: boolean;
-      researchOptIn?: boolean;
-    },
-  ): WellnessSettings {
+  updateSettings(actor: Actor, input: unknown): WellnessSettings {
     authorizeWearerSelfAccess(actor, actor.id);
+    const parsed = wellnessSettingsPatchSchema.safeParse(input);
+    if (!parsed.success) fail(400, 'INVALID_SETTINGS', 'Settings payload is invalid.');
+    const patch: WellnessSettingsPatch = parsed.data;
     const cur = this.ensureSettings(actor.id);
-    if (patch.reminderIntervalMs !== undefined) {
-      if (!Number.isSafeInteger(patch.reminderIntervalMs) || patch.reminderIntervalMs < 60_000 || patch.reminderIntervalMs > 14_400_000) {
-        fail(400, 'INVALID_SETTINGS', 'reminderIntervalMs out of bounds.');
-      }
-      cur.reminderIntervalMs = patch.reminderIntervalMs;
-    }
-    if (patch.restResetMs !== undefined) {
-      if (!Number.isSafeInteger(patch.restResetMs) || patch.restResetMs < 10_000 || patch.restResetMs > 3_600_000) {
-        fail(400, 'INVALID_SETTINGS', 'restResetMs out of bounds.');
-      }
-      cur.restResetMs = patch.restResetMs;
-    }
-    if (patch.cooldownMs !== undefined) {
-      if (!Number.isSafeInteger(patch.cooldownMs) || patch.cooldownMs < 30_000 || patch.cooldownMs > 3_600_000) {
-        fail(400, 'INVALID_SETTINGS', 'cooldownMs out of bounds.');
-      }
-      cur.cooldownMs = patch.cooldownMs;
-    }
-    if (patch.collectionEnabled !== undefined) cur.consent.collectionEnabled = Boolean(patch.collectionEnabled);
-    if (patch.syncEnabled !== undefined) cur.consent.syncEnabled = Boolean(patch.syncEnabled);
-    if (patch.researchOptIn !== undefined) cur.consent.researchOptIn = Boolean(patch.researchOptIn);
+    if (patch.reminderIntervalMs !== undefined) cur.reminderIntervalMs = patch.reminderIntervalMs;
+    if (patch.restResetMs !== undefined) cur.restResetMs = patch.restResetMs;
+    if (patch.cooldownMs !== undefined) cur.cooldownMs = patch.cooldownMs;
+    if (patch.collectionEnabled !== undefined)
+      cur.consent.collectionEnabled = patch.collectionEnabled;
+    if (patch.syncEnabled !== undefined) cur.consent.syncEnabled = patch.syncEnabled;
+    if (patch.researchOptIn !== undefined) cur.consent.researchOptIn = patch.researchOptIn;
     cur.syncedToPhysicalDevice = false;
     this.settingsByWearer.set(actor.id, cur);
     return { ...cur, consent: { ...cur.consent } };
   }
 
-  ingestPhysicalTelemetry(): never {
+  ingestPhysicalTelemetry(actor: Actor): never {
+    authorizeWearerSelfAccess(actor, actor.id);
     fail(
       503,
       'PHYSICAL_INGESTION_DISABLED',

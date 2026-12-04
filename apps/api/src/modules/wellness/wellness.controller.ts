@@ -2,7 +2,7 @@ import { Body, Controller, Get, Header, Inject, Patch, Post, Query } from '@nest
 import { CurrentUser, type Actor } from '../../common/identity.js';
 import { WellnessService } from './wellness.service.js';
 
-@Controller('wellness/me')
+@Controller('api/v1/wellness/me')
 export class WellnessController {
   constructor(@Inject(WellnessService) private readonly wellness: WellnessService) {}
 
@@ -43,21 +43,14 @@ export class WellnessController {
   updateSettings(
     @CurrentUser() actor: Actor,
     @Body()
-    body: {
-      reminderIntervalMs?: number;
-      restResetMs?: number;
-      cooldownMs?: number;
-      collectionEnabled?: boolean;
-      syncEnabled?: boolean;
-      researchOptIn?: boolean;
-    },
+    body: unknown,
   ) {
     return this.wellness.updateSettings(actor, body);
   }
 
   @Post('telemetry')
   @Header('Cache-Control', 'private, no-store')
-  telemetry() {
-    return this.wellness.ingestPhysicalTelemetry();
+  telemetry(@CurrentUser() actor: Actor) {
+    return this.wellness.ingestPhysicalTelemetry(actor);
   }
 }
