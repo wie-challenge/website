@@ -69,7 +69,12 @@ def worker_protocol_compatible(old_path: Path, candidate_path: Path, old_manifes
     new_protocol=candidate_manifest.get("worker_protocol")
     # Compatibility must be an explicit release-bound contract. Similar job
     # entrypoints or dependency lockfiles do not prove transitive behavior.
-    return bool(old_protocol and new_protocol and old_protocol == new_protocol)
+    return bool(
+        isinstance(old_protocol, str)
+        and len(old_protocol) <= 64
+        and re.fullmatch(r"(?:[a-z][a-z0-9.-]*-)?v[1-9][0-9]*", old_protocol)
+        and old_protocol == new_protocol
+    )
 
 def active_worker(run_cmd, legacy: str) -> str:
     units=(legacy,"nasj-worker@blue.service","nasj-worker@green.service")

@@ -7,7 +7,12 @@ import { rebuildAnalyticsBatch } from './commerce-consumer.js';
 import { logger } from '../common/logging.js';
 import { PaymentProviderRegistry } from '../modules/payments/provider.factory.js';
 import { processWebhookInboxBatch } from '../modules/payments/webhooks.service.js';
+import { workerProtocol } from './worker-protocol.js';
 const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '--protocol') {
+  process.stdout.write(`${workerProtocol}\n`);
+  process.exit(0);
+}
 const mode = args[0] ?? '--once';
 if (
   !['--once', '--watch', '--status', '--retry-failed', '--rebuild-analytics'].includes(mode) ||

@@ -8,10 +8,15 @@ mkdir -p "$output"
 output=$(realpath "$output")
 manifest=$(mktemp -d)
 trap 'rm -rf "$manifest"' EXIT
+worker_protocol=$(node apps/api/dist/jobs/main.js --protocol)
 RELEASE_SHA="$sha" node --input-type=module -e '
 import { writeFileSync } from "node:fs";
-writeFileSync(process.argv[1], JSON.stringify({sha:process.env.RELEASE_SHA,node:process.version,platform:process.platform,arch:process.arch})+"\n");
-' "$manifest/.release.json"
+import { workerProtocol } from "./apps/api/src/jobs/worker-protocol.ts";
+if (!/^nasj-app-worker-v[1-9][0-9]*$/.test(workerProtocol) || process.argv[2] !== workerProtocol) {
+  throw new Error("Built worker protocol does not match the application source contract");
+}
+writeFileSync(process.argv[1], JSON.stringify({sha:process.env.RELEASE_SHA,node:process.version,platform:process.platform,arch:process.arch,worker_protocol:workerProtocol})+"\n");
+' "$manifest/.release.json" "$worker_protocol"
 for path in apps/api/dist/main.js apps/web/.next/BUILD_ID apps/api/scripts/deploy-check-schema.mjs; do test -f "$path"; done
 tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
   --exclude='apps/web/.next/cache' --exclude='node_modules/.cache' \

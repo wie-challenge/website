@@ -36,6 +36,11 @@ def fixture():
  return t,root,rel,pending,c,fd
 
 def test():
+ protocol={'worker_protocol':'nasj-app-worker-v1'}
+ assert m.worker_protocol_compatible(Path('/old'),Path('/new'),protocol,protocol)
+ for invalid in ({},{'worker_protocol':' '},{'worker_protocol':1},{'worker_protocol':'nasj-app-worker-v2'}):
+  assert not m.worker_protocol_compatible(Path('/old'),Path('/new'),protocol,invalid)
+ assert not m.worker_protocol_compatible(Path('/old'),Path('/new'),{'worker_protocol':'invalid'},{'worker_protocol':'invalid'})
  assert not m.completion_authorized({'p4_complete':False})
  assert m.completion_authorized({'p4_complete':True})
  assert not m.completion_authorized({})

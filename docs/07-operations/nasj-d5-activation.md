@@ -418,3 +418,31 @@ window. The installer validates the expected active slot listeners and preserves
 the selected strategy, active route and enabled adapter configuration. If an
 upgrade fails, the package transaction restores the pre-upgrade files. For an
 explicit package rollback, first use the lifecycle command to fall back to native.
+
+### Worker protocol and qualified release order
+
+The application owns its persisted worker compatibility version in
+`apps/api/src/jobs/worker-protocol.ts`. The compiled worker reports the
+version with `--protocol` before loading its runtime configuration. The
+builder compares this output with the source contract and records it in the
+immutable release manifest. The release smoke test verifies the archive
+checksum and runs that same command from the extracted package. Review and
+bump the contract when workers can no longer safely resume each other's
+persisted jobs, leases, retries or idempotent effects. Historical manifests
+without a contract remain eligible for native deployment under existing D5
+rules. Blue-green requires two matching valid contracts.
+
+With automatic production D5 disarmed under separately authorized change
+control, generate the compatible baseline from a reviewed main revision.
+Install that baseline on the disposable guests in native mode and adopt it.
+Generate the candidate from a second reviewed main revision. Keep that
+candidate revision at main throughout the genuine attestation and replay
+tests. Complete an authorized attested candidate activation on the replay
+guest to create its genuine claim. Use the existing authorized manual release
+path to return that guest to the compatible baseline, retaining the candidate
+claim. Redeliver the same attested candidate while it still matches main.
+The verifier can then pass and D5 must reject the consumed claim because the
+candidate is no longer active. Redelivery while the candidate is active and
+healthy can return DEPLOY_ALREADY_CURRENT. Moving main first makes the
+artifact ineligible. Use a separate D5 state directory on the independent
+activation guest and obtain a new migration approval when any binding changes.
