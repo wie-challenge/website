@@ -215,9 +215,18 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 # The transport credential alone cannot approve code for execution on this host.
 authorization="$config_dir/releases/$sha"
-if [[ $mode == manual ]] && [[ ! -f "$authorization" || -L "$authorization" || $(stat -c '%u' "$authorization") != 0 || $((8#$(stat -c '%a' "$authorization") & 022)) != 0 || $(cat "$authorization") != "sha256:$digest" ]]; then
-  echo 'RELEASE_AUTHORIZATION_REQUIRED'
-  exit 1
+if [[ $mode == manual ]]; then
+  if [[ ! -f "$authorization" || -L "$authorization" || $(stat -c '%u' "$authorization") != 0 ]]; then
+    echo 'RELEASE_AUTHORIZATION_REQUIRED'
+    exit 1
+  fi
+  authorization_permissions=$(stat -c '%a' "$authorization")
+  # Octal digits 2, 3, 6 and 7 carry write permission.
+  if [[ $authorization_permissions =~ [2367][0-7]$ || $authorization_permissions =~ [2367]$ ||
+        $(cat "$authorization") != "sha256:$digest" ]]; then
+    echo 'RELEASE_AUTHORIZATION_REQUIRED'
+    exit 1
+  fi
 fi
 # Limit the authenticated upload before considering any live-service changes (1 GiB compressed).
 timeout 600 head -c 1073741825 > "$incoming"
