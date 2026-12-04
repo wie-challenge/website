@@ -2,8 +2,10 @@
 """Run the packaged native release against a disposable PostgreSQL, never the VPS."""
 
 import importlib.util
+import hashlib
 import json
 import os
+import re
 import secrets
 import signal
 import socket
@@ -27,6 +29,10 @@ def request(url):
 
 
 archive = Path(sys.argv[1]).resolve()
+expected_digest = archive.with_name("release.sha256").read_text().strip()
+with archive.open("rb") as stream:
+    if hashlib.file_digest(stream, "sha256").hexdigest() != expected_digest:
+        raise RuntimeError("Packaged release checksum mismatch")
 spec = importlib.util.spec_from_file_location(
     "nasj_extract", Path(__file__).with_name("extract-release.py")
 )
@@ -34,6 +40,9 @@ extractor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(extractor)
 with tarfile.open(archive) as bundle:
     info = json.load(bundle.extractfile(".release.json"))
+protocol = info.get("worker_protocol")
+if not isinstance(protocol, str) or not re.fullmatch(r"nasj-app-worker-v[1-9][0-9]*", protocol):
+    raise RuntimeError("Packaged release has an invalid worker protocol")
 if info["node"] != run(["node", "--version"]).stdout.strip():
     raise RuntimeError("Smoke runtime Node version differs from the packaged release")
 # A CI runner has dedicated ports. Refuse to disturb an existing local development process.
@@ -47,6 +56,8 @@ with tempfile.TemporaryDirectory(prefix="nasj-release-smoke-") as scratch:
     root = Path(scratch)
     release = root / "release"
     extractor.extract(archive, release, info["sha"])
+    if run(["node", "apps/api/dist/jobs/main.js", "--protocol"], cwd=release).stdout.strip() != protocol:
+        raise RuntimeError("Packaged worker protocol disagrees with the release manifest")
     (release / "apps/web/.next/cache").mkdir(mode=0o700)
     log = (root / "processes.log").open("w+")
     try:
