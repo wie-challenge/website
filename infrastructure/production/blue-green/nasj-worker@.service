@@ -8,7 +8,6 @@ User=nasj
 Group=nasj
 StateDirectory=nasj-bluegreen-worker
 StateDirectoryMode=0700
-EnvironmentFile=/etc/nasj/bluegreen/runtime.env
 EnvironmentFile=/etc/nasj/deploy.conf
 EnvironmentFile=/run/nasj-bluegreen/worker-%i.env
 ExecStart=/usr/bin/flock -n /var/lib/nasj-bluegreen-worker/worker.lock /usr/local/libexec/nasj-bluegreen-worker

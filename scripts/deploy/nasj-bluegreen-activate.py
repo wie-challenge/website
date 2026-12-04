@@ -129,6 +129,8 @@ def activate(old, candidate, sha, digest, lock_fd, config, *, run_cmd=run, allow
         env = f"RUNTIME_ENV={config['runtime_env']}\nRELEASE_PATH={candidate}\n"
         if kind != "worker":
             env += f"{kind.upper()}_PORT={ports[kind]}\n"
+        if kind == "web":
+            env += f"API_INTERNAL_URL=http://127.0.0.1:{ports['api']}\n"
         atomic(envdir / f"{kind}-{slot}.env", env.encode())
     switched = False; worker_old=config.get("legacy_worker_unit","nasj-worker.service"); worker_new=f"nasj-worker@{slot}.service"
     worker_owner=active_worker(run_cmd,worker_old)

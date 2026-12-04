@@ -117,7 +117,7 @@ def read_pending(path: Path, owner_uid: int) -> tuple[str, str, dict[str, str]]:
         raise RecoveryError("pending D5 transaction has an unknown strategy; operator recovery required")
     if not SHA.fullmatch(fields.get("sha", "")) or not re.fullmatch(r"sha256:[0-9a-f]{64}", fields.get("digest", "")):
         raise RecoveryError("invalid D5 pending release identity")
-    if phase not in BLUE_GREEN_PHASES | MIGRATION_PHASES:
+    if phase not in BLUE_GREEN_PHASES | MIGRATION_PHASES | LIFECYCLE_PHASES:
         raise RecoveryError("unknown persisted activation phase; failing closed")
     if fields.get("migration") not in {"unchanged", "approved_expand_contract"}:
         raise RecoveryError("D5 migration state is absent or unresolved; failing closed")
@@ -984,6 +984,8 @@ def recover_active_slot(config: dict, cmd, owner_uid: int) -> str:
         fields = [f"RUNTIME_ENV={runtime_env}", f"RELEASE_PATH={release}"]
         if kind != "worker":
             fields.append(f"{kind.upper()}_PORT={ports[kind]}")
+        if kind == "web":
+            fields.append(f"API_INTERNAL_URL=http://127.0.0.1:{ports['api']}")
         atomic_write(env_dir / f"{kind}-{slot}.env", ("\n".join(fields) + "\n").encode())
 
     def active(unit: str) -> bool:
@@ -1036,6 +1038,272 @@ def recover_active_slot(config: dict, cmd, owner_uid: int) -> str:
     return f"ACTIVE_BLUE_GREEN_SLOT_RECOVERED slot={slot} sha={sha}"
 
 
+LIFECYCLE_PHASES = {"lifecycle_preparing", "lifecycle_starting", "lifecycle_routing",
+                    "lifecycle_worker", "lifecycle_retiring", "lifecycle_committing"}
+
+
+def lifecycle_release(config, owner_uid):
+    state = Path(config["d5_state_dir"])
+    root = Path(config["release_root"])
+    secure_directory(root, owner_uid)
+    for name in ("current", "previous"):
+        secure_file(state / name, owner_uid)
+    sha, digest = (state / "current").read_text().split()
+    if not SHA.fullmatch(sha) or not DIGEST.fullmatch(digest):
+        raise RecoveryError("invalid current lifecycle release identity")
+    release = root / sha
+    previous = Path((state / "previous").read_text().strip())
+    for candidate in (release, previous):
+        if candidate.parent != root or not SHA.fullmatch(candidate.name):
+            raise RecoveryError("invalid lifecycle release path")
+        secure_directory(candidate, owner_uid)
+        secure_file(candidate / ".release.json", owner_uid, 0o022)
+        secure_file(candidate / ".artifact-sha256", owner_uid, 0o022)
+        manifest = json.loads((candidate / ".release.json").read_text())
+        recorded = (candidate / ".artifact-sha256").read_text().strip()
+        if (manifest.get("sha") != candidate.name or not DIGEST.fullmatch(recorded) or
+                (candidate == release and not manifest.get("worker_protocol"))):
+            raise RecoveryError("lifecycle release manifest or digest is invalid")
+        if candidate == release and recorded != digest:
+            raise RecoveryError("installed release digest disagrees with D5 current")
+    link = Path(config.get("current_link", "/srv/nasj"))
+    if not link.is_symlink() or link.resolve() != release:
+        raise RecoveryError("current release pointers disagree")
+    receipts = (Path(config["claims_dir"]) / sha / "digest",
+                Path(config["authorization_dir"]) / sha)
+    for receipt in receipts:
+        if receipt.exists():
+            secure_directory(receipt.parent, owner_uid)
+            secure_file(receipt, owner_uid, 0o022)
+            if receipt.read_text().strip() == f"sha256:{digest}":
+                return release, digest
+    raise RecoveryError("current release has no matching D5 authorization")
+
+
+def lifecycle_units(slot):
+    suffix = "" if slot == "native" else f"@{slot}"
+    return tuple(f"nasj-{kind}{suffix}.service" for kind in ("api", "web", "worker"))
+
+
+def lifecycle_route(config, slot):
+    return Path(config["routes_dir"]) / f"routes.{slot}.conf"
+
+
+def lifecycle_ports(config, slot):
+    return {"api": 3001, "web": 3000} if slot == "native" else config["ports"][slot]
+
+
+def lifecycle_probe(config, slot, cmd):
+    ports = lifecycle_ports(config, slot)
+    api = cmd(["curl", "-fsS", "--max-time", "2",
+               f"http://127.0.0.1:{ports['api']}/api/health/ready"], False)
+    web = cmd(["curl", "-fsS", "--max-time", "2", "-o", "/dev/null",
+               f"http://127.0.0.1:{ports['web']}/"], False)
+    return api.returncode == web.returncode == 0 and bool(
+        re.search(r'"status"\s*:\s*"ready"', api.stdout)
+    )
+
+
+def lifecycle_start(config, release, slot, owner_uid, cmd):
+    if slot != "native":
+        env_dir = Path(config["slot_env_dir"])
+        env_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        secure_directory(env_dir, owner_uid, 0o077)
+        runtime = read_deploy_conf(config, owner_uid)["RUNTIME_ENV"]
+        ports = lifecycle_ports(config, slot)
+        for kind in ("api", "web", "worker"):
+            fields = f"RUNTIME_ENV={runtime}\nRELEASE_PATH={release}\n"
+            if kind in ports:
+                fields += f"{kind.upper()}_PORT={ports[kind]}\n"
+            if kind == "web":
+                fields += f"API_INTERNAL_URL=http://127.0.0.1:{ports['api']}\n"
+            atomic_write(env_dir / f"{kind}-{slot}.env", fields.encode())
+    cmd(["systemctl", "start", *lifecycle_units(slot)[:2]])
+    deadline = time.monotonic() + int(config["ready_timeout"])
+    while time.monotonic() < deadline:
+        if lifecycle_probe(config, slot, cmd):
+            return
+        time.sleep(0.25)
+    raise RecoveryError(f"{slot} lifecycle private readiness failed")
+
+
+def lifecycle_switch(config, slot, owner_uid, cmd, nginx_running):
+    route = lifecycle_route(config, slot)
+    secure_directory(route.parent, owner_uid)
+    ports = lifecycle_ports(config, slot)
+    atomic_write(route, (f"upstream nasj_api {{ server 127.0.0.1:{ports['api']}; }}\n"
+                         f"upstream nasj_web {{ server 127.0.0.1:{ports['web']}; }}\n").encode(), 0o644)
+    active = Path(config["active_route"])
+    secure_directory(active.parent, owner_uid)
+    with tempfile.TemporaryDirectory(dir=active.parent) as work:
+        link = Path(work) / "active"
+        link.symlink_to(route)
+        os.replace(link, active)
+        fd = os.open(active.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    cmd([config["nginx_bin"], "-t", "-c", config["nginx_config"]])
+    if nginx_running:
+        unit = config["nginx_unit"]
+        if cmd(["systemctl", "start", unit], False).returncode:
+            result = cmd(["systemctl", "show", "--value", "--property=Result", unit])
+            if result.stdout.strip() != "start-limit-hit":
+                raise RecoveryError("Nginx failed to start with the validated lifecycle route")
+            # Consecutive cutover and recovery can exhaust the systemd burst.
+            # Retry once after a successful configuration validation.
+            cmd(["systemctl", "reset-failed", unit])
+            cmd(["systemctl", "start", unit])
+
+
+def lifecycle_strategy(config, slot, owner_uid):
+    path = Path(config.get("deployment_config", "/etc/nasj/deploy.conf"))
+    secure_file(path, owner_uid)
+    strategy = "native" if slot == "native" else "blue-green"
+    text = re.sub(r"(?m)^ACTIVATION_STRATEGY=.*\n?", "", path.read_text())
+    atomic_write(path, (text.rstrip("\n") + f"\nACTIVATION_STRATEGY={strategy}\n").encode())
+    adapter = Path(config.get("lifecycle_adapter_path", "/etc/nasj/bluegreen/adapter.json"))
+    secure_file(adapter, owner_uid)
+    settings = json.loads(adapter.read_text())
+    settings["p4_complete"] = slot != "native"
+    atomic_write(adapter, (json.dumps(settings, indent=2) + "\n").encode())
+
+
+def lifecycle_transition(config, release, digest, source, target, owner_uid, cmd, *, recover=False,
+                         nginx_running=True):
+    pending = Path(config["pending"])
+    state = pending.parent
+
+    def phase(name):
+        record = (f"{release}\n{release}\nstrategy=native\nphase=lifecycle_{name}\n"
+                  f"sha={release.name}\ndigest=sha256:{digest}\nmigration=unchanged\n"
+                  f"source_slot={source}\ntarget_slot={target}\n")
+        atomic_write(pending, record.encode())
+
+    def active(unit):
+        return cmd(["systemctl", "is-active", "--quiet", unit], False).returncode == 0
+
+    chosen = source if recover else target
+    units = lifecycle_units(chosen)
+    other_units = [lifecycle_units(slot) for slot in ("native", "blue", "green") if slot != chosen]
+    phase("starting")
+    lifecycle_start(config, release, chosen, owner_uid, cmd)
+    phase("routing")
+    if nginx_running:
+        # This is a bounded maintenance cutover. Stopping Nginx waits for the
+        # unit's configured graceful shutdown before the old service retires.
+        cmd(["systemctl", "stop", config["nginx_unit"]])
+    lifecycle_switch(config, chosen, owner_uid, cmd, nginx_running)
+    phase("worker")
+    cmd(["systemctl", "stop", *(group[2] for group in other_units)])
+    if any(active(group[2]) for group in other_units):
+        raise RecoveryError("previous worker is still active")
+    cmd(["systemctl", "start", units[2]])
+    phase("retiring")
+    cmd(["systemctl", "stop", *(unit for group in other_units for unit in group[:2])])
+    native = lifecycle_units("native")
+    cmd(["systemctl", "enable" if chosen == "native" else "disable", *native])
+    if not all(active(unit) for unit in units) or any(
+        active(unit) for group in other_units for unit in group
+    ):
+        raise RecoveryError("lifecycle service ownership is inconsistent")
+    if nginx_running:
+        url = read_deploy_conf(config, owner_uid)["PUBLIC_HEALTH_URL"]
+        probe = cmd(["curl", "-fsS", "--max-time", "5", url])
+        if not re.search(r'"status"\s*:\s*"ready"', probe.stdout):
+            raise RecoveryError("lifecycle public readiness failed")
+    if lifecycle_release(config, owner_uid) != (release, digest):
+        raise RecoveryError("release identity changed during lifecycle operation")
+    schema_script = release / "apps/api/scripts/deploy-check-schema.mjs"
+    if not schema_script.is_file() or not schema_script.stat().st_size or (
+        run_schema_check(config, release, owner_uid, cmd).splitlines()[-1:] != ["SCHEMA_READY"]
+    ):
+        raise RecoveryError("lifecycle requires a verified compatible schema")
+    phase("committing")
+    lifecycle_strategy(config, chosen, owner_uid)
+    unlink_pending_fsync(pending, state)
+    return f"{'LIFECYCLE_RESTORED' if recover else 'LIFECYCLE_COMMITTED'} slot={chosen} sha={release.name}"
+
+
+def lifecycle_command(config, lock_fd, operation, cmd=run):
+    held_lock(lock_fd)
+    owner_uid = int(config.get("owner_uid", 0))
+    state = Path(config["d5_state_dir"])
+    secure_directory(state, owner_uid)
+    pending = Path(config["pending"])
+    if pending != state / "pending":
+        raise RecoveryError("invalid authoritative lifecycle pending path")
+    strategy = configured_activation_strategy(config, owner_uid)
+    if operation == "status":
+        return f"LIFECYCLE_STATUS strategy={strategy} pending={pending.exists()}"
+    for name in ("pending", "migration.pending", "recovery.pending", "pending.recovery"):
+        if os.path.lexists(state / name):
+            raise RecoveryError("D5 transaction already pending")
+    journal = Path(config["install_journal"])
+    if os.path.lexists(journal):
+        secure_directory(journal.parent, owner_uid)
+        secure_file(journal, owner_uid)
+        if json.loads(journal.read_text())["phase"] not in {"committed", "rolled_back"}:
+            raise RecoveryError("package installation remains pending")
+    release, digest = lifecycle_release(config, owner_uid)
+    if strategy == "native":
+        source, target = "native", "blue"
+    else:
+        route = Path(config["active_route"]).resolve()
+        source = next((slot for slot in ("blue", "green") if route == lifecycle_route(config, slot)), None)
+        if source is None:
+            raise RecoveryError("no committed active slot")
+        target = "native"
+    expected = {"adopt": "native", "fallback": "blue-green"}.get(operation)
+    if expected and expected != strategy:
+        raise RecoveryError("lifecycle command does not match the current strategy")
+    disk = os.statvfs(config["release_root"])
+    memory = re.search(r"(?m)^MemAvailable:\s+(\d+) kB$", Path("/proc/meminfo").read_text())
+    if disk.f_bavail * disk.f_frsize < 6147483648 or disk.f_favail < 60000 or (
+        not memory or int(memory[1]) < 1048576
+    ):
+        raise RecoveryError("insufficient capacity to overlap the lifecycle services")
+    nginx = cmd([config["nginx_bin"], "-T", "-c", config["nginx_config"]])
+    route = Path(config["active_route"])
+    if not route.is_symlink() or route.resolve() != lifecycle_route(config, source) or any(
+        directive not in nginx.stdout for directive in (
+            f"include {route};", "proxy_pass http://nasj_api;", "proxy_pass http://nasj_web;"
+        )
+    ):
+        raise RecoveryError("Nginx must already serve the source through the managed route include")
+    secure_file(route.resolve(), owner_uid, 0o022)
+    ports = lifecycle_ports(config, source)
+    expected_route = (f"upstream nasj_api {{ server 127.0.0.1:{ports['api']}; }}\n"
+                      f"upstream nasj_web {{ server 127.0.0.1:{ports['web']}; }}\n")
+    if route.resolve().read_text() != expected_route:
+        raise RecoveryError("source route does not match the private ports")
+    cmd(["systemctl", "is-enabled", "--quiet", "nasj-bluegreen-recover.service"])
+    for unit in (config["nginx_unit"], *lifecycle_units(source)):
+        cmd(["systemctl", "is-active", "--quiet", unit])
+    for slot in ("native", "blue", "green"):
+        if slot != source and any(cmd(["systemctl", "is-active", "--quiet", unit], False).returncode == 0
+                                  for unit in lifecycle_units(slot)):
+            raise RecoveryError("unexpected active application service")
+    for port in lifecycle_ports(config, target).values():
+        if cmd(["ss", "-H", "-lnt", f"sport = :{port}"]).stdout.strip():
+            raise RecoveryError("target lifecycle port is occupied")
+    if not lifecycle_probe(config, source, cmd):
+        raise RecoveryError("source lifecycle services are unhealthy")
+    public = cmd(["curl", "-fsS", "--max-time", "5",
+                  read_deploy_conf(config, owner_uid)["PUBLIC_HEALTH_URL"]])
+    if not re.search(r'"status"\s*:\s*"ready"', public.stdout):
+        raise RecoveryError("source public readiness failed")
+    schema_script = release / "apps/api/scripts/deploy-check-schema.mjs"
+    if not schema_script.is_file() or not schema_script.stat().st_size or (
+        run_schema_check(config, release, owner_uid, cmd).splitlines()[-1:] != ["SCHEMA_READY"]
+    ):
+        raise RecoveryError("lifecycle requires a verified compatible schema")
+    if operation == "preflight":
+        return f"LIFECYCLE_PREFLIGHT_READY source={source} target={target} sha={release.name}"
+    return lifecycle_transition(config, release, digest, source, target, owner_uid, cmd)
+
+
 def recovery(config: dict, lock_fd: int, cmd=run,
              migration_observation: str | None = None) -> str:
     held_lock(lock_fd)
@@ -1057,6 +1325,21 @@ def recovery(config: dict, lock_fd: int, cmd=run,
         return recover_active_slot(config, cmd, owner_uid)
 
     old_text, candidate_text, fields = read_pending(pending, owner_uid)
+    if fields["phase"] in LIFECYCLE_PHASES:
+        release, digest = lifecycle_release(config, owner_uid)
+        source, target = fields["source_slot"], fields["target_slot"]
+        if (source, target) not in {("native", "blue"), ("blue", "native"), ("green", "native")} or (
+            old_text != str(release) or candidate_text != str(release) or
+            fields["sha"] != release.name or fields["digest"] != f"sha256:{digest}"
+        ):
+            raise RecoveryError("lifecycle transaction does not match the committed release")
+        if migration_observation is not None:
+            raise RecoveryError("lifecycle recovery does not accept migration observations")
+        # At boot Nginx is ordered after this unit. An explicit recovery
+        # invocation can restart it if a maintenance cutover stopped it.
+        nginx_running = not config.get("lifecycle_startup", False)
+        return lifecycle_transition(config, release, digest, source, target, owner_uid, cmd,
+                                    recover=True, nginx_running=nginx_running)
     if fields.get("phase") in MIGRATION_PHASES:
         return resolve_migration_phase(config, pending, old_text, candidate_text, fields,
                                        owner_uid, migration_observation, cmd, lock_fd)
@@ -1406,6 +1689,8 @@ def main() -> None:
     parser.add_argument("--config", default="/etc/nasj/bluegreen/adapter.json")
     parser.add_argument("--lock", default="/var/lib/nasj-deploy/deploy.lock")
     parser.add_argument("--migration-observation", choices=MIGRATION_OBSERVATIONS)
+    parser.add_argument("--lifecycle", choices=("status", "preflight", "adopt", "fallback"))
+    parser.add_argument("--startup", action="store_true")
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise RecoveryError("must run as root")
@@ -1421,7 +1706,12 @@ def main() -> None:
         st = os.fstat(fd)
         if st.st_uid != int(config.get("owner_uid", 0)) or stat.S_IMODE(st.st_mode) & 0o077:
             raise RecoveryError("D5 deployment lock ownership or permissions are unsafe")
-        print(recovery(config, fd, migration_observation=args.migration_observation))
+        config["lifecycle_adapter_path"] = str(config_path)
+        config["lifecycle_startup"] = args.startup
+        if args.lifecycle:
+            print(lifecycle_command(config, fd, args.lifecycle))
+        else:
+            print(recovery(config, fd, migration_observation=args.migration_observation))
     finally:
         os.close(fd)
 

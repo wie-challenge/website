@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 source = Path(__file__).with_name("nasj-bluegreen-recover.py")
 spec = importlib.util.spec_from_file_location("recover", source)
@@ -626,5 +627,30 @@ expect_error(config, lock, host, "INCOMPATIBLE_ROLLBACK_REJECTED")
 assert not any(c[:2] == ["systemctl", "start"] for c in host.calls)
 assert Path(config["active_route"]).resolve() == routes / "routes.green.conf"
 t.cleanup()
+
+# A lifecycle transaction must bind both paths and the digest to the
+# committed release. An unrecognized source/target pair cannot reach systemd.
+t, root, config, lock, releases, routes, state, _ = fixture()
+with t:
+    release = releases / ("a" * 40)
+    pending = state / "pending"
+    pending.write_text(
+        f"{release}\n{release}\nstrategy=native\nphase=lifecycle_worker\n"
+        f"sha={release.name}\ndigest=sha256:{'b' * 64}\nmigration=unchanged\n"
+        "source_slot=blue\ntarget_slot=native\n"
+    )
+    host = SimulatedHost()
+    with patch.object(recovery_module, "lifecycle_release", return_value=(release, "b" * 64)):
+        with patch.object(recovery_module, "lifecycle_transition", return_value="restored") as restore:
+            assert recovery_module.recovery(config, lock, host) == "restored"
+            assert restore.call_args.args[3:5] == ("blue", "native")
+            assert restore.call_args.kwargs["recover"]
+        original = pending.read_text()
+        for changed in (original.replace("source_slot=blue", "source_slot=green").replace(
+                "target_slot=native", "target_slot=blue"), original.replace("b" * 64, "d" * 64)):
+            pending.write_text(changed)
+            expect_error(config, lock, host, "does not match the committed release")
+            assert pending.read_text() == changed
+    os.close(lock)
 
 print("PASS D5 recovery mocked-service fault simulations: finalize/rollback, fail-closed states, D5 lock, install journal coordination, idempotent repeat; no guest reboot qualification")

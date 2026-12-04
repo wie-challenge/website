@@ -51,7 +51,28 @@ txroot=${root:-/}
 txjournal=$state/bluegreen-install/install-transaction.json
 # A prior interrupted file transaction is recovered only while holding D5's lock.
 if [[ -f $txjournal ]]; then python3 "$tx" recover --root "$txroot"; fi
+# D5 reads its effective strategy from deploy.conf. Preserve the installed
+# adapter configuration when that strategy is already operational.
+effective_strategy=$(python3 - "$etc/deploy.conf" "$expected_uid" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+if not path.exists() and not path.is_symlink():
+    print("native")
+    sys.exit(0)
+info = path.stat()
+if path.is_symlink() or not path.is_file() or info.st_uid != int(sys.argv[2]) or info.st_mode & 0o077:
+    sys.exit("Unsafe D5 deployment configuration")
+values = [line.partition("=")[2] for line in path.read_text().splitlines()
+          if line.startswith("ACTIVATION_STRATEGY=")]
+if len(values) > 1 or (values and values[0] not in {"native", "blue-green"}):
+    sys.exit("Invalid D5 activation strategy")
+print(values[0] if values else "native")
+PY
+)
 if [[ ${1:-} == --rollback ]]; then
+  [[ $effective_strategy == native ]] || { echo "Fall back to native before rolling package files back" >&2; exit 1; }
   [[ -f $txjournal ]] || { echo 'INSTALL_ROLLBACK_UNAVAILABLE' >&2; exit 1; }
   recovery_before=$(python3 - "$txjournal" <<'PY'
 import json,sys
@@ -67,7 +88,46 @@ PY
   exit 0
 fi
 [[ -L $(path /srv/nasj) && -d $(readlink -f "$(path /srv/nasj)") && -f $state/current && -f $state/previous ]] || { echo 'D5 release/rollback state incomplete' >&2; exit 1; }
-for port in 3100 3101 3102 3103; do ! ss -H -lnt "sport = :$port" | grep -q . || { echo "slot port $port is occupied" >&2; exit 1; }; done
+if [[ $effective_strategy == native ]]; then
+  for port in 3100 3101 3102 3103; do ! ss -H -lnt "sport = :$port" | grep -q . || { echo "slot port $port is occupied" >&2; exit 1; }; done
+elif [[ -z $root ]]; then
+  python3 - <<'PYTHON'
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+route = Path("/etc/nasj/blue-green/routes.active.conf")
+routes = route.parent / "routes"
+selected = next((slot for slot in ("blue", "green")
+                 if route.is_symlink() and route.resolve() == routes / f"routes.{slot}.conf"), None)
+if selected is None:
+    sys.exit("Unknown active route")
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+for slot, api, web in (("blue", 3101, 3100), ("green", 3103, 3102)):
+    for kind, port in (("api", api), ("web", web)):
+        listeners = output("ss", "-H", "-lntp", f"sport = :{port}").splitlines()
+        if slot != selected:
+            if listeners:
+                sys.exit(f"Inactive slot port {port} is occupied")
+            continue
+        unit = f"nasj-{kind}@{slot}.service"
+        group = output("systemctl", "show", "--value", "--property=ControlGroup", unit)
+        for listener in listeners:
+            pids = re.findall(r"pid=(\d+)", listener)
+            if "127.0.0.1:" + str(port) not in listener or not group or not pids or any(
+                not any(line.partition("::")[2] == group
+                        for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines())
+                for pid in pids
+            ):
+                sys.exit(f"Unexpected listener on active slot port {port}")
+        if not listeners:
+            sys.exit(f"Active slot port {port} has no listener")
+PYTHON
+fi
 read -r free _ < <(df -Pk "$releases" | awk 'NR==2{print $4, $2}'); (( free > 5242880 )) || { echo 'insufficient release storage' >&2; exit 1; }
 inodes=$(df -Pi "$releases" | awk 'NR==2{print $4}'); (( inodes > 10000 )) || { echo 'insufficient release inodes' >&2; exit 1; }
 # Build the complete target-to-source tree before changing any installed package file.
@@ -78,7 +138,10 @@ map_file usr/local/sbin/nasj-deploy "$repo_root/scripts/deploy/deploy.sh"; chmod
 map_file usr/local/libexec/nasj-bluegreen-recovery-guard "$source_root/recovery-guard.sh"; chmod 0755 "$stage/usr/local/libexec/nasj-bluegreen-recovery-guard"
 map_file usr/local/libexec/nasj-bluegreen-recover.py "$repo_root/scripts/deploy/nasj-bluegreen-recover.py"; chmod 0755 "$stage/usr/local/libexec/nasj-bluegreen-recover.py"
 map_file usr/local/libexec/nasj-package-transaction.py "$source_root/package-transaction.py"; chmod 0755 "$stage/usr/local/libexec/nasj-package-transaction.py"
-map_file etc/nasj/bluegreen/adapter.json "$source_root/adapter.json"; chmod 0600 "$stage/etc/nasj/bluegreen/adapter.json"
+if [[ $effective_strategy == native ]]; then
+  map_file etc/nasj/bluegreen/adapter.json "$source_root/adapter.json"
+  chmod 0600 "$stage/etc/nasj/bluegreen/adapter.json"
+fi
 map_file etc/nasj/bluegreen/nginx-blue-green.conf.example "$source_root/nginx-blue-green.conf"
 for f in nasj-api@.service nasj-web@.service nasj-worker@.service nasj-bluegreen-recover.service; do map_file "etc/systemd/system/$f" "$source_root/$f"; done
 for f in nasj-bluegreen-api nasj-bluegreen-web nasj-bluegreen-worker; do map_file "usr/local/libexec/$f" "$source_root/$f"; chmod 0755 "$stage/usr/local/libexec/$f"; done
@@ -118,17 +181,23 @@ if [[ ${NASJ_INSTALL_FAIL_VALIDATE:-} == true ]]; then
   python3 "$tx" rollback --root "$txroot"
   echo 'POST_INSTALL_VALIDATION_FAILED' >&2; exit 1
 fi
-python3 - "$txroot" <<'PY'
+python3 - "$txroot" "$effective_strategy" "$expected_uid" <<'PY'
 import json,sys
 from pathlib import Path
-r=Path(sys.argv[1]); c=json.loads((r/'etc/nasj/bluegreen/adapter.json').read_text())
-assert c['p4_complete'] is False
-assert (r/'etc/nasj/activation-strategy').read_text().strip()=='native'
+r=Path(sys.argv[1])
+adapter=r/'etc/nasj/bluegreen/adapter.json'
+assert adapter.is_file() and not adapter.is_symlink()
+info=adapter.stat()
+assert info.st_uid == int(sys.argv[3]) and not info.st_mode & 0o077
+c=json.loads(adapter.read_text())
+assert c['p4_complete'] is (sys.argv[2] == 'blue-green')
+if sys.argv[2] == 'native':
+    assert (r/'etc/nasj/activation-strategy').read_text().strip()=='native'
 assert (r/'usr/local/libexec/nasj-bluegreen-activate').stat().st_mode & 0o111
 assert (r/'usr/local/sbin/nasj-deploy').stat().st_mode & 0o111
 PY
 if [[ -z $root ]]; then nginx -t; systemd-analyze verify "$(path /etc/systemd/system/nasj-api@.service)" "$(path /etc/systemd/system/nasj-web@.service)" "$(path /etc/systemd/system/nasj-worker@.service)" "$(path /etc/systemd/system/nasj-bluegreen-recover.service)"; systemctl daemon-reload; fi
 python3 "$tx" commit --root "$txroot"
 if [[ -z $root ]]; then systemctl enable nasj-bluegreen-recover.service; fi
-printf 'package installed; activation strategy remains native; no services/routes activated\n'
+printf 'package installed; activation strategy remains %s; no services/routes activated\n' "$effective_strategy"
 transaction_applied=false

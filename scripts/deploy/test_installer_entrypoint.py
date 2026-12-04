@@ -64,4 +64,25 @@ for inject in ({'NASJ_INSTALL_FAIL_AT':'2'},{'NASJ_INSTALL_FAIL_VALIDATE':'true'
 t,r,e=fixture(); crashed=run(r,e,extra={'NASJ_INSTALL_CRASH_AT':'1'});assert crashed.returncode==86
 j=r/'var/lib/nasj-deploy/bluegreen-install/install-transaction.json';assert json.loads(j.read_text())['phase']=='replacing'
 out=run(r,e);assert out.returncode==0,out.stderr;assert (r/'etc/nasj/activation-strategy').read_text().strip()=='native';t.cleanup()
-print('PASS integrated installer: install/repeat/upgrade, lock/pending guard, injected replace/validation failure, interrupted recovery, rollback/repeat, preservation, native/no-routing (simulated)')
+with_fixture, root, env = fixture()
+with with_fixture:
+    assert run(root, env).returncode == 0
+    conf = root / 'etc/nasj/deploy.conf'
+    conf.write_text('ACTIVATION_STRATEGY=blue-green\n')
+    conf.chmod(0o600)
+    adapter = root / 'etc/nasj/bluegreen/adapter.json'
+    config = json.loads(adapter.read_text())
+    config.update(p4_complete=True, ready_timeout=60)
+    adapter.write_text(json.dumps(config))
+    original = adapter.read_bytes()
+    route = root / 'etc/nginx/conf.d/nasj-route.conf'
+    route.write_text('# existing active route\n')
+    for injected_failure in ({}, {'NASJ_INSTALL_FAIL_VALIDATE': 'true'}):
+        result = run(root, env, extra=injected_failure)
+        assert (result.returncode != 0) == bool(injected_failure), result.stderr
+        assert adapter.read_bytes() == original
+        assert conf.read_text() == 'ACTIVATION_STRATEGY=blue-green\n'
+        assert route.read_text() == '# existing active route\n'
+        assert not (root / 'calls').exists()
+
+print('PASS integrated installer: native install/upgrade, blue-green upgrade preservation, recovery and rollback (simulated)')
