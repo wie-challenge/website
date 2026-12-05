@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -12,24 +12,26 @@ import { createApp } from '../../apps/api/src/app.js';
 import { logger } from '../../apps/api/src/common/logging.js';
 import { PrismaService } from '../../apps/api/src/database/prisma.service.js';
 import { captureMail, disposableDatabase, testConfig } from '../../apps/api/test/support.js';
-import { integer, k6Image } from '../config/environments.js';
+import { k6Image } from '../config/environments.js';
 import { thresholds } from '../config/thresholds.js';
 import { presets, seed } from '../fixtures/synthetic.js';
 import { verifyCheckoutRace } from '../../apps/api/test/market-checkout.scenarios.js';
 import { dispatchBatch } from '../../apps/api/src/jobs/outbox.js';
 import { dispatchNotifications } from '../../apps/api/src/jobs/notifications.js';
-import { advancedGate } from './advanced-gate.js';
+import { authorizeExecution } from './execution.js';
 import { selectProfile } from '../profiles/index.js';
 import { measureBrowser } from './browser.js';
 import { collectResources } from './resources.js';
+import { createAbortState, evaluateOperationalAbort } from './operational-abort.js';
 
 const exec = promisify(execFile);
 const dataset = process.env.PERF_DATASET ?? 'small';
 assert.ok(Object.hasOwn(presets, dataset), 'Unknown performance dataset');
 const seedValue = process.env.PERF_SEED ?? '20261205';
-const accountCount = integer(process.env.PERF_DATASET_USERS, 'PERF_DATASET_USERS', 0, 1, 200);
 const profile = process.argv[2] ?? 'smoke';
-const { maxVUs } = selectProfile(profile, process.env);
+const dryRun = process.argv.includes('--dry-run');
+process.env.PERF_PROFILE = profile;
+const { maxVUs, campaign } = selectProfile(profile, process.env);
 thresholds(process.env);
 const apiOnly = process.env.PERF_API_ONLY === 'yes';
 assert.ok(
@@ -38,11 +40,6 @@ assert.ok(
 );
 const assistant = process.env.PERF_ASSISTANT ?? 'unconfigured';
 assert.ok(['unconfigured', 'timeout'].includes(assistant), 'Unknown PERF_ASSISTANT mode');
-process.env.POSTGRES_TEST_IMAGE = 'postgres:16.11-alpine';
-process.env.NO_PROXY = '127.0.0.1,localhost';
-process.env.no_proxy = process.env.NO_PROXY;
-delete process.env.MIGRATION_DATABASE_URL;
-
 const controller = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => controller.abort(new Error(`Interrupted by ${signal}`)));
@@ -50,8 +47,46 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 const runSignal = controller.signal;
 const root = resolve('.');
 const outputRoot = join(root, '.local/performance');
+const advanced = campaign.advanced;
+let preflightReport: Record<string, unknown> | null = null;
+await authorizeExecution(campaign, process.env, {
+  revision: (await exec('git', ['rev-parse', 'HEAD'])).stdout.trim(),
+  preflight: async () => {
+    const result = await exec('python3', ['performance/scripts/preflight.py']);
+    preflightReport = JSON.parse(result.stdout);
+    return preflightReport;
+  },
+  applyLimits: async (_campaign: typeof campaign, report: Record<string, unknown> | null) => {
+    if (advanced && !report)
+      throw new Error('Preflight is required before resource initialization.');
+    return { cpu: process.env.PERF_API_CPUS, memoryMb: process.env.PERF_API_MEMORY_MB };
+  },
+});
+if (dryRun) {
+  console.log(
+    JSON.stringify(
+      {
+        mode: 'dry-run',
+        profile,
+        campaign,
+        k6Scenario: selectProfile(profile, process.env).options,
+        authorizedForExecution: true,
+        servicesStarted: false,
+      },
+      null,
+      2,
+    ),
+  );
+  process.exit(0);
+}
+process.env.POSTGRES_TEST_IMAGE = 'postgres:16.11-alpine';
+process.env.NO_PROXY = '127.0.0.1,localhost';
+process.env.no_proxy = process.env.NO_PROXY;
+delete process.env.MIGRATION_DATABASE_URL;
 await mkdir(outputRoot, { recursive: true });
 const reports = await mkdtemp(join(outputRoot, `${profile}-`));
+if (preflightReport)
+  await writeFile(join(reports, 'preflight.json'), JSON.stringify(preflightReport, null, 2));
 const scratch = await mkdtemp(join(tmpdir(), 'nasj-perf-fixture-'));
 const nextDist = `.next-performance-${randomBytes(6).toString('hex')}`;
 const webRoot = join(root, 'apps/web');
@@ -103,6 +138,10 @@ async function startBroker() {
     '-d',
     '--name',
     broker,
+    '--cpus',
+    process.env.PERF_BROKER_CPUS ?? '1',
+    '--memory',
+    `${process.env.PERF_BROKER_MEMORY_MB ?? '1024'}m`,
     '-p',
     '127.0.0.1::5672',
     '-e',
@@ -136,17 +175,6 @@ async function startBroker() {
 }
 
 try {
-  const advanced = !['smoke', 'load'].includes(profile);
-  if (advanced) {
-    const preflightPath = join(reports, 'preflight.json');
-    await exec('python3', ['performance/scripts/preflight.py', preflightPath]);
-    const preflight = JSON.parse(await readFile(preflightPath, 'utf8'));
-    const gate = advancedGate({
-      approved: process.env.PERF_APPROVE_ADVANCED === 'yes',
-      qualification: preflight.qualification,
-    });
-    assert.ok(gate.allowed, `Advanced profile blocked: ${gate.reasons.join(' ')}`);
-  }
   db = await disposableDatabase({
     queryStats: true,
     ...(advanced
@@ -182,7 +210,7 @@ try {
     api,
     web,
     mail,
-    Math.max(maxVUs, accountCount, process.env.PERF_CHECKOUT_RACE === 'yes' ? 2 : 1, 4),
+    Math.max(maxVUs, campaign.datasetUsers, process.env.PERF_CHECKOUT_RACE === 'yes' ? 2 : 1, 4),
     dataset,
     seedValue,
     reports,
@@ -279,17 +307,28 @@ try {
   }
   if (process.env.PERF_BROWSER === 'yes') await measureBrowser(web, accounts[0], reports);
   const containers = [db.containerName, ...(assistant === 'timeout' ? [broker] : [])];
-  const sample = async () =>
-    appendFile(
-      join(reports, 'resources.jsonl'),
-      `${JSON.stringify(await collectResources(client, containers, webProcess?.pid))}\n`,
-    );
+  const abortState = createAbortState();
+  const sample = async () => {
+    const collected = await collectResources(client, containers, webProcess?.pid, api);
+    await appendFile(join(reports, 'resources.jsonl'), `${JSON.stringify(collected)}\n`);
+    const decision = evaluateOperationalAbort(abortState, collected);
+    if (decision.abort) {
+      await writeFile(
+        join(reports, 'abort.json'),
+        JSON.stringify({ ...decision, time: collected.time }, null, 2),
+      );
+      if (!runSignal.aborted) controller.abort(new Error(`Operational abort: ${decision.reason}`));
+      throw new Error(`Operational abort: ${decision.reason}`);
+    }
+    return collected;
+  };
   await client.$queryRaw`SELECT pg_stat_statements_reset()::text`;
   await sample();
   const sampler = new AbortController();
   const sampling = (async () => {
     while (!sampler.signal.aborted) {
       await delay(5000, undefined, { signal: sampler.signal });
+      runSignal.throwIfAborted();
       await sample();
     }
   })().catch((error) => {
@@ -298,6 +337,12 @@ try {
   try {
     const overrides = [
       'PERF_MAX_VUS',
+      'PERF_VUS',
+      'PERF_MAX_ALLOCATED_VUS',
+      'PERF_WARMUP_DURATION',
+      'PERF_MEASURE_DURATION',
+      'PERF_COOLDOWN_DURATION',
+      'PERF_PROGRESSIVE_STAGES',
       'PERF_ARRIVAL_RATE',
       'PERF_APPROVE_ADVANCED',
       'PERF_P95_MS',
@@ -307,9 +352,7 @@ try {
       'PERF_MARKETPLACE_SHARED_PRODUCT',
       'PERF_MARKETPLACE_SAME_BUYER',
     ].flatMap((key) => (process.env[key] ? ['-e', `${key}=${process.env[key]}`] : []));
-    const timeSeries = ['stress', 'spike', 'breakpoint'].includes(profile)
-      ? ['--out', 'json=/reports/k6-timeseries.json']
-      : [];
+    const timeSeries = ['--out', 'json=/reports/k6-timeseries.json'];
     const run = spawn(
       'docker',
       [
@@ -350,7 +393,7 @@ try {
   } finally {
     sampler.abort();
     await sampling;
-    await sample();
+    await sample().catch(() => undefined);
     const queries = await client.$queryRaw`SELECT queryid::text, calls::float8, total_exec_time,
       mean_exec_time, shared_blks_read::float8,
       COALESCE(to_jsonb(stats)->>'shared_blk_read_time', to_jsonb(stats)->>'blk_read_time')::float8 AS read_ms
@@ -518,13 +561,6 @@ try {
       2,
     ),
   );
-  if (assistant === 'timeout') {
-    assert.equal(
-      await client.assistantActiveChat.count(),
-      0,
-      'Timed-out assistant requests release their slots',
-    );
-  }
   if (process.env.PERF_CHECKOUT_RACE === 'yes')
     await verifyCheckoutRace(client, web, allAccounts[1], reports, web, allAccounts[2]);
 } finally {

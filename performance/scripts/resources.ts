@@ -6,8 +6,34 @@ import type { PrismaService } from '../../apps/api/src/database/prisma.service.j
 
 const exec = promisify(execFile);
 
-export async function collectResources(db: PrismaService, containers: string[], webPid?: number) {
-  const [containersSnapshot, restarts, database, network, disk, web] = await Promise.allSettled([
+function procCounters(text: string, keys: string[]) {
+  return Object.fromEntries(
+    text.split('\n').flatMap((line) => {
+      const [key, value] = line.split(/\s+/, 2);
+      return keys.includes(key) && Number.isFinite(Number(value)) ? [[key, Number(value)]] : [];
+    }),
+  );
+}
+
+export async function collectResources(
+  db: PrismaService,
+  containers: string[],
+  webPid?: number,
+  apiOrigin?: string,
+) {
+  const [
+    containersSnapshot,
+    restarts,
+    database,
+    network,
+    disk,
+    web,
+    vmstat,
+    meminfo,
+    memoryEvents,
+    outboxPending,
+    readiness,
+  ] = await Promise.allSettled([
     exec(
       'docker',
       ['--context', 'default', 'stats', '--no-stream', '--format', '{{json .}}', ...containers],
@@ -15,7 +41,14 @@ export async function collectResources(db: PrismaService, containers: string[], 
     ),
     exec(
       'docker',
-      ['--context', 'default', 'inspect', '--format', '{{.Name}} {{.RestartCount}}', ...containers],
+      [
+        '--context',
+        'default',
+        'inspect',
+        '--format',
+        '{{.Name}} {{.RestartCount}} {{.State.OOMKilled}}',
+        ...containers,
+      ],
       { timeout: 5000 },
     ),
     db.$queryRaw`SELECT numbackends, current_setting('max_connections')::int AS max_connections,
@@ -32,6 +65,18 @@ export async function collectResources(db: PrismaService, containers: string[], 
     readFile('/proc/net/dev', 'utf8'),
     readFile('/proc/diskstats', 'utf8'),
     webPid ? exec('ps', ['-p', String(webPid), '-o', 'pcpu=,rss='], { timeout: 3000 }) : null,
+    readFile('/proc/vmstat', 'utf8'),
+    readFile('/proc/meminfo', 'utf8'),
+    readFile('/sys/fs/cgroup/memory.events', 'utf8'),
+    db.outboxEvent.count({ where: { status: 'PENDING' } }),
+    apiOrigin
+      ? fetch(`${apiOrigin}/api/health/ready`, { signal: AbortSignal.timeout(2000) })
+          .then(async (res) => ({
+            ok: res.ok && (await res.json()).status === 'ready',
+            status: res.status,
+          }))
+          .catch((error: unknown) => ({ ok: false, status: null, error: String(error) }))
+      : null,
   ]);
   function result<T>(sample: PromiseSettledResult<T>) {
     return sample.status === 'fulfilled' ? sample.value : null;
@@ -40,13 +85,31 @@ export async function collectResources(db: PrismaService, containers: string[], 
   const databaseSample = result(database);
   const connectionStats = Array.isArray(databaseSample) ? databaseSample[0] : null;
   const activeQueries = connectionStats?.active_queries;
+  const containerStates =
+    result(restarts)
+      ?.stdout.trim()
+      .split('\n')
+      .map((line) => {
+        const [name, restartCount, oomKilled] = line.split(/\s+/);
+        return { name, restartCount: Number(restartCount), oomKilled: oomKilled === 'true' };
+      }) ?? [];
+  const containerRestarts = containerStates.map(({ restartCount }) => restartCount);
+  const events = procCounters(result(memoryEvents) ?? '', ['oom', 'oom_kill', 'oom_group_kill']);
+  const vm = procCounters(result(vmstat) ?? '', ['pswpin', 'pswpout']);
+  const memoryInfo = procCounters(result(meminfo) ?? '', ['MemAvailable:']);
+  const availableMemory = Number.isFinite(memoryInfo['MemAvailable:'])
+    ? memoryInfo['MemAvailable:'] * 1024
+    : null;
   return {
     time: new Date().toISOString(),
     host: {
       cpus: cpus().map(({ times }) => times),
       load: loadavg(),
       totalMemory: totalmem(),
-      freeMemory: freemem(),
+      freeMemory: availableMemory ?? freemem(),
+      swapPagesIn: vm.pswpin ?? null,
+      swapPagesOut: vm.pswpout ?? null,
+      oomKills: events.oom_kill ?? null,
       network: result(network),
       disk: result(disk),
     },
@@ -59,6 +122,12 @@ export async function collectResources(db: PrismaService, containers: string[], 
         .filter(Boolean)
         .map((line) => JSON.parse(line)) ?? null,
     restarts: result(restarts)?.stdout.trim().split('\n') ?? null,
+    restartCountTotal: containerRestarts.reduce((sum, value) => sum + value, 0),
+    oomKilledContainers: containerStates
+      .filter(({ oomKilled }) => oomKilled)
+      .map(({ name }) => name),
+    outboxPending: result(outboxPending),
+    readiness: result(readiness),
     database: databaseSample,
     databaseConnectionUtilization:
       connectionStats?.max_connections > 0
