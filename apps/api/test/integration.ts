@@ -1,3 +1,4 @@
+import { verifyCheckoutRace } from './market-checkout.scenarios.js';
 import { runClosureMigrationScenarios } from './closure-migration.scenarios.js';
 import { runDhmadPaymentScenarios } from './dhmad-payments.scenarios.js';
 import { runFinanceClosureScenarios } from './finance-closure.scenarios.js';
@@ -684,6 +685,26 @@ try {
     await runMfaScenarios({ db, config, client, register, mutate, check, mail });
     await runE16Scenarios({ db, register, mutate, check, config });
     await runSecurityScenarios({ databaseUrl: database.url, smtpPort: mail.port, check });
+    await check(
+      'marketplace checkout serializes cart consumption and replays persisted outcomes',
+      async () => {
+        const email = 'market-checkout@example.com';
+        await register(email, 'Marketplace Checkout Buyer');
+        const otherEmail = 'checkout-other@example.com';
+        await register(otherEmail, 'Other Marketplace Buyer');
+        await verifyCheckoutRace(
+          db,
+          origin,
+          { email, password },
+          undefined,
+          config.PUBLIC_APP_URL,
+          {
+            email: otherEmail,
+            password,
+          },
+        );
+      },
+    );
     await runCommerceScenarios({ db, register, check, config });
     await runFinanceClosureScenarios({ db, register, check });
     await runFinancialPlanScenarios({ db, register, check });
