@@ -522,25 +522,30 @@ export class MarketService {
   async updateProduct(actor: Actor, id: string, input: MarketProductCreate) {
     const context = await this.require(actor, 'ASSOCIATION_COORDINATOR');
     const associationId = this.associationOrg(context);
-    const product = await this.db.marketProduct.findFirst({ where: { id, associationId } });
-    if (!product) fail(404, 'NOT_FOUND', 'Product not found.');
     await this.checkImage(associationId, input.imageFileId);
     const { createdById: _createdBy, ...data } = this.productData(associationId, actor, input);
-    const row = await this.db.marketProduct.update({
-      where: { id },
-      data: {
-        ...data,
-        ...(input.imageFileId ? { imageFileId: input.imageFileId, imageUrl: null } : {}),
-        ...(input.imageUrl ? { imageFileId: null } : {}),
-        ...(!input.imageFileId && !input.imageUrl
-          ? { imageFileId: product.imageFileId, imageUrl: product.imageUrl }
-          : {}),
-        status: 'PENDING_REVIEW',
-        reviewNote: null,
-        reviewedById: null,
-        reviewedAt: null,
-      },
-      include: productInclude,
+    const row = await this.db.$transaction(async (tx) => {
+      const product = await tx.marketProduct.findFirst({ where: { id, associationId } });
+      if (!product) fail(404, 'NOT_FOUND', 'Product not found.');
+      await tx.$queryRaw`SELECT id FROM "MarketProduct" WHERE id = ${id} FOR UPDATE`;
+      const updated = await tx.marketProduct.update({
+        where: { id },
+        data: {
+          ...data,
+          ...(input.imageFileId ? { imageFileId: input.imageFileId, imageUrl: null } : {}),
+          ...(input.imageUrl ? { imageFileId: null } : {}),
+          ...(!input.imageFileId && !input.imageUrl
+            ? { imageFileId: product.imageFileId, imageUrl: product.imageUrl }
+            : {}),
+          status: 'PENDING_REVIEW',
+          reviewNote: null,
+          reviewedById: null,
+          reviewedAt: null,
+        },
+        include: productInclude,
+      });
+      await tx.marketCartItem.deleteMany({ where: { productId: id } });
+      return updated;
     });
     await this.notify(
       'finance',
@@ -559,12 +564,14 @@ export class MarketService {
   async archiveProduct(actor: Actor, id: string) {
     const context = await this.require(actor, 'ASSOCIATION_COORDINATOR');
     const associationId = this.associationOrg(context);
-    const moved = await this.db.marketProduct.updateMany({
-      where: { id, associationId },
-      data: { status: 'ARCHIVED' },
+    await this.db.$transaction(async (tx) => {
+      const moved = await tx.marketProduct.updateMany({
+        where: { id, associationId },
+        data: { status: 'ARCHIVED' },
+      });
+      if (moved.count !== 1) fail(404, 'NOT_FOUND', 'Product not found.');
+      await tx.marketCartItem.deleteMany({ where: { productId: id } });
     });
-    if (moved.count !== 1) fail(404, 'NOT_FOUND', 'Product not found.');
-    await this.db.marketCartItem.deleteMany({ where: { productId: id } });
     return { archived: true };
   }
   async importProducts(actor: Actor, input: MarketProductImport) {
@@ -596,15 +603,21 @@ export class MarketService {
     await this.require(actor, 'NASJ_FINANCE');
     const product = await this.db.marketProduct.findUnique({ where: { id } });
     if (!product) fail(404, 'NOT_FOUND', 'Product not found.');
-    const row = await this.db.marketProduct.update({
-      where: { id },
-      data: {
-        status: input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
-        reviewNote: input.note || null,
-        reviewedById: actor.id,
-        reviewedAt: new Date(),
-      },
-      include: productInclude,
+    const row = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "MarketProduct" WHERE id = ${id} FOR UPDATE`;
+      const updated = await tx.marketProduct.update({
+        where: { id },
+        data: {
+          status: input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+          reviewNote: input.note || null,
+          reviewedById: actor.id,
+          reviewedAt: new Date(),
+        },
+        include: productInclude,
+      });
+      if (input.decision !== 'APPROVE')
+        await tx.marketCartItem.deleteMany({ where: { productId: id } });
+      return updated;
     });
     await audit(this.db, actor, {
       action: `market.product.${input.decision.toLowerCase()}`,
