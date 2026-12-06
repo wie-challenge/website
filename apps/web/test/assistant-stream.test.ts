@@ -67,6 +67,17 @@ test('reports tool progress before the first text', async () => {
   assert.deepEqual(tools, ['get_order']);
   assert.equal(text, delta.text);
 });
+test('reports reading an attached file, and refuses a reading status that names a tool', async () => {
+  const seen: string[] = [];
+  const reading = { version: 1, requestId, seq: 0, type: 'status', stage: 'reading' };
+  await readAssistantStream(
+    stream([reading, { ...delta, seq: 1 }, { ...done, seq: 2 }]),
+    () => {},
+    (activity) => seen.push(activity),
+  );
+  assert.deepEqual(seen, ['reading']);
+  await assert.rejects(readAssistantStream(stream([{ ...reading, tool: 'get_order' }]), () => {}));
+});
 test('a failure after tool progress but before any text falls back to the guide', async () => {
   const failed = { version: 1, requestId, seq: 1, type: 'error', code: 'ASSISTANT_UNAVAILABLE' };
   await assert.rejects(

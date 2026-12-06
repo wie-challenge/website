@@ -225,8 +225,16 @@ Milestone 1 connects the existing widget to an authenticated RabbitMQ/Python str
 Set server-only `ASSISTANT_AMQP_URL` to your private broker URL; omit it to leave chat unavailable.
 `ASSISTANT_TIMEOUT_MS` defaults to 60000 (1000–60000). The existing database rate limiter remains
 in use. `NASOUJ_BROKER_PASSWORD` configures the opt-in `docker-compose.assistant.yml` broker.
-Fake and explicitly configured local Ollama providers are supported. RAG and live-data tools
-are deferred. See [setup, contracts, tests and limits](docs/03-engineering/nasouj-assistant.md).
+Fake, local Ollama and NVIDIA-hosted providers are supported.
+
+Read tools and attached files need two server-only settings:
+
+- `ASSISTANT_TOOLS_ENABLED=true` (default false);
+- `ASSISTANT_TOOL_TOKEN_SECRET`: at least 48 characters, different from `BETTER_AUTH_SECRET`.
+
+The worker also needs `NASJ_CHAT_TOOLS_URL` pointing at the API's `/internal/mcp`. Never expose
+`/internal/*` publicly. Uploaded files live in the `AssistantUpload` table for 24 hours. See
+[setup, contracts, tests and limits](docs/03-engineering/nasouj-assistant.md).
 
 ### Production CI/CD
 

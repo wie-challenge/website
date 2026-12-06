@@ -9,6 +9,7 @@ import { logger } from '../../common/logging.js';
 import { AccessService } from '../foundation/access.service.js';
 import { openAssistantTransport } from './assistant.transport.js';
 import { toolsFor } from './assistant-tools.js';
+import { AssistantUploadService } from './assistant-upload.service.js';
 import { mintToolToken } from './tool-token.js';
 
 @Injectable()
@@ -20,7 +21,17 @@ export class AssistantService {
     @Optional()
     @Inject('ASSISTANT_TRANSPORT')
     private readonly openTransport: typeof openAssistantTransport = openAssistantTransport,
+    @Optional()
+    @Inject(AssistantUploadService)
+    private readonly uploads?: AssistantUploadService,
   ) {}
+
+  private async attachments(actor: Actor, chat: AssistantChat) {
+    const ids = chat.attachments?.map((a) => a.id) ?? [];
+    if (!ids.length) return [];
+    if (!this.uploads) fail(503, 'ASSISTANT_FILES_OFF', 'Nasouj cannot read files right now.');
+    return this.uploads.resolve(actor, ids);
+  }
 
   async stream(actor: Actor, chat: AssistantChat, res: Response) {
     const broker = this.config.ASSISTANT_AMQP_URL;
@@ -28,6 +39,8 @@ export class AssistantService {
       fail(503, 'ASSISTANT_NOT_CONFIGURED', 'Live Nasouj replies are not configured.');
     if (this.active.has(actor.id) || this.active.size >= 20)
       fail(429, 'ASSISTANT_BUSY', 'Please wait before starting another conversation.');
+    // Checked before the stream starts, so the user sees why (expired file, someone else's id).
+    const attachments = await this.attachments(actor, chat);
     this.active.add(actor.id);
     const abort = new AbortController();
     let transport: Awaited<ReturnType<typeof openAssistantTransport>> | undefined;
@@ -91,6 +104,7 @@ export class AssistantService {
             sessionId: actor.sessionId,
             requestId,
             tools: toolsFor(context.personas),
+            files: attachments.map((a) => a.id),
           })
         : undefined;
       const request = assistantRequestSchema.parse({
@@ -100,6 +114,7 @@ export class AssistantService {
         personas: context.personas,
         chat,
         ...(toolToken ? { toolToken } : {}),
+        ...(attachments.length ? { attachments } : {}),
       });
       await Promise.race([
         finished,

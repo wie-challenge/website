@@ -106,6 +106,7 @@ model User {
   supportCases                     SupportCase[]               @relation("CaseSubject")
   assignedCases                    SupportCase[]               @relation("CaseAssignee")
   sessions                         Session[]
+  assistantUploads                 AssistantUpload[]
   accounts                         Account[]
 
   @@index([role, status])
@@ -3293,4 +3294,21 @@ model ReconciliationDiscrepancy {
 
   @@index([status, createdAt])
   @@index([obligationId])
+}
+
+// A file a user attached to a Nasouj chat (photo or PDF). Short-lived: deleted after
+// expiresAt (24 hours). Belongs to the user, not an organization, so guests can attach too.
+model AssistantUpload {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  filename  String
+  mime      String
+  bytes     Bytes
+  sha256    String
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
 }

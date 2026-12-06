@@ -90,7 +90,8 @@ concurrency coordination is deferred.
 HTTP disconnects/timeouts close the broker connection and delete its reply queue. The worker
 abandons delivery when the reply queue disappears; an in-progress provider may continue until
 its next output or bounded provider deadline. There is no immediate provider cancellation RPC.
-Timeouts, malformed output, empty output, tool-call output and truncated streams fail safely.
+Timeouts, malformed output, empty output, tool calls when no tools were offered and truncated
+streams fail safely.
 Provider generation is attempted once; expired and redelivered messages are discarded, preventing
 partial-answer replay. The robust Python connection reconnects to the broker; new HTTP requests
 make fresh bounded connections. Restart the worker after a startup connection failure.
@@ -126,18 +127,43 @@ For a terminal timeout, confirm the worker consumes the correct broker/vhost and
 Ollama with the exact installed model. No error falls back to a fabricated answer. A partial
 reply followed by an error is incomplete and is excluded from subsequent context.
 
-## Next milestone and limits
+## Read tools and attached files (December 2026)
 
-RAG, citations, knowledge approval/status/provenance, role-filtered documents, durable history,
-submitted feedback and live platform tools are **NOT BUILT** by this milestone. Suggestions in
-existing UI copy are entry points, not retrieved evidence. Local-model safety instructions
-cannot guarantee factual accuracy or injection resistance. No model has authority to read
-records, perform payments or grant permissions; no tools execute at all.
+**Tools.** With `ASSISTANT_TOOLS_ENABLED=true` and `ASSISTANT_TOOL_TOKEN_SECRET`, each chat
+request carries a tool token. The token is HS256, lasts 90 seconds, and is bound to the user,
+session and request. Its claims list the user's allowed tools and attached file ids. The worker
+(`NASJ_CHAT_TOOLS_URL`) calls `POST /internal/mcp` with it. On every call the website re-checks:
 
-Milestone 2 should curate approved NASJ documents, label implemented/planned/simulated facts,
-add a testable retrieval baseline with source provenance and permission filtering, and evaluate
-uncertainty across EN/FR/AR and Tunisian Arabic. Milestone 3 can then add one NestJS-authorized,
-read-only order-status tool with resource and organization isolation tests.
+- the session, account status and MFA;
+- the user's current personas: only tools allowed for those personas are offered.
+
+There are five read-only tools: `search_products`, `get_my_cart`, `list_my_orders`,
+`get_order` and `list_my_notifications`. They return small projections with no personal data.
+The worker makes at most 4 tool calls per answer; the website allows at most 10 internal calls
+per chat request. The widget shows a short label while a tool runs. No tool writes anything.
+
+**Attached files.** The widget's paperclip uploads one PNG, JPEG, WebP or PDF of up to 4 MB to
+`POST /api/v1/assistant/uploads`. It is stored in `AssistantUpload`, owned by the user, and
+deleted after 24 hours. When the chat references it, the website checks ownership and expiry,
+then lists its id in the token. The worker then:
+
+1. downloads it from `GET /internal/files/:id`;
+2. re-encodes images to JPEG at most 1536 px, which removes EXIF and GPS;
+3. for a PDF, takes the text layer of the first 5 pages, or renders 2 pages when it is a scan;
+4. asks a vision model for JSON: Super VL first, then Nano Omni (`NASJ_CHAT_VISION_*`);
+5. recomputes invoice line totals, subtotal, tax and total in code.
+
+The answering model gets an `<attached-file>` data block after the user's message, and is told
+to quote the NASJ arithmetic check rather than compute. A file that cannot be read is said
+plainly. Nothing is written to disk by the worker.
+
+## Limits
+
+Citations, durable history, submitted feedback, write actions (agent mode), voice and image
+generation are **NOT BUILT**. Models can misread a digit, and safety instructions cannot
+guarantee factual accuracy or injection resistance. File content and tool results are labelled
+as data, never instructions. No model can perform payments, change records or grant
+permissions.
 
 When no broker is configured, the workspace continues to offer its built-in
 guide and labels those replies. Guide replies are excluded from live chat

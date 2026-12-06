@@ -9,13 +9,14 @@ import { logger } from '../../common/logging.js';
 import { AccessService } from '../foundation/access.service.js';
 import { requireMfa } from '../foundation/mfa.js';
 import { MarketService } from '../market/market.service.js';
+import { AssistantUploadService } from './assistant-upload.service.js';
 import { runTool, toolDescriptions, toolInputs, toolsFor } from './assistant-tools.js';
 import { verifyToolToken, type ToolGrant } from './tool-token.js';
 
 // At most this many MCP requests (list + calls) per chat request, whatever the worker does.
 export const MAX_MCP_CALLS_PER_REQUEST = 10;
 
-type Caller = { actor: Actor; tools: AssistantToolName[]; requestId: string };
+type Caller = { actor: Actor; tools: AssistantToolName[]; files: string[]; requestId: string };
 
 @Injectable()
 export class AssistantMcpService implements OnModuleDestroy {
@@ -30,6 +31,7 @@ export class AssistantMcpService implements OnModuleDestroy {
     @Inject(PrismaService) private readonly db: PrismaService,
     @Inject(AccessService) private readonly access: AccessService,
     @Inject(MarketService) private readonly market: MarketService,
+    @Inject(AssistantUploadService) private readonly uploads: AssistantUploadService,
   ) {}
 
   async onModuleDestroy() {
@@ -101,7 +103,12 @@ export class AssistantMcpService implements OnModuleDestroy {
     }
     const { personas } = await this.access.context(actor);
     const allowed = new Set(toolsFor(personas));
-    return { actor, requestId: grant.requestId, tools: grant.tools.filter((t) => allowed.has(t)) };
+    return {
+      actor,
+      requestId: grant.requestId,
+      tools: grant.tools.filter((t) => allowed.has(t)),
+      files: grant.files,
+    };
   }
 
   private spend(grant: ToolGrant) {
@@ -111,6 +118,33 @@ export class AssistantMcpService implements OnModuleDestroy {
     entry.count += 1;
     this.used.set(grant.requestId, entry);
     return entry.count <= MAX_MCP_CALLS_PER_REQUEST;
+  }
+
+  /** A file attached to this chat message, for the worker to read. Same token as the tools. */
+  async download(req: ExpressRequest, res: ExpressResponse, id: string) {
+    const caller = await this.authorize(req.headers.authorization);
+    if (typeof caller === 'number') {
+      res.status(caller).json({ code: caller === 429 ? 'TOO_MANY_CALLS' : 'UNAUTHORIZED' });
+      return;
+    }
+    const file = caller.files.includes(id) ? await this.uploads.read(caller.actor.id, id) : null;
+    logger.info(
+      { requestId: caller.requestId, outcome: file ? 'ok' : 'NOT_FOUND' },
+      'Nasouj file read',
+    );
+    if (!file) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    res
+      .status(200)
+      .set({
+        'Content-Type': file.mime,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': 'attachment',
+      })
+      .send(Buffer.from(file.bytes));
   }
 
   async handle(req: ExpressRequest, res: ExpressResponse) {

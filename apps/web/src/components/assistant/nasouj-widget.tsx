@@ -1,8 +1,8 @@
 'use client';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Send, X } from 'lucide-react';
+import { FileText, Paperclip, Send, X } from 'lucide-react';
 import {
   nasoujCopy,
   nasoujReply,
@@ -10,8 +10,17 @@ import {
   type NasoujLocale,
   type NasoujRole,
 } from './nasouj-demo-replies';
-import type { AssistantChat, AssistantToolName } from '@nasj/contracts';
-import { streamAssistant } from '@/lib/assistant-stream';
+import {
+  assistantUploadMimes,
+  type AssistantChat,
+  type AssistantUploadView,
+} from '@nasj/contracts';
+import {
+  streamAssistant,
+  uploadAssistantFile,
+  type AssistantActivity,
+  type UploadProblem,
+} from '@/lib/assistant-stream';
 import { nasoujArt } from './nasouj-assets';
 
 type Message = {
@@ -20,6 +29,7 @@ type Message = {
   text: string;
   complete?: boolean;
   guide?: boolean;
+  file?: string;
 };
 
 const locales: { id: NasoujLocale; label: string; name: string }[] = [
@@ -37,14 +47,15 @@ const errorCopy: Record<NasoujLocale, string> = {
   fr: 'Nasouj ne peut pas terminer cette réponse. Réessayez ou contactez le support.',
   ar: 'تعذر على نسوج إكمال الرد. يرجى المحاولة مجددا أو التواصل مع الدعم.',
 };
-// Short label in the typing bubble while Nasouj reads the user's own data.
-const toolCopy: Record<NasoujLocale, Record<AssistantToolName, string>> = {
+// Short label in the typing bubble while Nasouj reads the user's own data or file.
+const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
   en: {
     search_products: 'Searching the catalog…',
     get_my_cart: 'Checking your cart…',
     list_my_orders: 'Checking your orders…',
     get_order: 'Checking this order…',
     list_my_notifications: 'Checking your notifications…',
+    reading: 'Reading your file…',
   },
   fr: {
     search_products: 'Recherche dans le catalogue…',
@@ -52,6 +63,7 @@ const toolCopy: Record<NasoujLocale, Record<AssistantToolName, string>> = {
     list_my_orders: 'Lecture de vos commandes…',
     get_order: 'Lecture de cette commande…',
     list_my_notifications: 'Lecture de vos notifications…',
+    reading: 'Lecture de votre fichier…',
   },
   ar: {
     search_products: 'نبحث في الكتالوغ…',
@@ -59,8 +71,47 @@ const toolCopy: Record<NasoujLocale, Record<AssistantToolName, string>> = {
     list_my_orders: 'نثبت في الطلبيات متاعك…',
     get_order: 'نثبت في الطلبية هاذي…',
     list_my_notifications: 'نثبت في الإشعارات متاعك…',
+    reading: 'نقرا في الملف متاعك…',
   },
 };
+const fileCopy = {
+  en: {
+    attach: 'Attach a photo or PDF',
+    remove: 'Remove file',
+    uploading: 'Uploading…',
+    ask: 'What is in this file?',
+    problems: {
+      FILE_TOO_LARGE: 'Choose a file no larger than 4 MB.',
+      FILE_TYPE_REJECTED: 'Attach a PNG, JPEG or WebP photo, or a PDF.',
+      UPLOAD_FAILED: 'This file could not be sent. Please try again.',
+    },
+  },
+  fr: {
+    attach: 'Joindre une photo ou un PDF',
+    remove: 'Retirer le fichier',
+    uploading: 'Envoi…',
+    ask: 'Que contient ce fichier ?',
+    problems: {
+      FILE_TOO_LARGE: 'Choisissez un fichier de 4 Mo maximum.',
+      FILE_TYPE_REJECTED: 'Joignez une photo PNG, JPEG ou WebP, ou un PDF.',
+      UPLOAD_FAILED: "Ce fichier n'a pas pu être envoyé. Réessayez.",
+    },
+  },
+  ar: {
+    attach: 'زيد تصويرة ولا PDF',
+    remove: 'نحّي الملف',
+    uploading: 'قاعد يتبعث…',
+    ask: 'شنوّة فما في الملف هذا؟',
+    problems: {
+      FILE_TOO_LARGE: 'اختار ملف ما يفوتش 4 ميغا.',
+      FILE_TYPE_REJECTED: 'زيد تصويرة PNG ولا JPEG ولا WebP، ولا ملف PDF.',
+      UPLOAD_FAILED: 'ما نجمناش نبعثو الملف. عاود جرّب.',
+    },
+  },
+} satisfies Record<
+  NasoujLocale,
+  { problems: Record<UploadProblem, string> } & Record<string, unknown>
+>;
 const feedbackCopy = {
   en: { note: 'Feedback stays in this session', helpful: 'Helpful', unhelpful: 'Unhelpful' },
   fr: { note: 'Avis conservé pour cette session', helpful: 'Utile', unhelpful: 'Inutile' },
@@ -76,7 +127,10 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [state, setState] = useState<'idle' | 'thinking' | 'answering'>('idle');
-  const [tool, setTool] = useState<AssistantToolName | null>(null);
+  const [tool, setTool] = useState<AssistantActivity | null>(null);
+  const [file, setFile] = useState<AssistantUploadView | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
   const active = useRef<AbortController | null>(null);
   const history = useRef<AssistantChat['messages']>([]);
@@ -112,14 +166,17 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
   function clear() {
     cancel();
     history.current = [];
+    setFile(null);
     setMessages([]);
     setFeedback({});
     setError('');
     input.current?.focus();
   }
   async function ask(question: string) {
-    const text = question.trim();
-    if (!text || active.current) return;
+    const attached = file;
+    const text = question.trim() || (attached ? fileCopy[locale].ask : '');
+    if (!text || active.current || uploading) return;
+    setFile(null);
     const controller = new AbortController();
     active.current = controller;
     setDraft('');
@@ -128,7 +185,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
     const id = nextId.current++;
     setMessages((current) => [
       ...current,
-      { id: userId, from: 'user', text },
+      { id: userId, from: 'user', text, file: attached?.filename },
       { id, from: 'nasouj', text: '', complete: false },
     ]);
     setState('thinking');
@@ -140,6 +197,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
     const request: AssistantChat = {
       language: locale,
       messages: [...context, { role: 'user', content: text }],
+      ...(attached ? { attachments: [{ id: attached.id }] } : {}),
     };
     let answer = '';
     try {
@@ -158,6 +216,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
       );
       if (active.current === controller) {
         setMessages((current) => current.map((m) => (m.id === id ? { ...m, complete: true } : m)));
+        // The file is read for this turn only; later turns keep just the conversation text.
         history.current = [
           ...request.messages,
           { role: 'assistant', content: answer.slice(0, 2000) },
@@ -182,6 +241,21 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
         setState('idle');
         setTool(null);
       }
+    }
+  }
+  async function attach(event: ChangeEvent<HTMLInputElement>) {
+    const chosen = event.target.files?.[0];
+    event.target.value = '';
+    if (!chosen || uploading) return;
+    setError('');
+    setUploading(true);
+    try {
+      const result = await uploadAssistantFile(chosen);
+      if ('problem' in result) setError(fileCopy[locale].problems[result.problem]);
+      else setFile(result);
+    } finally {
+      setUploading(false);
+      input.current?.focus();
     }
   }
   function submit(event: FormEvent) {
@@ -257,6 +331,12 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
         {messages.map((message) => (
           <div key={message.id} className="nasouj-message">
             <p className={`nasouj-bubble nasouj-from-${message.from}`}>{message.text}</p>
+            {message.file && (
+              <small className="nasouj-file-note" dir="auto">
+                <FileText aria-hidden="true" size={14} />
+                {message.file}
+              </small>
+            )}
             {message.guide && <small>{guideCopy[locale]}</small>}
             {message.complete === false && state === 'idle' && (
               <small>{incompleteCopy[locale]}</small>
@@ -311,7 +391,42 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
           </button>
         ))}
       </div>
+      {(file || uploading) && (
+        <div className="nasouj-file" dir={dir} lang={locale}>
+          <FileText aria-hidden="true" size={16} />
+          <span dir="auto">{file ? file.filename : fileCopy[locale].uploading}</span>
+          {file && (
+            <button
+              type="button"
+              className="nasouj-file-remove"
+              onClick={() => setFile(null)}
+              aria-label={fileCopy[locale].remove}
+            >
+              <X aria-hidden="true" size={14} />
+            </button>
+          )}
+        </div>
+      )}
       <form className="nasouj-form" onSubmit={submit} dir={dir} lang={locale}>
+        <input
+          ref={picker}
+          type="file"
+          hidden
+          accept={assistantUploadMimes.join(',')}
+          onChange={attach}
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+        <button
+          type="button"
+          className="nasouj-attach"
+          disabled={state !== 'idle' || uploading}
+          onClick={() => picker.current?.click()}
+          aria-label={fileCopy[locale].attach}
+          title={fileCopy[locale].attach}
+        >
+          <Paperclip aria-hidden="true" size={18} />
+        </button>
         <input
           ref={input}
           value={draft}
@@ -323,7 +438,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
         />
         <button
           type="submit"
-          disabled={!draft.trim() || state !== 'idle'}
+          disabled={(!draft.trim() && !file) || state !== 'idle' || uploading}
           aria-label={nasoujCopy.send[locale]}
         >
           <Send aria-hidden="true" size={18} />

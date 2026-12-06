@@ -223,7 +223,24 @@ Shared provenance metadata and export rules are defined in `packages/contracts/s
 ## Nasouj chat
 
 `POST /api/v1/assistant/chat` uses the global verified-session, MFA, origin/JSON, CSRF and rate
-protections. Input is strict `{language: en|fr|ar, messages: [{role: user|assistant, content}]}`.
-The server resolves personas, generates correlation IDs and streams bounded NDJSON `delta`,
-`done`, or `error` events through a private RabbitMQ worker. No business tools or RAG are
-connected. Missing configuration returns 503. See [the exact contract and limits](../03-engineering/nasouj-assistant.md).
+protections. Input is strict `{language: en|fr|ar, messages: [{role: user|assistant, content}],
+attachments?: [{id}] (max 3)}`. The server resolves personas, generates correlation IDs and
+streams bounded NDJSON `status` (`stage: tool|reading`), `delta`, `done`, or `error` events
+through a private RabbitMQ worker. Missing configuration returns 503. An attachment that is not
+the caller's own unexpired upload returns 400 before the stream starts.
+
+`POST /api/v1/assistant/uploads` (same protections, 6 MB JSON body) takes
+`{filename, mime: image/png|image/jpeg|image/webp|application/pdf, base64}` up to 4 MB. The first
+bytes must match the declared type. Files belong to the user, are deleted after 24 hours and
+are limited to 20 per user per hour. Returns `{id, filename, kind: image|pdf}`. Requires
+`ASSISTANT_TOOLS_ENABLED`, otherwise 503.
+
+Two internal routes sit outside `/api`, so nginx and the Next.js rewrite never forward them.
+Both require the chat's 90-second HS256 tool token, re-check the session, account and MFA, and
+share a limit of 10 calls per chat request:
+
+- `POST /internal/mcp`: the Nasouj worker's read tools over MCP;
+- `GET /internal/files/:id`: the raw bytes of a file, only when the token lists its id and
+  the file belongs to the token's user.
+
+See [the exact contract and limits](../03-engineering/nasouj-assistant.md).

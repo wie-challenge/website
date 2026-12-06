@@ -17,6 +17,7 @@ import {
   AssistantMcpService,
   MAX_MCP_CALLS_PER_REQUEST,
 } from '../../src/modules/assistant/assistant-mcp.service.js';
+import type { AssistantUploadService } from '../../src/modules/assistant/assistant-upload.service.js';
 import { runTool, toolsFor } from '../../src/modules/assistant/assistant-tools.js';
 import { mintToolToken, verifyToolToken } from '../../src/modules/assistant/tool-token.js';
 import type { AccessService } from '../../src/modules/foundation/access.service.js';
@@ -26,6 +27,8 @@ import type { Actor } from '../../src/common/identity.js';
 import { validateEnvironment } from '../../src/config/env.js';
 
 const SECRET = 't'.repeat(64);
+const FILE_ID = 'cmfile0000000000000000001';
+const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
 const config = (extra = {}) =>
   validateEnvironment({
     PUBLIC_APP_URL: 'http://localhost:3000',
@@ -49,6 +52,7 @@ const grant = {
   sessionId: 'session-1',
   requestId: '11111111-1111-4111-8111-111111111111',
   tools: toolsFor(['BUYER_REPRESENTATIVE']),
+  files: [] as string[],
 };
 
 // --- Config and token ----------------------------------------------------------------------
@@ -313,7 +317,11 @@ function fakeDb(state: {
   } as unknown as PrismaService;
 }
 const mcp = (db = fakeDb({}), personas = ['BUYER_REPRESENTATIVE'], extra = {}) =>
-  new AssistantMcpService(config(extra), db, access(personas), market);
+  new AssistantMcpService(config(extra), db, access(personas), market, uploadsFake);
+const uploadsFake = {
+  read: async (userId: string, id: string) =>
+    userId === 'user-1' && id === FILE_ID ? { mime: 'image/png', bytes: PNG } : null,
+} as unknown as AssistantUploadService;
 const bearer = async (g = grant) => `Bearer ${await mintToolToken(SECRET, g)}`;
 
 test('the endpoint refuses missing, forged, revoked and switched-off access', async () => {
@@ -366,8 +374,8 @@ class Reply {
     this.code = code;
     return this;
   }
-  set(name: string, value: string) {
-    this.headers[name] = value;
+  set(name: string | Record<string, string>, value = '') {
+    Object.assign(this.headers, typeof name === 'string' ? { [name]: value } : name);
     return this;
   }
   setHeader(name: string, value: string) {
@@ -420,5 +428,56 @@ test('MCP lists only allowed tools and returns tool results to an authorized cal
   assert.match(found.message.result.content[0].text, /"code":"NSJ-1"/);
   const refused = await rpc(service, 'Bearer nope-nope-nope-nope-nope', 'tools/list');
   assert.equal(refused.code, 401);
+  await service.onModuleDestroy();
+});
+
+// --- Attached files -----------------------------------------------------------------------
+
+test('a token carries at most three well-formed file ids', async () => {
+  const withFile = { ...grant, files: [FILE_ID] };
+  assert.deepEqual((await verifyToolToken(SECRET, await mintToolToken(SECRET, withFile)))?.files, [
+    FILE_ID,
+  ]);
+  for (const files of [['../../etc/passwd'], [FILE_ID, FILE_ID, FILE_ID, FILE_ID]])
+    assert.equal(
+      await verifyToolToken(SECRET, await mintToolToken(SECRET, { ...grant, files })),
+      null,
+    );
+});
+
+async function download(
+  service: AssistantMcpService,
+  authorization: string | undefined,
+  id: string,
+) {
+  const req = { method: 'GET', headers: { authorization } } as unknown as Request;
+  const res = new Reply();
+  await service.download(req, res as unknown as Response, id);
+  return res;
+}
+
+test('the worker reads only files listed in this chat token, as raw bytes', async () => {
+  const service = mcp();
+  const listed = await bearer({
+    ...grant,
+    requestId: '44444444-4444-4444-8444-444444444444',
+    files: [FILE_ID],
+  });
+  const ok = await download(service, listed, FILE_ID);
+  assert.equal(ok.code, 200);
+  assert.equal(ok.headers['Content-Type'], 'image/png');
+  assert.equal(ok.headers['Cache-Control'], 'no-store');
+  assert.equal(ok.body, PNG.toString('utf8'));
+  // Same user and a real file, but this chat's token does not list it.
+  const unlisted = await bearer({ ...grant, requestId: '55555555-5555-4555-8555-555555555555' });
+  assert.equal((await download(service, unlisted, FILE_ID)).code, 404);
+  // Listed, but it belongs to someone else (the store answers null).
+  const other = await bearer({
+    ...grant,
+    requestId: '66666666-6666-4666-8666-666666666666',
+    files: ['cmother000000000000000001'],
+  });
+  assert.equal((await download(service, other, 'cmother000000000000000001')).code, 404);
+  assert.equal((await download(service, undefined, FILE_ID)).code, 401);
   await service.onModuleDestroy();
 });

@@ -1,5 +1,6 @@
 const exact = new Set([
   '/api/v1/assistant/chat',
+  '/api/v1/assistant/uploads',
   '/internal/mcp',
   '/api/v1/me/context',
   '/api/v1/authorization-policies',
@@ -144,6 +145,7 @@ export function routeLabel(path: string) {
     /^\/api\/v1\/admin\/privacy-requests\/[^/]+$/,
     /^\/api\/v1\/support\/cases\/[^/]+(?:\/notify)?$/,
     /^\/api\/v1\/consents\/[^/]+$/,
+    /^\/internal\/files\/[^/]+$/,
     /^\/api\/v1\/artisans\/(?:me|[^/]+)(?:\/(?:skills|capacity|associations|delegations))?(?:\/[^/]+(?:\/coordinators)?)?$/,
   ];
   if (templates.some((pattern) => pattern.test(path))) {
@@ -187,6 +189,8 @@ export function routeLabel(path: string) {
       'associations',
       'delegations',
       'coordinators',
+      'internal',
+      'files',
     ]);
     return path
       .split('/')

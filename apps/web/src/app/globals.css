@@ -2659,6 +2659,47 @@
 .nasouj-form[dir="rtl"] button svg {
   transform: scaleX(-1);
 }
+.nasouj-form .nasouj-attach {
+  border: 1px solid var(--input);
+  background: var(--white);
+  color: var(--ink);
+}
+.nasouj-form[dir="rtl"] .nasouj-attach svg {
+  transform: none;
+}
+.nasouj-file {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.85rem 0;
+  border-top: 1px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+.nasouj-file + .nasouj-form {
+  border-top: 0;
+}
+.nasouj-file span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nasouj-file-remove {
+  display: inline-flex;
+  padding: 0.2rem;
+  border-radius: 0.25rem;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.nasouj-file-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--muted-foreground);
+}
 .nasouj-support {
   padding: 0 0.85rem 0.6rem;
   background: var(--white);

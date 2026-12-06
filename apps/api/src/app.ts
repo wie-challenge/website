@@ -85,8 +85,11 @@ export async function createApp(options: { config?: AppConfig; arcjet?: ArcjetNe
   const attachmentJson = express.json({ limit: '384kb' });
   const marketFileJson = express.json({ limit: '6mb' });
   app.use((req: Request, res: Response, next: NextFunction) =>
-    (['/api/v1/market/files', '/api/v1/market/products/import'].includes(req.path) &&
-      req.method === 'POST'
+    ([
+      '/api/v1/market/files',
+      '/api/v1/market/products/import',
+      '/api/v1/assistant/uploads',
+    ].includes(req.path) && req.method === 'POST'
       ? marketFileJson
       : /^\/api\/v1\/procurement\/rfqs\/[a-zA-Z0-9_-]{1,128}\/attachments$/.test(req.path) &&
           req.method === 'POST'

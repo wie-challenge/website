@@ -1,16 +1,22 @@
 import {
   assistantChatSchema,
   assistantEventSchema,
+  ASSISTANT_MAX_UPLOAD_BYTES,
+  assistantUploadMimes,
   type AssistantChat,
   type AssistantToolName,
+  type AssistantUploadView,
   type MeView,
 } from '@nasj/contracts';
 import { apiFetch } from './api';
 
+// What Nasouj is doing before it starts writing: one of its tools, or reading an attached file.
+export type AssistantActivity = AssistantToolName | 'reading';
+
 export async function readAssistantStream(
   response: Response,
   onText: (text: string) => void,
-  onStatus: (tool: AssistantToolName) => void = () => {},
+  onStatus: (activity: AssistantActivity) => void = () => {},
 ) {
   if (
     response.status === 503 &&
@@ -52,7 +58,7 @@ export async function readAssistantStream(
           : event.code,
       );
     if (event.type === 'status') {
-      if (length === 0) onStatus(event.tool);
+      if (length === 0) onStatus(event.stage === 'tool' && event.tool ? event.tool : 'reading');
       return;
     }
     if (event.type === 'done') {
@@ -89,7 +95,7 @@ export async function streamAssistant(
   chat: AssistantChat,
   signal: AbortSignal,
   onText: (text: string) => void,
-  onStatus?: (tool: AssistantToolName) => void,
+  onStatus?: (activity: AssistantActivity) => void,
 ) {
   assistantChatSchema.parse(chat);
   const { csrfToken } = await apiFetch<MeView>('/api/v1/me');
@@ -108,4 +114,35 @@ export async function streamAssistant(
     signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
   });
   await readAssistantStream(response, onText, onStatus);
+}
+
+export type UploadProblem = 'FILE_TOO_LARGE' | 'FILE_TYPE_REJECTED' | 'UPLOAD_FAILED';
+
+const asBase64 = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',', 2)[1] ?? '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
+/** Uploads one photo or PDF for Nasouj to read; the server keeps it for 24 hours. */
+export async function uploadAssistantFile(
+  file: File,
+): Promise<AssistantUploadView | { problem: UploadProblem }> {
+  if (file.size > ASSISTANT_MAX_UPLOAD_BYTES) return { problem: 'FILE_TOO_LARGE' };
+  const mime = assistantUploadMimes.find((type) => type === file.type);
+  if (!mime || file.size === 0) return { problem: 'FILE_TYPE_REJECTED' };
+  try {
+    return await apiFetch<AssistantUploadView>('/api/v1/assistant/uploads', {
+      method: 'POST',
+      body: { filename: file.name.slice(0, 120) || 'file', mime, base64: await asBase64(file) },
+      timeoutMs: 60000,
+    });
+  } catch (error) {
+    const code = (error as { detail?: { code?: string } }).detail?.code;
+    return {
+      problem: code === 'FILE_TOO_LARGE' || code === 'FILE_TYPE_REJECTED' ? code : 'UPLOAD_FAILED',
+    };
+  }
 }

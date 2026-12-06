@@ -13,8 +13,10 @@ export type ToolGrant = {
   sessionId: string;
   requestId: string;
   tools: AssistantToolName[];
+  files: string[]; // assistant upload ids attached to this chat message
   expiresAt: number; // epoch seconds
 };
+const FILE_ID = /^[a-z0-9]{20,40}$/;
 
 const key = (secret: string) => new TextEncoder().encode(secret);
 
@@ -22,7 +24,7 @@ export async function mintToolToken(
   secret: string,
   grant: Omit<ToolGrant, 'expiresAt'>,
 ): Promise<string> {
-  return new SignJWT({ sid: grant.sessionId, tools: grant.tools })
+  return new SignJWT({ sid: grant.sessionId, tools: grant.tools, files: grant.files })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuer(ISSUER)
     .setAudience(AUDIENCE)
@@ -44,8 +46,11 @@ export async function verifyToolToken(secret: string, token: string): Promise<To
       requiredClaims: ['sub', 'jti', 'exp', 'iat'],
       maxTokenAge: `${TOOL_TOKEN_SECONDS}s`,
     });
-    const { sub, jti, exp, sid, tools } = payload;
+    const { sub, jti, exp, sid, tools, files = [] } = payload;
     if (
+      !Array.isArray(files) ||
+      files.length > 3 ||
+      !files.every((id): id is string => typeof id === 'string' && FILE_ID.test(id)) ||
       typeof sub !== 'string' ||
       typeof jti !== 'string' ||
       typeof exp !== 'number' ||
@@ -54,7 +59,7 @@ export async function verifyToolToken(secret: string, token: string): Promise<To
       !tools.every((name): name is AssistantToolName => typeof name === 'string' && known.has(name))
     )
       return null;
-    return { userId: sub, sessionId: sid, requestId: jti, tools, expiresAt: exp };
+    return { userId: sub, sessionId: sid, requestId: jti, tools, files, expiresAt: exp };
   } catch {
     return null;
   }
