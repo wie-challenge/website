@@ -1383,7 +1383,7 @@
   background: color-mix(in srgb, var(--ivory) 10%, transparent);
 }
 .compareAfter dt {
-  color: var(--gold-field);
+  color: #f1d99c;
   font-weight: 700;
 }
 .compareAfter dd {
@@ -1394,6 +1394,13 @@
   z-index: 1;
   font-family: var(--font-display-stack);
   font-weight: 700;
+}
+.compareBefore .compareTag {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--ivory);
+  color: var(--charcoal);
 }
 .compareAfter .compareTag {
   text-align: end;
