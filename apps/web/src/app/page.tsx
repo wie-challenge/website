@@ -5,6 +5,8 @@ import { nasoujArt } from '@/components/assistant/nasouj-assets';
 import { LandingMotion } from '@/components/landing/landing-motion';
 import { LandingNasouj } from '@/components/landing/landing-nasouj';
 import { LandingPartners } from '@/components/landing/landing-partners';
+import SpotlightCard from '@/components/landing/react-bits/SpotlightCard';
+import TiltedCard from '@/components/landing/react-bits/TiltedCard';
 import styles from './landing.module.css';
 
 const people = [
@@ -38,12 +40,13 @@ const crafts = [
 export default function Home() {
   return (
     <div className={styles.page} data-landing>
-      <LandingMotion activeClass={styles.motionOn} />
+      <LandingMotion />
       <header className={styles.bar}>
         <Wordmark />
         <nav aria-label="Main">
           <a href="#how">How it works</a>
           <a href="#nasouj">Nasouj</a>
+          <a href="#platform">The platform</a>
           <a href="#crafts">Crafts</a>
           <a href="#partners">Partners</a>
         </nav>
@@ -57,7 +60,7 @@ export default function Home() {
 
       <main id="main-content">
         <section className={styles.hero}>
-          <div className={styles.heroCopy}>
+          <div className={styles.heroCopy} data-hero-copy>
             <h1>
               Meaningful gifts.
               <br />
@@ -77,18 +80,120 @@ export default function Home() {
               </Link>
             </div>
           </div>
-          <div className={styles.arch}>
-            <Image
-              src="/brand/artisan-weaving.jpg"
-              alt="Hands weaving a patterned textile"
-              width={685}
-              height={753}
-              fetchPriority="high"
-              sizes="(max-width: 750px) 90vw, 42vw"
-            />
+          <div className={styles.heroVisual}>
+            <div className={styles.arch} data-hero-arch>
+              <TiltedCard
+                imageSrc="/brand/artisan-weaving.jpg"
+                altText="Hands weaving a patterned textile"
+                containerHeight="100%"
+                containerWidth="100%"
+                imageHeight="100%"
+                imageWidth="100%"
+                fetchPriority="high"
+                scaleOnHover={1.015}
+                rotateAmplitude={4}
+                showTooltip={false}
+                glare={0.18}
+                glareColor="#f5f0e6"
+                shadow={0.2}
+                parallax={0.25}
+                floating={false}
+                gyroscope={false}
+                radius={24}
+                perspective={1400}
+                intro={false}
+                className={styles.heroPhoto}
+              />
+              <div className={styles.photoStamp} aria-hidden="true">
+                <span>Handmade</span>
+                <span>Tunisia · 36°48′ N</span>
+              </div>
+            </div>
+            <div className={styles.heroNote}>
+              <span className={styles.heroNoteMark} aria-hidden="true">
+                ✳
+              </span>
+              <p>Every piece begins with hands, skill and a story worth sharing.</p>
+            </div>
           </div>
         </section>
         <Weave />
+
+        <section id="platform" className={styles.capabilities} aria-labelledby="platform-title">
+          <div className={`${styles.frame} ${styles.capabilitiesHead}`}>
+            <p className={styles.eyebrow} data-reveal>
+              From first brief to final handover
+            </p>
+            <h2 id="platform-title" className={styles.heading} data-reveal>
+              A thoughtful journey, at every step.
+            </h2>
+            <p className={styles.lead} data-reveal>
+              One clear path connects a company’s request with the people who bring each piece to
+              life.
+            </p>
+          </div>
+          <div className={`${styles.frame} ${styles.capabilitiesGrid}`}>
+            <SpotlightCard
+              className={styles.capabilityCard}
+              theme="light"
+              spotlightColor="#d6b77a"
+              intensity={0.18}
+              borderGlow={0.28}
+              data-reveal
+            >
+              <span className={styles.capabilityIndex}>01 / BRIEF</span>
+              <h3>A clear place to begin</h3>
+              <p>
+                Share the product, quantity and delivery date, then review a quotation in Tunisian
+                dinars.
+              </p>
+            </SpotlightCard>
+            <SpotlightCard
+              className={styles.capabilityCard}
+              theme="light"
+              spotlightColor="#d6b77a"
+              intensity={0.18}
+              borderGlow={0.28}
+              data-reveal
+            >
+              <span className={styles.capabilityIndex}>02 / CHOICE</span>
+              <h3>Work accepted by choice</h3>
+              <p>
+                Associations bring requests to artisans, who hear the pay and terms before deciding
+                for themselves.
+              </p>
+            </SpotlightCard>
+            <SpotlightCard
+              className={styles.capabilityCard}
+              theme="light"
+              spotlightColor="#d6b77a"
+              intensity={0.18}
+              borderGlow={0.28}
+              data-reveal
+            >
+              <span className={styles.capabilityIndex}>03 / MAKING</span>
+              <h3>Care in every handover</h3>
+              <p>
+                Production, quality checks and material handovers are recorded from workshop to
+                shipment.
+              </p>
+            </SpotlightCard>
+            <SpotlightCard
+              className={styles.capabilityCard}
+              theme="light"
+              spotlightColor="#d6b77a"
+              intensity={0.18}
+              borderGlow={0.28}
+              data-reveal
+            >
+              <span className={styles.capabilityIndex}>04 / STORY</span>
+              <h3>A story that travels</h3>
+              <p>
+                Confirm what arrived and use the piece’s QR page to discover the story behind it.
+              </p>
+            </SpotlightCard>
+          </div>
+        </section>
 
         <section id="how" className={styles.how} aria-labelledby="how-title">
           <h2 id="how-title" className={`${styles.heading} ${styles.frame}`} data-reveal>
@@ -241,6 +346,7 @@ export default function Home() {
           <nav aria-label="Footer">
             <a href="#how">How it works</a>
             <a href="#nasouj">Nasouj</a>
+            <a href="#platform">The platform</a>
             <a href="#crafts">Crafts</a>
             <a href="#partners">Partners</a>
             <Link href="/catalog">Catalog</Link>
