@@ -127,8 +127,14 @@ export class AssistantService {
               stop('ASSISTANT_UNAVAILABLE');
               return;
             }
-            // A tool status may come before the first text; it starts the stream too.
-            if (!res.headersSent && event.type !== 'delta' && event.type !== 'status') {
+            // A tool status or a drawn image may come before the first text; it starts the
+            // stream too.
+            if (
+              !res.headersSent &&
+              event.type !== 'delta' &&
+              event.type !== 'status' &&
+              event.type !== 'image'
+            ) {
               stop(event.type === 'error' ? event.code : 'ASSISTANT_UNAVAILABLE');
               return;
             }

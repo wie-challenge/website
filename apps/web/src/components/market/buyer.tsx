@@ -2,7 +2,7 @@
 import { ShoppingCart } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   IdentityContext,
   MarketBilling,
@@ -383,8 +383,33 @@ export function Cart() {
   );
 }
 
+// A gift idea Nasouj drew (/custom-request?idea=<id>): the buyer's own image, kept 24 hours.
+function useGiftIdea() {
+  const [idea, setIdea] = useState<{ file: File; url: string } | null>(null);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('idea');
+    if (!id || !/^[a-z0-9]{20,40}$/.test(id)) return;
+    let cancelled = false;
+    let url = '';
+    fetch(`/api/v1/assistant/uploads/${id}`, { credentials: 'same-origin', cache: 'no-store' })
+      .then((r) => (r.ok && r.headers.get('content-type') === 'image/jpeg' ? r.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return;
+        url = URL.createObjectURL(blob);
+        setIdea({ file: new File([blob], 'nasouj-gift-idea.jpg', { type: 'image/jpeg' }), url });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, []);
+  return idea;
+}
+
 export function CustomOrder() {
   const router = useRouter();
+  const idea = useGiftIdea();
   const context = useResource<IdentityContext>('/api/v1/me/context');
   const cart = useResource<MarketCartView>('/api/v1/market/cart');
   const company = context.data?.organizations.find((org) => org.type === 'BUYER_BUSINESS');
@@ -408,7 +433,7 @@ export function CustomOrder() {
             label="Send custom request"
             successMessage="Your custom request was sent."
             action={async (data) => {
-              const file = chosenFile(data, 'photo');
+              const file = chosenFile(data, 'photo') ?? idea?.file;
               if (!file) throw new Error('Add a photo of the product you have in mind.');
               if (!company) throw new Error('An approved company account is required.');
               const photo = await apiFetch<{ id: string }>('/api/v1/market/files', {
@@ -444,11 +469,27 @@ export function CustomOrder() {
                 placeholder="Size, colours, materials, your logo, the occasion…"
               />
             </div>
+            {idea && (
+              <figure className={styles.giftIdea}>
+                {/* biome-ignore lint/performance/noImgElement: a local blob URL, not a remote image */}
+                <img
+                  className={styles.giftIdeaImage}
+                  src={idea.url}
+                  alt="Gift idea drawn by Nasouj"
+                  width={160}
+                  height={160}
+                />
+                <figcaption className={styles.muted}>
+                  Nasouj's gift idea: an AI concept image, not a product photo. It will be sent as
+                  your photo unless you choose another one below.
+                </figcaption>
+              </figure>
+            )}
             <FileField
               name="photo"
-              label="Photo of the product"
+              label={idea ? 'Another photo (optional)' : 'Photo of the product'}
               accept="image/png,image/jpeg,image/webp"
-              required
+              required={!idea}
             />
             <Input name="quantity" label="Quantity" type="number" min="1" required />
             <Input name="neededBy" label="Needed by (optional)" type="date" />

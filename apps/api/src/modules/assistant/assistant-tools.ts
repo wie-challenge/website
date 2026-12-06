@@ -103,6 +103,16 @@ export const toolInputs = {
     .object({ order: orderRef.describe('Order code such as NSJ-12, or the order id') })
     .strict(),
   list_my_notifications: z.object({}).strict(),
+  draw_gift_idea: z
+    .object({
+      description: z
+        .string()
+        .trim()
+        .min(3)
+        .max(300)
+        .describe('The handmade gift to draw, in English: craft, object, colours, materials'),
+    })
+    .strict(),
 } satisfies Record<AssistantToolName, z.ZodType>;
 
 export const toolDescriptions: Record<AssistantToolName, string> = {
@@ -115,6 +125,8 @@ export const toolDescriptions: Record<AssistantToolName, string> = {
   get_order:
     'Read one order this user can see: status, price status, items, totals, invoice availability and the latest timeline steps.',
   list_my_notifications: "Read the user's 10 most recent NASJ notifications and the unread count.",
+  draw_gift_idea:
+    'Draw one concept image of a handmade Tunisian gift the buyer describes, to help them imagine a custom order. Only when the buyer asks to see or imagine a gift. The image is shown to the buyer; it is not a product photo and not a promise of the result. At most once per message.',
 };
 
 // Server-side map: which personas may use which tool. The token's list is intersected with
@@ -126,7 +138,9 @@ const everyone: AssistantToolName[] = [
   'list_my_notifications',
 ];
 export function toolsFor(personas: readonly Persona[]): AssistantToolName[] {
-  return personas.includes('BUYER_REPRESENTATIVE') ? [...everyone, 'get_my_cart'] : everyone;
+  return personas.includes('BUYER_REPRESENTATIVE')
+    ? [...everyone, 'get_my_cart', 'draw_gift_idea']
+    : everyone;
 }
 
 export type ToolOutcome =
@@ -143,6 +157,8 @@ export async function runTool(
 ): Promise<ToolOutcome> {
   const parsed = toolInputs[name].safeParse(rawInput ?? {});
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  // The worker runs this one itself and saves the image through /internal/gift-ideas.
+  if (name === 'draw_gift_idea') return { ok: false, code: 'UNAVAILABLE' };
   try {
     switch (name) {
       case 'search_products': {

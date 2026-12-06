@@ -36,6 +36,7 @@ type Message = {
   complete?: boolean;
   guide?: boolean;
   file?: string;
+  image?: string; // a gift idea Nasouj drew: one of the user's uploads (24 hours)
 };
 
 const locales: { id: NasoujLocale; label: string; name: string }[] = [
@@ -61,6 +62,7 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_my_orders: 'Checking your orders…',
     get_order: 'Checking this order…',
     list_my_notifications: 'Checking your notifications…',
+    draw_gift_idea: 'Drawing a gift idea…',
     reading: 'Reading your file…',
   },
   fr: {
@@ -69,6 +71,7 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_my_orders: 'Lecture de vos commandes…',
     get_order: 'Lecture de cette commande…',
     list_my_notifications: 'Lecture de vos notifications…',
+    draw_gift_idea: 'Dessin d’une idée de cadeau…',
     reading: 'Lecture de votre fichier…',
   },
   ar: {
@@ -77,9 +80,25 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_my_orders: 'نثبت في الطلبيات متاعك…',
     get_order: 'نثبت في الطلبية هاذي…',
     list_my_notifications: 'نثبت في الإشعارات متاعك…',
+    draw_gift_idea: 'نرسم فكرة هدية…',
     reading: 'نقرا في الملف متاعك…',
   },
 };
+// Shown under every image Nasouj draws: it is an idea, never a product photo or a promise.
+const ideaCopy = {
+  en: {
+    label: 'AI concept image, not a product photo',
+    use: 'Use it for a custom request',
+  },
+  fr: {
+    label: 'Image conceptuelle générée par IA, pas une photo de produit',
+    use: 'L’utiliser pour une demande sur mesure',
+  },
+  ar: {
+    label: 'صورة تخيّلية بالذكاء الاصطناعي، موش صورة منتج',
+    use: 'استعملها في طلب خاص',
+  },
+} satisfies Record<NasoujLocale, Record<string, string>>;
 const fileCopy = {
   en: {
     attach: 'Attach a photo or PDF',
@@ -309,6 +328,10 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
         (name) => {
           if (active.current === controller) setTool(name);
         },
+        (image) => {
+          if (active.current !== controller) return;
+          setMessages((current) => current.map((m) => (m.id === id ? { ...m, image } : m)));
+        },
       );
       if (active.current === controller) {
         setMessages((current) => current.map((m) => (m.id === id ? { ...m, complete: true } : m)));
@@ -426,7 +449,22 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
         </div>
         {messages.map((message) => (
           <div key={message.id} className="nasouj-message">
-            <p className={`nasouj-bubble nasouj-from-${message.from}`}>{message.text}</p>
+            {(message.text || !message.image) && (
+              <p className={`nasouj-bubble nasouj-from-${message.from}`}>{message.text}</p>
+            )}
+            {message.image && (
+              <figure className="nasouj-idea" dir={dir} lang={locale}>
+                <Image
+                  src={`/api/v1/assistant/uploads/${message.image}`}
+                  alt={ideaCopy[locale].label}
+                  width={240}
+                  height={240}
+                  unoptimized
+                />
+                <figcaption>{ideaCopy[locale].label}</figcaption>
+                <Link href={`/custom-request?idea=${message.image}`}>{ideaCopy[locale].use}</Link>
+              </figure>
+            )}
             {message.file && (
               <small className="nasouj-file-note" dir="auto">
                 <FileText aria-hidden="true" size={14} />

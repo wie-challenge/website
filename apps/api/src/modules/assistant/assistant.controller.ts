@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Inject, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Res } from '@nestjs/common';
 import {
   assistantChatSchema,
   assistantTranscribeSchema,
@@ -35,6 +35,20 @@ export class AssistantController {
     @Body(new ZodValidationPipe(assistantUploadSchema)) input: AssistantUploadInput,
   ) {
     return this.uploads.upload(actor, input);
+  }
+  // The user's own images only (gift ideas Nasouj drew, photos they attached); 24 hours.
+  @Get('uploads/:id')
+  async image(@CurrentUser() actor: Actor, @Param('id') id: string, @Res() res: Response) {
+    const file = await this.uploads.ownImage(actor, id);
+    res
+      .status(200)
+      .set({
+        'Content-Type': file.mime,
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': 'inline',
+      })
+      .send(Buffer.from(file.bytes));
   }
   @Post('transcribe')
   @HttpCode(200)

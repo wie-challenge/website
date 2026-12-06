@@ -181,10 +181,21 @@ Recordings are not stored or logged. They go to ElevenLabs, or NVIDIA for the fa
 transcribed, and the privacy notice should name both. ElevenLabs' free plan does not allow
 commercial use, so production needs a paid plan.
 
+## Gift idea images (December 2026)
+
+Buyers can ask Nasouj to draw a gift idea. The tool `draw_gift_idea` is listed by the MCP
+endpoint and signed into the tool token for `BUYER_REPRESENTATIVE` only, but the worker runs
+it: a safety model checks the description (and refuses if it cannot answer), then FLUX.2 Klein
+draws one image. The worker saves it with `POST /internal/gift-ideas` (same tool token; one per
+chat message, 5 per user per day) as one of the user's 24-hour uploads, then sends an `image`
+event. The widget shows it from `GET /api/v1/assistant/uploads/:id` (owner only, images only)
+labelled "AI concept image, not a product photo", with a link to `/custom-request?idea=<id>`.
+That form pre-fills the photo, which is then uploaded as a normal `ORDER_PHOTO`.
+
 ## Limits
 
-Citations, durable history, submitted feedback, write actions (agent mode), reading answers
-aloud and image generation are **NOT BUILT**. Models can misread a digit, and safety instructions cannot
+Citations, durable history, submitted feedback, write actions (agent mode) and reading answers
+aloud are **NOT BUILT**. Gift idea images are concepts, not product photos or promises. Models can misread a digit, and safety instructions cannot
 guarantee factual accuracy or injection resistance. File content and tool results are labelled
 as data, never instructions. No model can perform payments, change records or grant
 permissions.

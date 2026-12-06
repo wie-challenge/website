@@ -318,9 +318,14 @@ function fakeDb(state: {
 }
 const mcp = (db = fakeDb({}), personas = ['BUYER_REPRESENTATIVE'], extra = {}) =>
   new AssistantMcpService(config(extra), db, access(personas), market, uploadsFake);
+let ideasLeft = 5;
 const uploadsFake = {
   read: async (userId: string, id: string) =>
     userId === 'user-1' && id === FILE_ID ? { mime: 'image/png', bytes: PNG } : null,
+  saveGiftIdea: async (_userId: string, bytes: Buffer) => {
+    if (bytes[0] !== 0xff) throw new HttpException('Not a JPEG image.', 400);
+    return ideasLeft-- > 0 ? { id: 'cmidea0000000000000000001' } : null;
+  },
 } as unknown as AssistantUploadService;
 const bearer = async (g = grant) => `Bearer ${await mintToolToken(SECRET, g)}`;
 
@@ -480,4 +485,63 @@ test('the worker reads only files listed in this chat token, as raw bytes', asyn
   assert.equal((await download(service, other, 'cmother000000000000000001')).code, 404);
   assert.equal((await download(service, undefined, FILE_ID)).code, 401);
   await service.onModuleDestroy();
+});
+
+// --- Gift idea images (draw_gift_idea) ----------------------------------------------------
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]);
+async function saveIdea(
+  service: AssistantMcpService,
+  authorization: string | undefined,
+  body: unknown,
+) {
+  const req = { method: 'POST', headers: { authorization }, body } as unknown as Request;
+  const res = new Reply();
+  await service.saveGiftIdea(req, res as unknown as Response);
+  return { code: res.code, body: JSON.parse(res.body || 'null') };
+}
+
+test('only buyers get draw_gift_idea, and the website never runs it itself', async () => {
+  assert.ok(toolsFor(['BUYER_REPRESENTATIVE']).includes('draw_gift_idea'));
+  assert.equal(toolsFor(['ASSOCIATION_COORDINATOR']).includes('draw_gift_idea'), false);
+  assert.equal(toolsFor(['NASJ_FINANCE']).includes('draw_gift_idea'), false);
+  assert.deepEqual(
+    await runTool(market, actor, 'draw_gift_idea', { description: 'blue Nabeul cups' }),
+    { ok: false, code: 'UNAVAILABLE' },
+  );
+});
+
+test('the worker saves one gift idea per message, for buyers, within the daily cap', async () => {
+  ideasLeft = 1;
+  const service = mcp();
+  const jpeg = { base64: JPEG.toString('base64') };
+  const header = await bearer({ ...grant, requestId: '77777777-7777-4777-8777-777777777777' });
+  assert.deepEqual(await saveIdea(service, header, jpeg), {
+    code: 201,
+    body: { id: 'cmidea0000000000000000001' },
+  });
+  // A second image for the same chat message is refused.
+  assert.deepEqual(await saveIdea(service, header, jpeg), {
+    code: 429,
+    body: { code: 'ONE_PER_MESSAGE' },
+  });
+  // A new message, but the user has used the day's images.
+  const next = await bearer({ ...grant, requestId: '88888888-8888-4888-8888-888888888888' });
+  assert.deepEqual(await saveIdea(service, next, jpeg), {
+    code: 429,
+    body: { code: 'DAILY_LIMIT' },
+  });
+  // Not a JPEG, or extra fields: refused before anything is stored.
+  ideasLeft = 5;
+  const third = await bearer({ ...grant, requestId: '99999999-9999-4999-8999-999999999999' });
+  assert.equal((await saveIdea(service, third, { base64: PNG.toString('base64') })).code, 400);
+  const fourth = await bearer({ ...grant, requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  assert.equal((await saveIdea(service, fourth, { ...jpeg, userId: 'x' })).code, 400);
+  // An association coordinator's token (no draw_gift_idea for that persona).
+  const coordinator = mcp(fakeDb({}), ['ASSOCIATION_COORDINATOR']);
+  const theirs = await bearer({ ...grant, requestId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' });
+  assert.equal((await saveIdea(coordinator, theirs, jpeg)).code, 403);
+  assert.equal((await saveIdea(service, undefined, jpeg)).code, 401);
+  await service.onModuleDestroy();
+  await coordinator.onModuleDestroy();
 });

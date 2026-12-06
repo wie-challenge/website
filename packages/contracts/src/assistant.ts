@@ -35,6 +35,19 @@ export const assistantUploadSchema = z
   .strict();
 export type AssistantUploadInput = z.infer<typeof assistantUploadSchema>;
 export type AssistantUploadView = { id: string; filename: string; kind: 'image' | 'pdf' };
+// Gift idea images (draw_gift_idea): JPEG from the image model, at most 5 per user per day.
+export const ASSISTANT_GIFT_IDEA_FILENAME = 'nasouj-gift-idea.jpg';
+export const ASSISTANT_MAX_GIFT_IDEAS_PER_DAY = 5;
+export const ASSISTANT_MAX_GIFT_IDEA_BYTES = 2 * 1024 * 1024;
+export const assistantGiftIdeaSchema = z
+  .object({
+    base64: z
+      .string()
+      .min(4)
+      .max(4 * Math.ceil(ASSISTANT_MAX_GIFT_IDEA_BYTES / 3))
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  })
+  .strict();
 const uploadId = z.string().regex(/^[a-z0-9]{20,40}$/);
 export const assistantChatSchema = z
   .object({
@@ -79,12 +92,15 @@ export const assistantRequestSchema = z
   })
   .strict();
 // Tool names the worker may report in a status event. Must equal the MCP tool names.
+// draw_gift_idea (buyers only) is run by the worker, which holds the image model key; the
+// website lists it, signs it into the token and stores the result (POST /internal/gift-ideas).
 export const assistantToolNames = [
   'search_products',
   'get_my_cart',
   'list_my_orders',
   'get_order',
   'list_my_notifications',
+  'draw_gift_idea',
 ] as const;
 export type AssistantToolName = (typeof assistantToolNames)[number];
 const base = { version: z.literal(1), requestId: z.uuid(), seq: z.number().int().min(0).max(4096) };
@@ -102,6 +118,9 @@ export const assistantEventSchema = z.discriminatedUnion('type', [
     })
     .strict()
     .refine((e) => (e.stage === 'tool') === (e.tool !== undefined), 'tool only with stage tool'),
+  // A gift idea image Nasouj drew (draw_gift_idea), stored as one of the user's uploads.
+  // The widget loads it from GET /api/v1/assistant/uploads/:id. Never a product photo.
+  z.object({ ...base, type: z.literal('image'), id: uploadId }).strict(),
   // Must equal DoneProvider in ai-backend/src/nasj_ai/assistant_v1/schemas.py.
   // primary/fallback: which tier of the model router produced the answer.
   z

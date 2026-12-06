@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, Param, Req, Res } from '@nestjs/common';
+import { Controller, Get, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Public } from '../../common/identity.js';
 import { AssistantMcpService } from './assistant-mcp.service.js';
@@ -13,5 +13,16 @@ export class AssistantFilesController {
   @Get(':id')
   read(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
     return this.mcp.download(req, res, id);
+  }
+}
+
+// Internal: the worker saves a gift idea image it drew (draw_gift_idea) for this chat's user.
+@Controller('internal/gift-ideas')
+export class AssistantGiftIdeasController {
+  constructor(@Inject(AssistantMcpService) private readonly mcp: AssistantMcpService) {}
+  @Public()
+  @Post()
+  save(@Req() req: Request, @Res() res: Response) {
+    return this.mcp.saveGiftIdea(req, res);
   }
 }

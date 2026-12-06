@@ -2700,6 +2700,26 @@
   gap: 0.25rem;
   color: var(--muted-foreground);
 }
+.nasouj-idea {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 15rem;
+  margin: 0;
+}
+.nasouj-idea img {
+  width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+}
+.nasouj-idea figcaption {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.nasouj-idea a {
+  color: var(--terracotta-ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
 .nasouj-support {
   padding: 0 0.85rem 0.6rem;
   background: var(--white);

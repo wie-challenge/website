@@ -1,6 +1,6 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { createMcpHandler, McpServer, type McpRequestContext } from '@modelcontextprotocol/server';
-import type { AssistantToolName } from '@nasj/contracts';
+import { assistantGiftIdeaSchema, type AssistantToolName } from '@nasj/contracts';
 import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
 import { APP_CONFIG, type AppConfig } from '../../config/env.js';
 import { PrismaService } from '../../database/prisma.service.js';
@@ -21,6 +21,8 @@ type Caller = { actor: Actor; tools: AssistantToolName[]; files: string[]; reque
 @Injectable()
 export class AssistantMcpService implements OnModuleDestroy {
   private readonly used = new Map<string, { count: number; expiresAt: number }>();
+  // Chat requests that already saved a gift idea image: one image per message.
+  private readonly drawn = new Map<string, number>();
   private readonly handler = createMcpHandler((ctx) => this.server(ctx), {
     maxRequestBodySize: 32 * 1024,
     onerror: () => {}, // Never log request bodies or tool arguments.
@@ -145,6 +147,44 @@ export class AssistantMcpService implements OnModuleDestroy {
         'Content-Disposition': 'attachment',
       })
       .send(Buffer.from(file.bytes));
+  }
+
+  /** Saves a gift idea image the worker drew (draw_gift_idea) as one of the user's uploads. */
+  async saveGiftIdea(req: ExpressRequest, res: ExpressResponse) {
+    const caller = await this.authorize(req.headers.authorization);
+    if (typeof caller === 'number') {
+      res.status(caller).json({ code: caller === 429 ? 'TOO_MANY_CALLS' : 'UNAUTHORIZED' });
+      return;
+    }
+    const parsed = assistantGiftIdeaSchema.safeParse(req.body);
+    let outcome: 'ok' | 'FORBIDDEN' | 'INVALID_INPUT' | 'ONE_PER_MESSAGE' | 'DAILY_LIMIT';
+    let saved: { id: string } | null = null;
+    const now = Date.now();
+    for (const [id, expiresAt] of this.drawn) if (expiresAt < now) this.drawn.delete(id);
+    if (!caller.tools.includes('draw_gift_idea')) outcome = 'FORBIDDEN';
+    else if (!parsed.success) outcome = 'INVALID_INPUT';
+    else if (this.drawn.has(caller.requestId)) outcome = 'ONE_PER_MESSAGE';
+    else {
+      this.drawn.set(caller.requestId, now + 120_000);
+      try {
+        saved = await this.uploads.saveGiftIdea(
+          caller.actor.id,
+          Buffer.from(parsed.data.base64, 'base64'),
+        );
+        outcome = saved ? 'ok' : 'DAILY_LIMIT';
+      } catch {
+        outcome = 'INVALID_INPUT';
+      }
+    }
+    logger.info({ requestId: caller.requestId, outcome }, 'Nasouj gift idea');
+    if (saved) {
+      res.status(201).json(saved);
+      return;
+    }
+    const status = { FORBIDDEN: 403, INVALID_INPUT: 400, ONE_PER_MESSAGE: 429, DAILY_LIMIT: 429 }[
+      outcome as Exclude<typeof outcome, 'ok'>
+    ];
+    res.status(status).json({ code: outcome });
   }
 
   async handle(req: ExpressRequest, res: ExpressResponse) {

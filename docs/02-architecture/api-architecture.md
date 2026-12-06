@@ -225,7 +225,7 @@ Shared provenance metadata and export rules are defined in `packages/contracts/s
 `POST /api/v1/assistant/chat` uses the global verified-session, MFA, origin/JSON, CSRF and rate
 protections. Input is strict `{language: en|fr|ar, messages: [{role: user|assistant, content}],
 attachments?: [{id}] (max 3)}`. The server resolves personas, generates correlation IDs and
-streams bounded NDJSON `status` (`stage: tool|reading`), `delta`, `done`, or `error` events
+streams bounded NDJSON `status` (`stage: tool|reading`), `image`, `delta`, `done`, or `error` events
 through a private RabbitMQ worker. Missing configuration returns 503. An attachment that is not
 the caller's own unexpired upload returns 400 before the stream starts.
 
@@ -235,6 +235,9 @@ bytes must match the declared type. Files belong to the user, are deleted after 
 are limited to 20 per user per hour. Returns `{id, filename, kind: image|pdf}`. Requires
 `ASSISTANT_TOOLS_ENABLED`, otherwise 503.
 
+`GET /api/v1/assistant/uploads/:id` returns one of the caller's own unexpired image uploads
+(including gift ideas Nasouj drew), `Cache-Control: private, no-store`; anything else is 404.
+
 `POST /api/v1/assistant/transcribe` (same protections, 6 MB JSON body) takes
 `{language: en|fr|ar, audio}`. `audio` is base64 WAV, PCM 16-bit, mono, 16 kHz, at most 30 s;
 the API checks the header itself. It returns `{text}` for the user to edit; nothing is sent to
@@ -242,12 +245,14 @@ the chat automatically. It is limited to 30 per user per hour and one at a time,
 is not stored. It goes to the worker on the `nasouj.transcribe.v1` queue and waits up to 20 s
 for one `transcript` or `error` reply. It needs the same broker settings as chat, otherwise 503.
 
-Two internal routes sit outside `/api`, so nginx and the Next.js rewrite never forward them.
+Three internal routes sit outside `/api`, so nginx and the Next.js rewrite never forward them.
 Both require the chat's 90-second HS256 tool token, re-check the session, account and MFA, and
 share a limit of 10 calls per chat request:
 
 - `POST /internal/mcp`: the Nasouj worker's read tools over MCP;
 - `GET /internal/files/:id`: the raw bytes of a file, only when the token lists its id and
-  the file belongs to the token's user.
+  the file belongs to the token's user;
+- `POST /internal/gift-ideas`: `{base64}` JPEG up to 2 MB that the worker drew for
+  `draw_gift_idea` (buyers only). One per chat request, 5 per user per day; returns `{id}`.
 
 See [the exact contract and limits](../03-engineering/nasouj-assistant.md).

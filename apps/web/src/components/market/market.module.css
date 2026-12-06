@@ -299,6 +299,16 @@ a.row:hover {
 .fileField input {
   min-height: 44px;
 }
+.giftIdea {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.giftIdeaImage {
+  border-radius: 8px;
+  object-fit: cover;
+}
 .tabs {
   display: flex;
   flex-wrap: wrap;

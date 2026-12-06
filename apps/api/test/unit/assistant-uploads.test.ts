@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HttpException } from '@nestjs/common';
 import type { Response } from 'express';
-import { assistantChatSchema, assistantUploadSchema } from '@nasj/contracts';
+import {
+  ASSISTANT_GIFT_IDEA_FILENAME,
+  ASSISTANT_MAX_GIFT_IDEAS_PER_DAY,
+  assistantChatSchema,
+  assistantUploadSchema,
+} from '@nasj/contracts';
 import {
   AssistantUploadService,
   MAX_UPLOADS_PER_HOUR,
@@ -57,8 +62,17 @@ function fakeDb(rows: Row[] = []) {
         rows.splice(0, rows.length, ...rows.filter((r) => r.expiresAt > where.expiresAt.lte));
         return { count: before - rows.length };
       },
-      count: async ({ where }: { where: { userId: string; createdAt: { gt: Date } } }) =>
-        rows.filter((r) => r.userId === where.userId && r.createdAt > where.createdAt.gt).length,
+      count: async ({
+        where,
+      }: {
+        where: { userId: string; filename?: string; createdAt: { gt: Date } };
+      }) =>
+        rows.filter(
+          (r) =>
+            r.userId === where.userId &&
+            (!where.filename || r.filename === where.filename) &&
+            r.createdAt > where.createdAt.gt,
+        ).length,
       create: async ({ data }: { data: Omit<Row, 'id'> }) => {
         const row = { id: `cmupload${String(++n).padStart(17, '0')}`, ...data };
         rows.push(row);
@@ -218,4 +232,33 @@ test("a chat can attach only the user's own files, checked before the stream sta
     400,
   );
   assert.equal(seen, undefined, 'nothing reaches the worker');
+});
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70]);
+
+test('gift ideas are JPEGs kept like uploads, at most five a day per user', async () => {
+  const { db, rows } = fakeDb();
+  const uploads = new AssistantUploadService(config(), db);
+  // Uploads with other names do not count towards the gift idea cap.
+  await uploads.upload(actor, input('image/png', PNG));
+  for (let i = 0; i < ASSISTANT_MAX_GIFT_IDEAS_PER_DAY; i++)
+    assert.ok(await uploads.saveGiftIdea(actor.id, JPEG));
+  assert.equal(await uploads.saveGiftIdea(actor.id, JPEG), null);
+  // Someone else still can.
+  assert.ok(await uploads.saveGiftIdea('user-2', JPEG));
+  const idea = rows.find((r) => r.filename === ASSISTANT_GIFT_IDEA_FILENAME)!;
+  assert.equal(idea.mime, 'image/jpeg');
+  assert.equal((idea.expiresAt.getTime() - idea.createdAt.getTime()) / 3600000, 24);
+  assert.equal(await status(uploads.saveGiftIdea('user-3', PNG)), 400);
+});
+
+test('the owner can load their own images, nobody else and never a PDF', async () => {
+  const { db } = fakeDb();
+  const uploads = new AssistantUploadService(config(), db);
+  const idea = (await uploads.saveGiftIdea(actor.id, JPEG))!;
+  const pdf = await uploads.upload(actor, input('application/pdf', PDF, 'facture.pdf'));
+  assert.equal((await uploads.ownImage(actor, idea.id)).mime, 'image/jpeg');
+  assert.equal(await status(uploads.ownImage({ ...actor, id: 'user-2' }, idea.id)), 404);
+  assert.equal(await status(uploads.ownImage(actor, pdf.id)), 404);
+  assert.equal(await status(uploads.ownImage(actor, '../etc/passwd')), 404);
 });

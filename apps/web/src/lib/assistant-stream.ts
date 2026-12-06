@@ -17,6 +17,7 @@ export async function readAssistantStream(
   response: Response,
   onText: (text: string) => void,
   onStatus: (activity: AssistantActivity) => void = () => {},
+  onImage: (id: string) => void = () => {},
 ) {
   if (
     response.status === 503 &&
@@ -65,6 +66,10 @@ export async function readAssistantStream(
       done = true;
       return;
     }
+    if (event.type === 'image') {
+      onImage(event.id);
+      return;
+    }
     length += event.text.length;
     if (length > 16000) throw new Error('INVALID_STREAM');
     onText(event.text);
@@ -96,6 +101,7 @@ export async function streamAssistant(
   signal: AbortSignal,
   onText: (text: string) => void,
   onStatus?: (activity: AssistantActivity) => void,
+  onImage?: (id: string) => void,
 ) {
   assistantChatSchema.parse(chat);
   const { csrfToken } = await apiFetch<MeView>('/api/v1/me');
@@ -113,7 +119,7 @@ export async function streamAssistant(
     body: JSON.stringify(chat),
     signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
   });
-  await readAssistantStream(response, onText, onStatus);
+  await readAssistantStream(response, onText, onStatus, onImage);
 }
 
 export type UploadProblem = 'FILE_TOO_LARGE' | 'FILE_TYPE_REJECTED' | 'UPLOAD_FAILED';

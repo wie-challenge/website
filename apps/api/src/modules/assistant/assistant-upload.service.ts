@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  ASSISTANT_GIFT_IDEA_FILENAME,
+  ASSISTANT_MAX_GIFT_IDEA_BYTES,
+  ASSISTANT_MAX_GIFT_IDEAS_PER_DAY,
   ASSISTANT_MAX_UPLOAD_BYTES,
   type AssistantUploadInput,
   type AssistantUploadView,
@@ -81,6 +84,56 @@ export class AssistantUploadService {
     if (rows.length !== new Set(ids).size)
       fail(400, 'ATTACHMENT_NOT_FOUND', 'This file is no longer available. Attach it again.');
     return rows.map((r) => ({ id: r.id, kind: kindOf(r.mime), name: r.filename }));
+  }
+
+  /**
+   * A gift idea image the worker drew for this user (draw_gift_idea). Kept like an upload
+   * (24 hours, owner only), so the widget can show it and the custom order form can use it.
+   * Returns null when the user already has the day's maximum.
+   */
+  async saveGiftIdea(userId: string, bytes: Buffer<ArrayBuffer>): Promise<{ id: string } | null> {
+    if (
+      !bytes.length ||
+      bytes.length > ASSISTANT_MAX_GIFT_IDEA_BYTES ||
+      !signatures['image/jpeg'](bytes)
+    )
+      fail(400, 'FILE_TYPE_REJECTED', 'Not a JPEG image.');
+    const now = new Date();
+    // Uploads live 24 hours, so the rows still there are exactly the last day's ideas.
+    const today = await this.db.assistantUpload.count({
+      where: {
+        userId,
+        filename: ASSISTANT_GIFT_IDEA_FILENAME,
+        createdAt: { gt: new Date(now.getTime() - 24 * 3600_000) },
+      },
+    });
+    if (today >= ASSISTANT_MAX_GIFT_IDEAS_PER_DAY) return null;
+    const row = await this.db.assistantUpload.create({
+      data: {
+        userId,
+        filename: ASSISTANT_GIFT_IDEA_FILENAME,
+        mime: 'image/jpeg',
+        bytes,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + UPLOAD_HOURS * 3600_000),
+      },
+      select: { id: true },
+    });
+    return row;
+  }
+
+  /** One of the user's own unexpired images, for the widget and the custom order form. */
+  async ownImage(actor: Actor, id: string) {
+    const file = /^[a-z0-9]{20,40}$/.test(id)
+      ? await this.db.assistantUpload.findFirst({
+          where: { id, userId: actor.id, expiresAt: { gt: new Date() } },
+          select: { mime: true, bytes: true },
+        })
+      : null;
+    if (!file || kindOf(file.mime) !== 'image')
+      fail(404, 'ATTACHMENT_NOT_FOUND', 'This image is no longer available.');
+    return file;
   }
 
   /** Bytes for the worker; the caller has already checked the token lists this file. */

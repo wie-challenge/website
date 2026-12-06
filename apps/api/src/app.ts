@@ -90,6 +90,7 @@ export async function createApp(options: { config?: AppConfig; arcjet?: ArcjetNe
       '/api/v1/market/products/import',
       '/api/v1/assistant/uploads',
       '/api/v1/assistant/transcribe',
+      '/internal/gift-ideas',
     ].includes(req.path) && req.method === 'POST'
       ? marketFileJson
       : /^\/api\/v1\/procurement\/rfqs\/[a-zA-Z0-9_-]{1,128}\/attachments$/.test(req.path) &&
@@ -101,7 +102,8 @@ export async function createApp(options: { config?: AppConfig; arcjet?: ArcjetNe
     try {
       const isSignedWebhook = req.method === 'POST' && req.path === '/api/v1/webhooks/dhmad';
       // Server-to-server from the Nasouj worker; authorized by a signed tool token instead.
-      const isToolCall = req.method === 'POST' && req.path === '/internal/mcp';
+      const isToolCall =
+        req.method === 'POST' && ['/internal/mcp', '/internal/gift-ideas'].includes(req.path);
       if (
         !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
         !isSignedWebhook &&

@@ -92,3 +92,23 @@ test('a failure after tool progress but before any text falls back to the guide'
     { message: 'ASSISTANT_UNAVAILABLE' },
   );
 });
+
+test('passes on a drawn gift idea image and refuses a malformed image id', async () => {
+  const drawing = { ...status, tool: 'draw_gift_idea' };
+  const image = { version: 1, requestId, seq: 1, type: 'image', id: 'cmidea0000000000000000001' };
+  const images: string[] = [];
+  let text = '';
+  await readAssistantStream(
+    stream([drawing, image, { ...delta, seq: 2 }, { ...done, seq: 3 }]),
+    (d) => {
+      text += d;
+    },
+    () => {},
+    (id) => images.push(id),
+  );
+  assert.deepEqual(images, ['cmidea0000000000000000001']);
+  assert.equal(text, delta.text);
+  await assert.rejects(
+    readAssistantStream(stream([{ ...image, seq: 0, id: '../../etc/passwd' }]), () => {}),
+  );
+});
