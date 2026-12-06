@@ -26,8 +26,6 @@ export async function dispatchBatch(
   for (; processed < limit; processed++) {
     const found = await db.$transaction(
       async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(724631902)`;
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(724631903)`;
         const [event] = await tx.$queryRaw<OutboxEvent[]>`
         SELECT * FROM "OutboxEvent" WHERE "status" IN ('PENDING', 'RETRY')
         AND "availableAt" <= CURRENT_TIMESTAMP
@@ -76,7 +74,7 @@ export async function dispatchBatch(
   return processed;
 }
 export async function outboxStatus(db: PrismaService) {
-  const [counts, oldest, failed] = await Promise.all([
+  const [counts, oldest, failed, quarantinedWebhooks] = await Promise.all([
     db.outboxEvent.groupBy({ by: ['status'], _count: true }),
     db.outboxEvent.findFirst({
       where: { status: { in: ['PENDING', 'RETRY'] } },
@@ -89,10 +87,12 @@ export async function outboxStatus(db: PrismaService) {
       orderBy: { createdAt: 'asc' },
       select: { id: true, attempts: true, lastErrorCode: true },
     }),
+    db.webhookInboxEvent.count({ where: { status: 'QUARANTINED' } }),
   ]);
   return {
     counts,
     oldestPendingAgeMs: oldest ? Date.now() - oldest.createdAt.getTime() : 0,
     failed,
+    quarantinedWebhooks,
   };
 }

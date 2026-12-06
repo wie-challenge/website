@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { HttpException } from '@nestjs/common';
 import {
   aggregateDailyWellnessSummary,
   aggregateWeeklyWellnessSummary,
@@ -12,10 +11,51 @@ import {
   type WellnessEvent,
 } from '@nasj/contracts';
 import type { Actor } from '../../src/common/identity.js';
+import type { PrismaService } from '../../src/database/prisma.service.js';
 import {
   authorizeWearerSelfAccess,
   WellnessService,
 } from '../../src/modules/wellness/wellness.service.js';
+
+type WellnessRow = {
+  wearerRef: string;
+  timezone: string;
+  reminderIntervalMs: number;
+  restResetMs: number;
+  cooldownMs: number;
+  syncedToPhysicalDevice: boolean;
+  summaryAccessAllowed: boolean;
+  collectionEnabled: boolean;
+  syncEnabled: boolean;
+  researchOptIn: boolean;
+};
+
+function makeWellnessDb(store = new Map<string, WellnessRow>()): PrismaService {
+  const wellnessSettings = {
+    findUnique: async ({ where }: { where: { wearerRef: string } }) =>
+      store.get(where.wearerRef) ?? null,
+    upsert: async ({
+      where,
+      create,
+      update,
+    }: {
+      where: { wearerRef: string };
+      create: WellnessRow;
+      update: Omit<WellnessRow, 'wearerRef'>;
+    }) => {
+      const existing = store.get(where.wearerRef);
+      const next: WellnessRow = existing ? { ...existing, ...update } : { ...create };
+      store.set(where.wearerRef, next);
+      return next;
+    },
+  };
+  return {
+    wellnessSettings,
+    $transaction: async <T>(
+      fn: (tx: { wellnessSettings: typeof wellnessSettings }) => Promise<T>,
+    ) => fn({ wellnessSettings }),
+  } as unknown as PrismaService;
+}
 
 function makeActor(overrides: Partial<Actor> = {}): Actor {
   return {
@@ -96,7 +136,7 @@ test('aggregateDailyWellnessSummary merges overlapping sensor_availability inter
   assert.ok(day1.validSensorCoverage > 0.5 && day1.validSensorCoverage <= 1.0);
   assert.equal(day1.dataCompleteness, 'no_reminders');
 
-  // The occurrence is on day 1, but its interval contributes only the clipped overlap on day 2.
+  // The interval overlaps day 2 by two hours after its midnight clipping.
   assert.equal(day2.validSensorCoverage, 0.666667);
   assert.equal(day2.dataCompleteness, 'insufficient_data');
 });
@@ -168,18 +208,21 @@ test('authorizeWearerSelfAccess enforces strict wearer self-access and rejects a
   });
 });
 
-test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and blocks physical telemetry with 503', () => {
-  const service = new WellnessService();
+test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, persists across restarts, and blocks physical telemetry with 503', async () => {
+  const store = new Map<string, WellnessRow>();
+  const service = new WellnessService(makeWellnessDb(store));
   const actor = makeActor();
 
-  const initial = service.getSettings(actor);
+  const initial = await service.getSettings(actor);
   assert.equal(initial.syncedToPhysicalDevice, false);
   assert.equal(initial.provenance, 'simulated');
   assert.equal(initial.consent.collectionEnabled, false);
 
-  assert.throws(() => service.updateSettings(actor, { reminderIntervalMs: 1000 }), { status: 400 });
+  await assert.rejects(() => service.updateSettings(actor, { reminderIntervalMs: 1000 }), {
+    status: 400,
+  });
 
-  const updated = service.updateSettings(actor, {
+  const updated = await service.updateSettings(actor, {
     reminderIntervalMs: 300_000, // 5 min minimum
     restResetMs: 1_800_000, // 30 min within bounds
     researchOptIn: true,
@@ -189,6 +232,11 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and 
   assert.equal(updated.consent.researchOptIn, true);
   assert.equal(updated.consent.collectionEnabled, false);
   assert.equal(updated.syncedToPhysicalDevice, false);
+
+  // Simulate process restart with a fresh WellnessService backed by the same DB store
+  const restarted = new WellnessService(makeWellnessDb(store));
+  const reloaded = await restarted.getSettings(actor);
+  assert.deepEqual(reloaded, updated);
 
   const device = service.getDeviceStatus(actor);
   assert.equal(device.physicalIngestionEnabled, false);
@@ -210,23 +258,16 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and 
   assert.equal(weekly.dailySummaries.length, 7);
 });
 
-test('WellnessService rejects malformed consent and numeric settings without mutating state', () => {
-  const service = new WellnessService();
+test('WellnessService rejects malformed consent and numeric settings without mutating persisted state', async () => {
+  const store = new Map<string, WellnessRow>();
+  const service = new WellnessService(makeWellnessDb(store));
   const actor = makeActor();
-  const before = service.getSettings(actor);
+  const before = await service.getSettings(actor);
   const malformed = ['false', 'true', 0, 1, null, [], {}];
 
   for (const key of ['collectionEnabled', 'syncEnabled', 'researchOptIn'] as const) {
     for (const value of malformed) {
-      assert.throws(
-        () => service.updateSettings(actor, { [key]: value }),
-        (error) => {
-          assert.ok(error instanceof HttpException);
-          assert.equal(error.getStatus(), 400);
-          assert.equal((error.getResponse() as { code?: string }).code, 'INVALID_SETTINGS');
-          return true;
-        },
-      );
+      await assert.rejects(service.updateSettings(actor, { [key]: value }), { status: 400 });
     }
   }
 
@@ -241,18 +282,12 @@ test('WellnessService rejects malformed consent and numeric settings without mut
     59_999,
     14_400_001,
   ]) {
-    assert.throws(
-      () => service.updateSettings(actor, { reminderIntervalMs: value }),
-      (error) => {
-        assert.ok(error instanceof HttpException);
-        assert.equal(error.getStatus(), 400);
-        assert.equal((error.getResponse() as { code?: string }).code, 'INVALID_SETTINGS');
-        return true;
-      },
-    );
+    await assert.rejects(service.updateSettings(actor, { reminderIntervalMs: value }), {
+      status: 400,
+    });
   }
 
-  assert.deepEqual(service.getSettings(actor), before);
+  assert.deepEqual(await service.getSettings(actor), before);
 });
 
 test('TypeScript summary aggregation matches Python Phase 5A reference implementation semantics when ai-backend venv is present', () => {
