@@ -10,7 +10,7 @@ import {
   type NasoujLocale,
   type NasoujRole,
 } from './nasouj-demo-replies';
-import type { AssistantChat } from '@nasj/contracts';
+import type { AssistantChat, AssistantToolName } from '@nasj/contracts';
 import { streamAssistant } from '@/lib/assistant-stream';
 import { nasoujArt } from './nasouj-assets';
 
@@ -37,6 +37,30 @@ const errorCopy: Record<NasoujLocale, string> = {
   fr: 'Nasouj ne peut pas terminer cette réponse. Réessayez ou contactez le support.',
   ar: 'تعذر على نسوج إكمال الرد. يرجى المحاولة مجددا أو التواصل مع الدعم.',
 };
+// Short label in the typing bubble while Nasouj reads the user's own data.
+const toolCopy: Record<NasoujLocale, Record<AssistantToolName, string>> = {
+  en: {
+    search_products: 'Searching the catalog…',
+    get_my_cart: 'Checking your cart…',
+    list_my_orders: 'Checking your orders…',
+    get_order: 'Checking this order…',
+    list_my_notifications: 'Checking your notifications…',
+  },
+  fr: {
+    search_products: 'Recherche dans le catalogue…',
+    get_my_cart: 'Lecture de votre panier…',
+    list_my_orders: 'Lecture de vos commandes…',
+    get_order: 'Lecture de cette commande…',
+    list_my_notifications: 'Lecture de vos notifications…',
+  },
+  ar: {
+    search_products: 'نبحث في الكتالوغ…',
+    get_my_cart: 'نثبت في السلة متاعك…',
+    list_my_orders: 'نثبت في الطلبيات متاعك…',
+    get_order: 'نثبت في الطلبية هاذي…',
+    list_my_notifications: 'نثبت في الإشعارات متاعك…',
+  },
+};
 const feedbackCopy = {
   en: { note: 'Feedback stays in this session', helpful: 'Helpful', unhelpful: 'Unhelpful' },
   fr: { note: 'Avis conservé pour cette session', helpful: 'Utile', unhelpful: 'Inutile' },
@@ -52,6 +76,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [state, setState] = useState<'idle' | 'thinking' | 'answering'>('idle');
+  const [tool, setTool] = useState<AssistantToolName | null>(null);
   const nextId = useRef(1);
   const active = useRef<AbortController | null>(null);
   const history = useRef<AssistantChat['messages']>([]);
@@ -107,6 +132,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
       { id, from: 'nasouj', text: '', complete: false },
     ]);
     setState('thinking');
+    setTool(null);
     // Only successful turns enter context; discarded/failed partial replies remain display-only.
     let context = history.current.slice(-8);
     while (context.reduce((n, m) => n + m.content.length, 0) + text.length > 16000)
@@ -117,12 +143,19 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
     };
     let answer = '';
     try {
-      await streamAssistant(request, controller.signal, (delta) => {
-        if (active.current !== controller) return;
-        answer += delta;
-        setState('answering');
-        setMessages((current) => current.map((m) => (m.id === id ? { ...m, text: answer } : m)));
-      });
+      await streamAssistant(
+        request,
+        controller.signal,
+        (delta) => {
+          if (active.current !== controller) return;
+          answer += delta;
+          setState('answering');
+          setMessages((current) => current.map((m) => (m.id === id ? { ...m, text: answer } : m)));
+        },
+        (name) => {
+          if (active.current === controller) setTool(name);
+        },
+      );
       if (active.current === controller) {
         setMessages((current) => current.map((m) => (m.id === id ? { ...m, complete: true } : m)));
         history.current = [
@@ -147,6 +180,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
       if (active.current === controller) {
         active.current = null;
         setState('idle');
+        setTool(null);
       }
     }
   }
@@ -250,7 +284,13 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
             <i />
             <i />
             <i />
-            <span className="sr-only">Nasouj is typing</span>
+            {tool ? (
+              <span className="nasouj-status" role="status" dir={dir} lang={locale}>
+                {toolCopy[locale][tool]}
+              </span>
+            ) : (
+              <span className="sr-only">Nasouj is typing</span>
+            )}
           </p>
         )}
       </div>

@@ -1,0 +1,147 @@
+import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { createMcpHandler, McpServer, type McpRequestContext } from '@modelcontextprotocol/server';
+import type { AssistantToolName } from '@nasj/contracts';
+import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
+import { APP_CONFIG, type AppConfig } from '../../config/env.js';
+import { PrismaService } from '../../database/prisma.service.js';
+import type { Actor } from '../../common/identity.js';
+import { logger } from '../../common/logging.js';
+import { AccessService } from '../foundation/access.service.js';
+import { requireMfa } from '../foundation/mfa.js';
+import { MarketService } from '../market/market.service.js';
+import { runTool, toolDescriptions, toolInputs, toolsFor } from './assistant-tools.js';
+import { verifyToolToken, type ToolGrant } from './tool-token.js';
+
+// At most this many MCP requests (list + calls) per chat request, whatever the worker does.
+export const MAX_MCP_CALLS_PER_REQUEST = 10;
+
+type Caller = { actor: Actor; tools: AssistantToolName[]; requestId: string };
+
+@Injectable()
+export class AssistantMcpService implements OnModuleDestroy {
+  private readonly used = new Map<string, { count: number; expiresAt: number }>();
+  private readonly handler = createMcpHandler((ctx) => this.server(ctx), {
+    maxRequestBodySize: 32 * 1024,
+    onerror: () => {}, // Never log request bodies or tool arguments.
+  });
+
+  constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(PrismaService) private readonly db: PrismaService,
+    @Inject(AccessService) private readonly access: AccessService,
+    @Inject(MarketService) private readonly market: MarketService,
+  ) {}
+
+  async onModuleDestroy() {
+    await this.handler.close();
+  }
+
+  // One fresh MCP server per HTTP request, exposing only this caller's tools.
+  private server(ctx: McpRequestContext) {
+    const caller = ctx.authInfo?.extra?.caller as Caller | undefined;
+    const server = new McpServer({ name: 'nasj-nasouj-tools', version: '1.0.0' });
+    for (const name of caller?.tools ?? []) {
+      server.registerTool(
+        name,
+        {
+          description: toolDescriptions[name],
+          inputSchema: toolInputs[name],
+          annotations: { readOnlyHint: true, openWorldHint: false },
+        },
+        async (input: unknown) => {
+          const outcome = await runTool(this.market, caller!.actor, name, input);
+          logger.info(
+            { requestId: caller!.requestId, tool: name, outcome: outcome.ok ? 'ok' : outcome.code },
+            'Nasouj tool call',
+          );
+          const body = outcome.ok ? outcome.data : { error: outcome.code };
+          return {
+            content: [{ type: 'text' as const, text: JSON.stringify(body) }],
+            ...(outcome.ok ? {} : { isError: true }),
+          };
+        },
+      );
+    }
+    return server;
+  }
+
+  /** Returns the caller, or an HTTP status to answer with. */
+  async authorize(authorization: string | undefined): Promise<Caller | 401 | 403 | 429> {
+    const secret = this.config.ASSISTANT_TOOL_TOKEN_SECRET;
+    const token = /^Bearer ([A-Za-z0-9._-]{20,2048})$/.exec(authorization ?? '')?.[1];
+    if (!this.config.ASSISTANT_TOOLS_ENABLED || !secret || !token) return 401;
+    const grant = await verifyToolToken(secret, token);
+    if (!grant) return 401;
+    if (!this.spend(grant)) return 429;
+    // The chat may outlive a sign-out: check the session and account again on every call.
+    const [session, user] = await Promise.all([
+      this.db.session.findUnique({
+        where: { id: grant.sessionId },
+        select: { userId: true, createdAt: true, expiresAt: true },
+      }),
+      this.db.user.findUnique({
+        where: { id: grant.userId },
+        select: { status: true, emailVerified: true, role: true },
+      }),
+    ]);
+    if (!session || session.userId !== grant.userId || session.expiresAt <= new Date()) return 401;
+    if (user?.status !== 'ACTIVE' || !user.emailVerified) return 403;
+    const actor: Actor = {
+      id: grant.userId,
+      requestId: grant.requestId,
+      role: user.role,
+      sessionId: grant.sessionId,
+      sessionCreatedAt: session.createdAt,
+      sessionExpiresAt: session.expiresAt,
+    };
+    try {
+      await requireMfa(this.db, actor, this.config.REQUIRE_PRIVILEGED_MFA);
+    } catch {
+      return 403;
+    }
+    const { personas } = await this.access.context(actor);
+    const allowed = new Set(toolsFor(personas));
+    return { actor, requestId: grant.requestId, tools: grant.tools.filter((t) => allowed.has(t)) };
+  }
+
+  private spend(grant: ToolGrant) {
+    const now = Date.now() / 1000;
+    for (const [id, entry] of this.used) if (entry.expiresAt < now) this.used.delete(id);
+    const entry = this.used.get(grant.requestId) ?? { count: 0, expiresAt: grant.expiresAt };
+    entry.count += 1;
+    this.used.set(grant.requestId, entry);
+    return entry.count <= MAX_MCP_CALLS_PER_REQUEST;
+  }
+
+  async handle(req: ExpressRequest, res: ExpressResponse) {
+    if (req.method !== 'POST') {
+      res.status(405).set('Allow', 'POST').json({ code: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const caller = await this.authorize(req.headers.authorization);
+    if (typeof caller === 'number') {
+      res.status(caller).json({ code: caller === 429 ? 'TOO_MANY_CALLS' : 'UNAUTHORIZED' });
+      return;
+    }
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(req.headers))
+      if (typeof value === 'string' && name !== 'authorization') headers.set(name, value);
+    const request = new Request(`http://internal${req.originalUrl}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(req.body ?? null),
+    });
+    const response = await this.handler.fetch(request, {
+      parsedBody: req.body,
+      authInfo: {
+        token: 'verified',
+        clientId: 'nasouj-worker',
+        scopes: caller.tools,
+        extra: { caller },
+      },
+    });
+    res.status(response.status);
+    for (const [name, value] of response.headers) res.setHeader(name, value);
+    res.send(Buffer.from(await response.arrayBuffer()));
+  }
+}

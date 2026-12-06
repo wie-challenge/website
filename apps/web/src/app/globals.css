@@ -2582,6 +2582,11 @@
 .nasouj-typing i:nth-child(3) {
   animation-delay: 300ms;
 }
+.nasouj-status {
+  margin-inline-start: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
 @keyframes nasouj-typing {
   50% {
     opacity: 0.3;

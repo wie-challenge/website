@@ -96,9 +96,12 @@ export async function createApp(options: { config?: AppConfig; arcjet?: ArcjetNe
   app.use((req: Request, _res: Response, next: NextFunction) => {
     try {
       const isSignedWebhook = req.method === 'POST' && req.path === '/api/v1/webhooks/dhmad';
+      // Server-to-server from the Nasouj worker; authorized by a signed tool token instead.
+      const isToolCall = req.method === 'POST' && req.path === '/internal/mcp';
       if (
         !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
         !isSignedWebhook &&
+        !isToolCall &&
         (req.headers.origin !== config.PUBLIC_APP_URL || !req.is('application/json'))
       )
         fail(

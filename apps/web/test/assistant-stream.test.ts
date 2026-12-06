@@ -52,3 +52,32 @@ test('offers the guide only for recognized pre-stream 503 errors', async () => {
     { message: 'ASSISTANT_GUIDE_FALLBACK' },
   );
 });
+
+const status = { version: 1, requestId, seq: 0, type: 'status', stage: 'tool', tool: 'get_order' };
+test('reports tool progress before the first text', async () => {
+  const tools: string[] = [];
+  let text = '';
+  await readAssistantStream(
+    stream([status, { ...delta, seq: 1 }, { ...done, seq: 2 }]),
+    (d) => {
+      text += d;
+    },
+    (tool) => tools.push(tool),
+  );
+  assert.deepEqual(tools, ['get_order']);
+  assert.equal(text, delta.text);
+});
+test('a failure after tool progress but before any text falls back to the guide', async () => {
+  const failed = { version: 1, requestId, seq: 1, type: 'error', code: 'ASSISTANT_UNAVAILABLE' };
+  await assert.rejects(
+    readAssistantStream(stream([status, failed]), () => {}),
+    {
+      message: 'ASSISTANT_GUIDE_FALLBACK',
+    },
+  );
+  const late = { ...failed, seq: 2 };
+  await assert.rejects(
+    readAssistantStream(stream([status, { ...delta, seq: 1 }, late]), () => {}),
+    { message: 'ASSISTANT_UNAVAILABLE' },
+  );
+});

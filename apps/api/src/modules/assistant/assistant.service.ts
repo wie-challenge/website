@@ -8,6 +8,8 @@ import type { Actor } from '../../common/identity.js';
 import { logger } from '../../common/logging.js';
 import { AccessService } from '../foundation/access.service.js';
 import { openAssistantTransport } from './assistant.transport.js';
+import { toolsFor } from './assistant-tools.js';
+import { mintToolToken } from './tool-token.js';
 
 @Injectable()
 export class AssistantService {
@@ -80,12 +82,24 @@ export class AssistantService {
       const opened = await Promise.race([pending, finished]);
       abort.signal.throwIfAborted();
       if (!opened) return;
+      const toolSecret = this.config.ASSISTANT_TOOLS_ENABLED
+        ? this.config.ASSISTANT_TOOL_TOKEN_SECRET
+        : undefined;
+      const toolToken = toolSecret
+        ? await mintToolToken(toolSecret, {
+            userId: actor.id,
+            sessionId: actor.sessionId,
+            requestId,
+            tools: toolsFor(context.personas),
+          })
+        : undefined;
       const request = assistantRequestSchema.parse({
         version: 1,
         requestId,
         deadline,
         personas: context.personas,
         chat,
+        ...(toolToken ? { toolToken } : {}),
       });
       await Promise.race([
         finished,
@@ -98,7 +112,8 @@ export class AssistantService {
               stop('ASSISTANT_UNAVAILABLE');
               return;
             }
-            if (!res.headersSent && event.type !== 'delta') {
+            // A tool status may come before the first text; it starts the stream too.
+            if (!res.headersSent && event.type !== 'delta' && event.type !== 'status') {
               stop(event.type === 'error' ? event.code : 'ASSISTANT_UNAVAILABLE');
               return;
             }
@@ -119,7 +134,7 @@ export class AssistantService {
             }
             send(event);
             seq += 1;
-            if (event.type !== 'delta') {
+            if (event.type === 'done' || event.type === 'error') {
               outcome = event.type === 'done' ? 'done' : event.code;
               complete = true;
               finish();

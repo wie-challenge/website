@@ -2,11 +2,16 @@ import {
   assistantChatSchema,
   assistantEventSchema,
   type AssistantChat,
+  type AssistantToolName,
   type MeView,
 } from '@nasj/contracts';
 import { apiFetch } from './api';
 
-export async function readAssistantStream(response: Response, onText: (text: string) => void) {
+export async function readAssistantStream(
+  response: Response,
+  onText: (text: string) => void,
+  onStatus: (tool: AssistantToolName) => void = () => {},
+) {
   if (
     response.status === 503 &&
     response.headers.get('content-type')?.startsWith('application/json')
@@ -39,7 +44,17 @@ export async function readAssistantStream(response: Response, onText: (text: str
     requestId ??= event.requestId;
     if (done || event.requestId !== requestId || event.seq !== seq++)
       throw new Error('INVALID_STREAM');
-    if (event.type === 'error') throw new Error(event.code);
+    // Nothing shown yet (only tool progress): the scripted guide is still the best answer.
+    if (event.type === 'error')
+      throw new Error(
+        length === 0 && event.code === 'ASSISTANT_UNAVAILABLE'
+          ? 'ASSISTANT_GUIDE_FALLBACK'
+          : event.code,
+      );
+    if (event.type === 'status') {
+      if (length === 0) onStatus(event.tool);
+      return;
+    }
     if (event.type === 'done') {
       done = true;
       return;
@@ -74,6 +89,7 @@ export async function streamAssistant(
   chat: AssistantChat,
   signal: AbortSignal,
   onText: (text: string) => void,
+  onStatus?: (tool: AssistantToolName) => void,
 ) {
   assistantChatSchema.parse(chat);
   const { csrfToken } = await apiFetch<MeView>('/api/v1/me');
@@ -91,5 +107,5 @@ export async function streamAssistant(
     body: JSON.stringify(chat),
     signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
   });
-  await readAssistantStream(response, onText);
+  await readAssistantStream(response, onText, onStatus);
 }

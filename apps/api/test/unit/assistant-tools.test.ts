@@ -1,0 +1,424 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import type { Request, Response } from 'express';
+import { HttpException } from '@nestjs/common';
+import { SignJWT } from 'jose';
+import {
+  assistantEventSchema,
+  assistantRequestSchema,
+  type AssistantEvent,
+  type MarketOrderView,
+} from '@nasj/contracts';
+import { AssistantService } from '../../src/modules/assistant/assistant.service.js';
+import type { openAssistantTransport } from '../../src/modules/assistant/assistant.transport.js';
+import {
+  AssistantMcpService,
+  MAX_MCP_CALLS_PER_REQUEST,
+} from '../../src/modules/assistant/assistant-mcp.service.js';
+import { runTool, toolsFor } from '../../src/modules/assistant/assistant-tools.js';
+import { mintToolToken, verifyToolToken } from '../../src/modules/assistant/tool-token.js';
+import type { AccessService } from '../../src/modules/foundation/access.service.js';
+import type { MarketService } from '../../src/modules/market/market.service.js';
+import type { PrismaService } from '../../src/database/prisma.service.js';
+import type { Actor } from '../../src/common/identity.js';
+import { validateEnvironment } from '../../src/config/env.js';
+
+const SECRET = 't'.repeat(64);
+const config = (extra = {}) =>
+  validateEnvironment({
+    PUBLIC_APP_URL: 'http://localhost:3000',
+    DATABASE_URL: 'postgresql://unused:unused@localhost/test',
+    BETTER_AUTH_SECRET: 'a'.repeat(64),
+    ASSISTANT_LIVE_ENABLED: 'true',
+    ASSISTANT_AMQP_URL: 'amqp://unused:unused@localhost',
+    ASSISTANT_TOOLS_ENABLED: 'true',
+    ASSISTANT_TOOL_TOKEN_SECRET: SECRET,
+    ...extra,
+  });
+const actor: Actor = {
+  id: 'user-1',
+  role: 'USER',
+  sessionId: 'session-1',
+  sessionCreatedAt: new Date(),
+  sessionExpiresAt: new Date(Date.now() + 3600000),
+};
+const grant = {
+  userId: 'user-1',
+  sessionId: 'session-1',
+  requestId: '11111111-1111-4111-8111-111111111111',
+  tools: toolsFor(['BUYER_REPRESENTATIVE']),
+};
+
+// --- Config and token ----------------------------------------------------------------------
+
+test('tools need their own secret, different from the auth secret', () => {
+  assert.throws(() => config({ ASSISTANT_TOOL_TOKEN_SECRET: '' }), /required/);
+  assert.throws(() => config({ ASSISTANT_TOOL_TOKEN_SECRET: 'a'.repeat(64) }), /differ/);
+  assert.equal(
+    config({ ASSISTANT_TOOLS_ENABLED: 'false', ASSISTANT_TOOL_TOKEN_SECRET: '' })
+      .ASSISTANT_TOOLS_ENABLED,
+    false,
+  );
+});
+
+test('a tool token round-trips and rejects tampering, other secrets and unknown tools', async () => {
+  const token = await mintToolToken(SECRET, grant);
+  const verified = await verifyToolToken(SECRET, token);
+  assert.deepEqual({ ...verified, expiresAt: 0 }, { ...grant, expiresAt: 0 });
+  assert.equal(await verifyToolToken('x'.repeat(64), token), null);
+  const [head, , sig] = token.split('.');
+  const forged = Buffer.from(JSON.stringify({ sub: 'admin', tools: grant.tools })).toString(
+    'base64url',
+  );
+  assert.equal(await verifyToolToken(SECRET, `${head}.${forged}.${sig}`), null);
+  const key = new TextEncoder().encode(SECRET);
+  const base = () =>
+    new SignJWT({ sid: 's', tools: ['delete_everything'] })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuer('nasj-api')
+      .setAudience('nasouj-mcp')
+      .setSubject('u')
+      .setJti('r')
+      .setIssuedAt();
+  assert.equal(
+    await verifyToolToken(SECRET, await base().setExpirationTime('60s').sign(key)),
+    null,
+  );
+  const expired = await new SignJWT({ sid: 's', tools: [] })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer('nasj-api')
+    .setAudience('nasouj-mcp')
+    .setSubject('u')
+    .setJti('r')
+    .setIssuedAt(Math.floor(Date.now() / 1000) - 300)
+    .setExpirationTime(Math.floor(Date.now() / 1000) - 200)
+    .sign(key);
+  assert.equal(await verifyToolToken(SECRET, expired), null);
+  const csrfLike = await new SignJWT({ sid: 's', purpose: 'csrf' })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('1h')
+    .sign(key);
+  assert.equal(await verifyToolToken(SECRET, csrfLike), null);
+});
+
+// --- Chat service: token minting and status events ------------------------------------------
+
+class Output extends EventEmitter {
+  headersSent = false;
+  destroyed = false;
+  writableEnded = false;
+  chunks: AssistantEvent[] = [];
+  status() {
+    return this;
+  }
+  set() {
+    return this;
+  }
+  flushHeaders() {
+    this.headersSent = true;
+  }
+  write(line: string) {
+    this.chunks.push(JSON.parse(line));
+    return true;
+  }
+  end() {
+    this.writableEnded = true;
+  }
+}
+const chat = { language: 'en' as const, messages: [{ role: 'user' as const, content: 'Orders?' }] };
+const access = (personas: string[]) =>
+  ({ context: async () => ({ personas }) }) as unknown as AccessService;
+
+test('the request carries a token for this user and request only when tools are on', async () => {
+  for (const enabled of [true, false]) {
+    let seen: ReturnType<typeof assistantRequestSchema.parse> | undefined;
+    const transport: typeof openAssistantTransport = async () => ({
+      close: async () => {},
+      start: async (id, body, emit) => {
+        seen = assistantRequestSchema.parse(body);
+        emit({
+          version: 1,
+          requestId: id,
+          seq: 0,
+          type: 'status',
+          stage: 'tool',
+          tool: 'list_my_orders',
+        });
+        emit({ version: 1, requestId: id, seq: 1, type: 'delta', text: 'NSJ-1 is ready.' });
+        emit({ version: 1, requestId: id, seq: 2, type: 'done', provider: 'primary' });
+      },
+    });
+    const service = new AssistantService(
+      config({ ASSISTANT_TOOLS_ENABLED: String(enabled) }),
+      access(['BUYER_REPRESENTATIVE']),
+      transport,
+    );
+    const out = new Output();
+    await service.stream(actor, chat, out as unknown as Response);
+    assert.deepEqual(
+      out.chunks.map((e) => e.type),
+      ['status', 'delta', 'done'],
+    );
+    if (!enabled) {
+      assert.equal(seen?.toolToken, undefined);
+      continue;
+    }
+    const verified = await verifyToolToken(SECRET, seen!.toolToken!);
+    assert.equal(verified?.userId, actor.id);
+    assert.equal(verified?.sessionId, actor.sessionId);
+    assert.equal(verified?.requestId, seen!.requestId);
+    assert.deepEqual(verified?.tools, toolsFor(['BUYER_REPRESENTATIVE']));
+  }
+});
+
+test('a status event cannot name a tool outside the contract', () => {
+  const event = { version: 1, requestId: grant.requestId, seq: 0, type: 'status', stage: 'tool' };
+  assert.equal(assistantEventSchema.safeParse({ ...event, tool: 'get_order' }).success, true);
+  assert.equal(assistantEventSchema.safeParse({ ...event, tool: 'delete_order' }).success, false);
+});
+
+// --- Tools: projections and errors --------------------------------------------------------
+
+const order = (code: string, status: MarketOrderView['status']): MarketOrderView => ({
+  id: `id-${code}`,
+  code,
+  kind: 'CATALOG',
+  status,
+  title: 'Hand-painted mug',
+  description: null,
+  note: null,
+  neededBy: '2026-12-20T00:00:00.000Z',
+  photoUrl: null,
+  quantity: 20,
+  buyerName: 'Harbor Events',
+  associationName: 'Golden Thread',
+  totals: { subtotal: '560.000', tva: '106.400', stamp: '1.000', total: '667.400' },
+  artisanPay: '300.000',
+  priceStatus: 'NOT_NEEDED',
+  qualityStatus: 'NOT_CHECKED',
+  invoiceAvailable: true,
+  invoiceFinal: false,
+  billing: {
+    legalName: 'Harbor Events SARL',
+    taxId: '1234567A',
+  } as unknown as MarketOrderView['billing'],
+  estimatedFinish: null,
+  nasjDelivery: null,
+  packed: false,
+  items: [
+    { id: 'i', name: 'Mug', imageUrl: '/x', quantity: 20, unitPrice: '28.000', unitPay: '15' },
+  ],
+  women: [
+    {
+      id: 'w',
+      name: 'Fatma B.',
+      pay: '150',
+      paidRecorded: false,
+      paymentChecked: false,
+      proofUrl: null,
+    },
+  ],
+  ratings: [{ role: 'COMPANY', stars: 2, qualityStars: null, comment: 'private comment' }],
+  canRate: false,
+  events: [
+    {
+      id: 'e',
+      status,
+      title: 'Your order is being made',
+      note: null,
+      actor: 'Nora Wells',
+      at: '2026-11-03T10:00:00.000Z',
+    },
+  ],
+  createdAt: '2026-11-03T10:00:00.000Z',
+});
+const market = {
+  listOrders: async () => [order('NSJ-1', 'WORKING'), order('NSJ-2', 'DELIVERED')],
+  getOrder: async (_a: Actor, id: string) => {
+    if (id === 'id-NSJ-1') return order('NSJ-1', 'WORKING');
+    throw new HttpException({ code: 'NOT_FOUND' }, 404);
+  },
+  cart: async () => {
+    throw new HttpException({ code: 'FORBIDDEN' }, 403);
+  },
+  listProducts: async () => [],
+  notifications: async () => ({ unread: 0, items: [] }),
+} as unknown as MarketService;
+
+test('order tools return small projections without personal or internal data', async () => {
+  const detail = await runTool(market, actor, 'get_order', { order: 'nsj-1' });
+  assert.ok(detail.ok);
+  const text = JSON.stringify(detail.data);
+  for (const secret of [
+    'Fatma',
+    'taxId',
+    '1234567A',
+    'Nora Wells',
+    'private comment',
+    'artisanPay',
+    '300.000',
+  ])
+    assert.equal(text.includes(secret), false, `leaked ${secret}`);
+  assert.match(text, /"code":"NSJ-1"/);
+  const open = await runTool(market, actor, 'list_my_orders', { status: 'open' });
+  assert.ok(open.ok);
+  assert.deepEqual(
+    (open.data as { orders: { code: string }[] }).orders.map((o) => o.code),
+    ['NSJ-1'],
+  );
+});
+
+test('service errors become short codes and bad input never reaches the service', async () => {
+  assert.deepEqual(await runTool(market, actor, 'get_order', { order: 'id-missing' }), {
+    ok: false,
+    code: 'NOT_FOUND',
+  });
+  assert.deepEqual(await runTool(market, actor, 'get_order', { order: 'NSJ-999' }), {
+    ok: false,
+    code: 'NOT_FOUND',
+  });
+  assert.deepEqual(await runTool(market, actor, 'get_my_cart', {}), {
+    ok: false,
+    code: 'FORBIDDEN',
+  });
+  for (const input of [{ order: "x'; drop" }, { order: 'NSJ-1', extra: 1 }, {}])
+    assert.deepEqual(await runTool(market, actor, 'get_order', input), {
+      ok: false,
+      code: 'INVALID_INPUT',
+    });
+});
+
+// --- MCP endpoint: authorization and wiring -----------------------------------------------
+
+function fakeDb(state: {
+  session?: { userId: string; expiresAt: Date } | null;
+  user?: { status: string; emailVerified: boolean } | null;
+}) {
+  return {
+    session: {
+      findUnique: async () =>
+        state.session === undefined
+          ? { userId: 'user-1', createdAt: new Date(), expiresAt: new Date(Date.now() + 60000) }
+          : state.session && { createdAt: new Date(), ...state.session },
+    },
+    user: {
+      findUnique: async () =>
+        state.user === undefined
+          ? { status: 'ACTIVE', emailVerified: true, role: 'USER' }
+          : state.user && { role: 'USER', ...state.user },
+    },
+  } as unknown as PrismaService;
+}
+const mcp = (db = fakeDb({}), personas = ['BUYER_REPRESENTATIVE'], extra = {}) =>
+  new AssistantMcpService(config(extra), db, access(personas), market);
+const bearer = async (g = grant) => `Bearer ${await mintToolToken(SECRET, g)}`;
+
+test('the endpoint refuses missing, forged, revoked and switched-off access', async () => {
+  assert.equal(await mcp().authorize(undefined), 401);
+  assert.equal(await mcp().authorize('Bearer not-a-token-at-all-really'), 401);
+  assert.equal(await mcp(fakeDb({ session: null })).authorize(await bearer()), 401);
+  assert.equal(
+    await mcp(
+      fakeDb({ session: { userId: 'someone-else', expiresAt: new Date(Date.now() + 60000) } }),
+    ).authorize(await bearer()),
+    401,
+  );
+  assert.equal(
+    await mcp(
+      fakeDb({ session: { userId: 'user-1', expiresAt: new Date(Date.now() - 1) } }),
+    ).authorize(await bearer()),
+    401,
+  );
+  assert.equal(
+    await mcp(fakeDb({ user: { status: 'SUSPENDED', emailVerified: true } })).authorize(
+      await bearer(),
+    ),
+    403,
+  );
+  assert.equal(
+    await mcp(fakeDb({}), ['BUYER_REPRESENTATIVE'], { ASSISTANT_TOOLS_ENABLED: 'false' }).authorize(
+      await bearer(),
+    ),
+    401,
+  );
+});
+
+test('a token never grants more than the current personas, and calls are bounded', async () => {
+  const caller = await mcp(fakeDb({}), ['ASSOCIATION_COORDINATOR']).authorize(await bearer());
+  assert.ok(typeof caller === 'object');
+  assert.equal(caller.tools.includes('get_my_cart'), false);
+  const service = mcp();
+  const header = await bearer({ ...grant, requestId: '22222222-2222-4222-8222-222222222222' });
+  for (let i = 0; i < MAX_MCP_CALLS_PER_REQUEST; i++)
+    assert.equal(typeof (await service.authorize(header)), 'object');
+  assert.equal(await service.authorize(header), 429);
+  await service.onModuleDestroy();
+});
+
+class Reply {
+  code = 0;
+  headers: Record<string, string> = {};
+  body = '';
+  status(code: number) {
+    this.code = code;
+    return this;
+  }
+  set(name: string, value: string) {
+    this.headers[name] = value;
+    return this;
+  }
+  setHeader(name: string, value: string) {
+    this.headers[name] = value;
+  }
+  json(value: unknown) {
+    this.body = JSON.stringify(value);
+  }
+  send(value: Buffer) {
+    this.body = value.toString('utf8');
+  }
+}
+async function rpc(
+  service: AssistantMcpService,
+  authorization: string,
+  method: string,
+  params = {},
+) {
+  const body = { jsonrpc: '2.0', id: 7, method, params };
+  const req = {
+    method: 'POST',
+    originalUrl: '/internal/mcp',
+    headers: {
+      authorization,
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': '2025-06-18',
+    },
+    body,
+  } as unknown as Request;
+  const res = new Reply();
+  await service.handle(req, res as unknown as Response);
+  const line = res.body.split('\n').find((l) => l.startsWith('data:'));
+  return { code: res.code, message: JSON.parse(line ? line.slice(5) : res.body) };
+}
+
+test('MCP lists only allowed tools and returns tool results to an authorized caller', async () => {
+  const service = mcp(fakeDb({}), ['ASSOCIATION_COORDINATOR']);
+  const header = await bearer({ ...grant, requestId: '33333333-3333-4333-8333-333333333333' });
+  const listed = await rpc(service, header, 'tools/list');
+  assert.equal(listed.code, 200);
+  const names = listed.message.result.tools.map((t: { name: string }) => t.name);
+  assert.deepEqual(names.sort(), toolsFor(['ASSOCIATION_COORDINATOR']).sort());
+  const cart = await rpc(service, header, 'tools/call', { name: 'get_my_cart', arguments: {} });
+  assert.ok(cart.message.error, 'a tool outside the persona list does not exist');
+  const found = await rpc(service, header, 'tools/call', {
+    name: 'get_order',
+    arguments: { order: 'NSJ-1' },
+  });
+  assert.match(found.message.result.content[0].text, /"code":"NSJ-1"/);
+  const refused = await rpc(service, 'Bearer nope-nope-nope-nope-nope', 'tools/list');
+  assert.equal(refused.code, 401);
+  await service.onModuleDestroy();
+});
