@@ -2,7 +2,7 @@
 import { ShoppingCart } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type {
   IdentityContext,
   MarketBilling,
@@ -236,6 +236,7 @@ export function BillingButton({
 }
 
 export function Cart() {
+  const checkoutAttempt = useRef<{ payload: string; key: string } | null>(null);
   const router = useRouter();
   const cart = useResource<MarketCartView>('/api/v1/market/cart');
   const [error, setError] = useState('');
@@ -364,10 +365,17 @@ export function Cart() {
                   successMessage="Your request was sent."
                   action={async (data) => {
                     const neededBy = text(data, 'neededBy');
+                    const body = { note: text(data, 'note'), ...(neededBy ? { neededBy } : {}) };
+                    const payload = JSON.stringify(body);
+                    if (checkoutAttempt.current?.payload !== payload)
+                      checkoutAttempt.current = { payload, key: crypto.randomUUID() };
+                    const attempt = checkoutAttempt.current;
                     await apiFetch('/api/v1/market/cart/checkout', {
                       method: 'POST',
-                      body: { note: text(data, 'note'), ...(neededBy ? { neededBy } : {}) },
+                      body,
+                      idempotencyKey: attempt.key,
                     });
+                    if (checkoutAttempt.current === attempt) checkoutAttempt.current = null;
                     router.push('/orders');
                   }}
                 >
