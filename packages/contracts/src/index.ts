@@ -108,3 +108,32 @@ export * from './batch12.js';
 export * from './market.js';
 export * from './assistant.js';
 export * from './wellness.js';
+
+export * from './wellness/types.js';
+export * from './wellness/schemas.js';
+export * from './wellness/jcs.js';
+export {
+  CANONICAL_WIRE_SCHEMA_FILES,
+  acceptedEventToWire,
+  aggregatableFromAccepted,
+  aggregateCanonicalDaily,
+  aggregateCanonicalWeekly,
+  addLocalDays,
+  assertCanonicalDeviceEvent,
+  buildAcceptedEvent,
+  canonicalEventDigest,
+  dailySummaryToWire,
+  deduplicateCanonicalEvents,
+  deviceEventDigestScope,
+  deviceEventFromWire,
+  deviceEventToWire,
+  isCanonicalIdentifier,
+  isCanonicalTimestamp,
+  localDayBounds,
+  weeklySummaryToWire,
+} from './wellness/wire.js';
+export {
+  canonicalDailyToLegacy,
+  canonicalWeeklyToLegacy,
+  legacyEventToAggregatable,
+} from './wellness/legacy-adapter.js';

@@ -13,6 +13,7 @@
       "playwright.config.ts",
       "playwright.demo.config.ts",
       "!**/node_modules",
+      "!packages/contracts/contracts",
       "!**/.next",
       "!**/dist",
       "!**/generated",
