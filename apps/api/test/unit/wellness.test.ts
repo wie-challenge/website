@@ -136,8 +136,8 @@ test('aggregateDailyWellnessSummary merges overlapping sensor_availability inter
   assert.ok(day1.validSensorCoverage > 0.5 && day1.validSensorCoverage <= 1.0);
   assert.equal(day1.dataCompleteness, 'no_reminders');
 
-  // Midnight boundary: 2026-12-01 has no events on that date, so coverage is null
-  assert.equal(day2.validSensorCoverage, null);
+  // The interval overlaps day 2 by two hours after its midnight clipping.
+  assert.equal(day2.validSensorCoverage, 0.666667);
   assert.equal(day2.dataCompleteness, 'insufficient_data');
 });
 
@@ -242,9 +242,13 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, pers
   assert.equal(device.physicalIngestionEnabled, false);
   assert.equal(device.provenance, 'simulated');
 
-  assert.throws(() => service.ingestPhysicalTelemetry(), {
+  assert.throws(() => service.ingestPhysicalTelemetry(actor), {
     status: 503,
   });
+  assert.throws(
+    () => service.ingestPhysicalTelemetry(makeActor({ id: 'user-admin-01', role: 'ADMIN' })),
+    { status: 403 },
+  );
 
   const weekly = aggregateWeeklyWellnessSummary({
     events: buildSimulatedWellnessScenarios(actor.id),
@@ -252,6 +256,38 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, pers
     startDate: '2026-11-24',
   });
   assert.equal(weekly.dailySummaries.length, 7);
+});
+
+test('WellnessService rejects malformed consent and numeric settings without mutating persisted state', async () => {
+  const store = new Map<string, WellnessRow>();
+  const service = new WellnessService(makeWellnessDb(store));
+  const actor = makeActor();
+  const before = await service.getSettings(actor);
+  const malformed = ['false', 'true', 0, 1, null, [], {}];
+
+  for (const key of ['collectionEnabled', 'syncEnabled', 'researchOptIn'] as const) {
+    for (const value of malformed) {
+      await assert.rejects(service.updateSettings(actor, { [key]: value }), { status: 400 });
+    }
+  }
+
+  for (const value of [
+    '60000',
+    null,
+    [],
+    {},
+    60_000.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    59_999,
+    14_400_001,
+  ]) {
+    await assert.rejects(service.updateSettings(actor, { reminderIntervalMs: value }), {
+      status: 400,
+    });
+  }
+
+  assert.deepEqual(await service.getSettings(actor), before);
 });
 
 test('TypeScript summary aggregation matches Python Phase 5A reference implementation semantics when ai-backend venv is present', () => {

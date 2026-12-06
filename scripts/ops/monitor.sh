@@ -28,8 +28,27 @@ pg_isready -h 127.0.0.1 -q || fault postgres-tcp
 curl -fsS --max-time 10 "http://127.0.0.1:${web_port}/" >/dev/null || fault web
 curl -fsS --max-time 10 "http://127.0.0.1:${api_port}/api/health/ready" |
   python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "ready")' || fault api
-timeout 15 runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
-  "$CURRENT_LINK/apps/api/dist/jobs/main.js" --status >/dev/null 2>&1 || fault worker-status
+if worker_status=$(
+  timeout 15 runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
+    "$CURRENT_LINK/apps/api/dist/jobs/main.js" --status 2>/dev/null
+); then
+  if ! printf '%s' "$worker_status" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+counts = {row.get("status"): row.get("_count", 0) for row in data.get("counts", [])}
+failed = int(counts.get("FAILED", 0))
+quarantined = int(data.get("quarantinedWebhooks", 0))
+if failed > 0:
+    sys.stderr.write(f"NASJ_MONITOR_OUTBOX_FAILED count={failed}\n")
+if quarantined > 0:
+    sys.stderr.write(f"NASJ_MONITOR_WEBHOOK_QUARANTINED count={quarantined}\n")
+sys.exit(1 if (failed > 0 or quarantined > 0) else 0)
+'; then
+    fault worker-alerts
+  fi
+else
+  fault worker-status
+fi
 curl -fsS --max-time 10 "$PUBLIC_HEALTH_URL" |
   python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "ready")' || fault https
 host=${PUBLIC_HEALTH_URL#https://}; host=${host%%/*}

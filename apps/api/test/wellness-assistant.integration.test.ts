@@ -101,7 +101,7 @@ test('PostgreSQL persistence: restarting nestjs-api preserves WellnessSettings a
     // 1. Update WellnessSettings on app1
     const patchRes = await call(
       base1,
-      '/wellness/me/settings',
+      '/api/v1/wellness/me/settings',
       'PATCH',
       {
         reminderIntervalMs: 300_000,
@@ -126,7 +126,7 @@ test('PostgreSQL persistence: restarting nestjs-api preserves WellnessSettings a
     await app2.listen(0, '127.0.0.1');
     const base2 = await app2.getUrl();
 
-    const getRes = await call(base2, '/wellness/me/settings');
+    const getRes = await call(base2, '/api/v1/wellness/me/settings');
     assert.equal(getRes.status, 200);
     const reloaded = (await getRes.json()) as typeof patched;
     assert.equal(reloaded.reminderIntervalMs, 300_000);
