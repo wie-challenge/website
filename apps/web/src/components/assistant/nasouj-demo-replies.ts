@@ -1,5 +1,5 @@
 // Scripted answers for the front-end preview. Replace with the streaming hook once the NestJS
-// assistant module exists (see ai-backend/docs/nasouj-tasks.md, B1 and B2).
+// assistant module exists (see ai-backend/docs/nasouj-assistant-plan.md).
 
 export type NasoujRole =
   | 'welcome'

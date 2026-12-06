@@ -37,7 +37,15 @@ export const assistantRequestSchema = z
 const base = { version: z.literal(1), requestId: z.uuid(), seq: z.number().int().min(0).max(4096) };
 export const assistantEventSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('delta'), text: z.string().min(1).max(4096) }).strict(),
-  z.object({ ...base, type: z.literal('done'), provider: z.enum(['fake', 'ollama']) }).strict(),
+  // Must equal DoneProvider in ai-backend/src/nasj_ai/assistant_v1/schemas.py.
+  // primary/fallback: which tier of the model router produced the answer.
+  z
+    .object({
+      ...base,
+      type: z.literal('done'),
+      provider: z.enum(['fake', 'ollama', 'primary', 'fallback']),
+    })
+    .strict(),
   z
     .object({
       ...base,

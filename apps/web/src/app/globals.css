@@ -2547,6 +2547,8 @@
 .nasouj-bubble {
   max-width: 85%;
   margin: 0;
+  /* Keep the line breaks of numbered steps in Nasouj's plain-text answers. */
+  white-space: pre-line;
   padding: 0.55rem 0.8rem;
   border-radius: 0.9rem;
   line-height: 1.45;
