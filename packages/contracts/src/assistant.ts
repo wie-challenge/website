@@ -94,6 +94,8 @@ export const assistantRequestSchema = z
 // Tool names the worker may report in a status event. Must equal the MCP tool names.
 // draw_gift_idea (buyers only) is run by the worker, which holds the image model key; the
 // website lists it, signs it into the token and stores the result (POST /internal/gift-ideas).
+// propose_* (agent mode, buyers only, ASSISTANT_AGENT_ENABLED) never change anything: they
+// check the request and return an action the widget shows as a card for the user to confirm.
 export const assistantToolNames = [
   'search_products',
   'get_my_cart',
@@ -101,8 +103,51 @@ export const assistantToolNames = [
   'get_order',
   'list_my_notifications',
   'draw_gift_idea',
+  'propose_cart_quantity',
+  'propose_cancel_order',
+  'propose_custom_request',
 ] as const;
 export type AssistantToolName = (typeof assistantToolNames)[number];
+
+// Agent mode: what Nasouj may propose. The widget shows each one as a card; only the user's
+// click calls the normal REST endpoint, with their own session and CSRF token, so every
+// permission and state check of that endpoint still applies. The AI never writes.
+const recordId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+export const assistantActionSchema = z.discriminatedUnion('kind', [
+  // PUT /api/v1/market/cart/:productId {quantity}: the cart line becomes this quantity.
+  z
+    .object({
+      kind: z.literal('set_cart_quantity'),
+      productId: recordId,
+      product: z.string().min(1).max(120),
+      quantity: z.number().int().min(1).max(100000),
+      inCart: z.number().int().min(0).max(100000),
+      pricePerPieceTnd: z.string().max(32),
+    })
+    .strict(),
+  // POST /api/v1/market/orders/:id/cancel {reason}: only while SENT or AWAITING_APPROVAL.
+  z
+    .object({
+      kind: z.literal('cancel_order'),
+      orderId: recordId,
+      code: z.string().min(1).max(32),
+      title: z.string().min(1).max(120),
+      reason: z.string().trim().min(3).max(1000),
+    })
+    .strict(),
+  // Opens /custom-request filled in; the buyer still adds the photo and sends the form.
+  z
+    .object({
+      kind: z.literal('custom_request'),
+      title: z.string().trim().min(3).max(120),
+      description: z.string().trim().min(10).max(2000),
+      quantity: z.number().int().min(1).max(100000),
+      ideaId: uploadId.optional(),
+    })
+    .strict(),
+]);
+export type AssistantAction = z.infer<typeof assistantActionSchema>;
+export const ASSISTANT_MAX_ACTIONS_PER_ANSWER = 3;
 const base = { version: z.literal(1), requestId: z.uuid(), seq: z.number().int().min(0).max(4096) };
 export const assistantEventSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('delta'), text: z.string().min(1).max(4096) }).strict(),
@@ -121,6 +166,8 @@ export const assistantEventSchema = z.discriminatedUnion('type', [
   // A gift idea image Nasouj drew (draw_gift_idea), stored as one of the user's uploads.
   // The widget loads it from GET /api/v1/assistant/uploads/:id. Never a product photo.
   z.object({ ...base, type: z.literal('image'), id: uploadId }).strict(),
+  // Agent mode: a proposal for the user to confirm (see assistantActionSchema).
+  z.object({ ...base, type: z.literal('action'), action: assistantActionSchema }).strict(),
   // Must equal DoneProvider in ai-backend/src/nasj_ai/assistant_v1/schemas.py.
   // primary/fallback: which tier of the model router produced the answer.
   z

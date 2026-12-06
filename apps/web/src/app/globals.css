@@ -2715,6 +2715,49 @@
   color: var(--muted-foreground);
   font-size: 0.75rem;
 }
+.nasouj-action {
+  display: grid;
+  gap: 0.4rem;
+  max-width: 17rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--white);
+  font-size: 0.85rem;
+}
+.nasouj-action p {
+  margin: 0;
+}
+.nasouj-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.nasouj-action-confirm,
+.nasouj-action-dismiss {
+  min-height: 32px;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.4rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nasouj-action-confirm {
+  border: 0;
+  background: var(--terracotta-ink);
+  color: var(--white);
+  text-align: center;
+  text-decoration: none;
+}
+.nasouj-action-dismiss {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink);
+}
+.nasouj-action-confirm:disabled,
+.nasouj-action-dismiss:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
 .nasouj-idea a {
   color: var(--terracotta-ink);
   font-size: 0.8rem;

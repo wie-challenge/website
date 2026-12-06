@@ -12,6 +12,7 @@ import {
 } from './nasouj-demo-replies';
 import {
   assistantUploadMimes,
+  type AssistantAction,
   type AssistantChat,
   type AssistantUploadView,
 } from '@nasj/contracts';
@@ -27,6 +28,7 @@ import {
   voiceSupported,
   type VoiceProblem,
 } from '@/lib/voice-recorder';
+import { NasoujActionCard } from './nasouj-action-card';
 import { nasoujArt } from './nasouj-assets';
 
 type Message = {
@@ -37,6 +39,7 @@ type Message = {
   guide?: boolean;
   file?: string;
   image?: string; // a gift idea Nasouj drew: one of the user's uploads (24 hours)
+  actions?: AssistantAction[]; // agent mode proposals, each confirmed by the user
 };
 
 const locales: { id: NasoujLocale; label: string; name: string }[] = [
@@ -63,6 +66,9 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     get_order: 'Checking this order…',
     list_my_notifications: 'Checking your notifications…',
     draw_gift_idea: 'Drawing a gift idea…',
+    propose_cart_quantity: 'Preparing a proposal…',
+    propose_cancel_order: 'Preparing a proposal…',
+    propose_custom_request: 'Preparing a proposal…',
     reading: 'Reading your file…',
   },
   fr: {
@@ -72,6 +78,9 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     get_order: 'Lecture de cette commande…',
     list_my_notifications: 'Lecture de vos notifications…',
     draw_gift_idea: 'Dessin d’une idée de cadeau…',
+    propose_cart_quantity: 'Préparation d’une proposition…',
+    propose_cancel_order: 'Préparation d’une proposition…',
+    propose_custom_request: 'Préparation d’une proposition…',
     reading: 'Lecture de votre fichier…',
   },
   ar: {
@@ -81,6 +90,9 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     get_order: 'نثبت في الطلبية هاذي…',
     list_my_notifications: 'نثبت في الإشعارات متاعك…',
     draw_gift_idea: 'نرسم فكرة هدية…',
+    propose_cart_quantity: 'نحضّر اقتراح…',
+    propose_cancel_order: 'نحضّر اقتراح…',
+    propose_custom_request: 'نحضّر اقتراح…',
     reading: 'نقرا في الملف متاعك…',
   },
 };
@@ -332,6 +344,14 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
           if (active.current !== controller) return;
           setMessages((current) => current.map((m) => (m.id === id ? { ...m, image } : m)));
         },
+        (action) => {
+          if (active.current !== controller) return;
+          setMessages((current) =>
+            current.map((m) =>
+              m.id === id ? { ...m, actions: [...(m.actions ?? []), action] } : m,
+            ),
+          );
+        },
       );
       if (active.current === controller) {
         setMessages((current) => current.map((m) => (m.id === id ? { ...m, complete: true } : m)));
@@ -465,6 +485,9 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
                 <Link href={`/custom-request?idea=${message.image}`}>{ideaCopy[locale].use}</Link>
               </figure>
             )}
+            {message.actions?.map((action) => (
+              <NasoujActionCard key={JSON.stringify(action)} action={action} locale={locale} />
+            ))}
             {message.file && (
               <small className="nasouj-file-note" dir="auto">
                 <FileText aria-hidden="true" size={14} />

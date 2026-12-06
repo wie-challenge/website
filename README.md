@@ -232,6 +232,9 @@ Read tools and attached files need two server-only settings:
 - `ASSISTANT_TOOLS_ENABLED=true` (default false);
 - `ASSISTANT_TOOL_TOKEN_SECRET`: at least 48 characters, different from `BETTER_AUTH_SECRET`.
 
+`ASSISTANT_AGENT_ENABLED=true` (default false, needs the tools) turns on agent mode: Nasouj may
+propose cart, cancel and custom request actions to buyers, each shown as a card the buyer confirms.
+
 The worker also needs `NASJ_CHAT_TOOLS_URL` pointing at the API's `/internal/mcp`. Never expose
 `/internal/*` publicly. Uploaded files live in the `AssistantUpload` table for 24 hours. Voice input needs no website setting; set
 `NASJ_CHAT_ELEVENLABS_API_KEY` on the worker for Derja (Omni alone handles English well). See

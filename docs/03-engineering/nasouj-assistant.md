@@ -192,10 +192,22 @@ event. The widget shows it from `GET /api/v1/assistant/uploads/:id` (owner only,
 labelled "AI concept image, not a product photo", with a link to `/custom-request?idea=<id>`.
 That form pre-fills the photo, which is then uploaded as a normal `ORDER_PHOTO`.
 
+## Agent mode (December 2026)
+
+With `ASSISTANT_AGENT_ENABLED=true` (needs `ASSISTANT_TOOLS_ENABLED`), buyers also get three
+proposal tools: `propose_cart_quantity`, `propose_cancel_order` and `propose_custom_request`.
+They only read and check (approved product and minimum quantity; order still `SENT` or
+`AWAITING_APPROVAL`). The result carries an `action`, which the worker turns into an `action`
+event validated by `assistantActionSchema` (at most 3 per answer). The widget shows a card;
+Confirm calls `PUT /api/v1/market/cart/:productId` or `POST /api/v1/market/orders/:id/cancel`
+with the user's own session and CSRF token, so every rule of those endpoints still applies. The
+custom request card opens `/custom-request` filled in; the buyer adds the photo and sends it.
+The model never writes anything.
+
 ## Limits
 
-Citations, durable history, submitted feedback, write actions (agent mode) and reading answers
-aloud are **NOT BUILT**. Gift idea images are concepts, not product photos or promises. Models can misread a digit, and safety instructions cannot
+Citations, durable history, submitted feedback, a per-organization agent switch and reading
+answers aloud are **NOT BUILT**. Gift idea images are concepts, not product photos or promises. Models can misread a digit, and safety instructions cannot
 guarantee factual accuracy or injection resistance. File content and tool results are labelled
 as data, never instructions. No model can perform payments, change records or grant
 permissions.

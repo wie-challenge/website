@@ -58,7 +58,13 @@ export class AssistantMcpService implements OnModuleDestroy {
             { requestId: caller!.requestId, tool: name, outcome: outcome.ok ? 'ok' : outcome.code },
             'Nasouj tool call',
           );
-          const body = outcome.ok ? outcome.data : { error: outcome.code };
+          // A proposal's action rides along for the worker, which turns it into an `action`
+          // event and never shows it to the model.
+          const body = !outcome.ok
+            ? { error: outcome.code }
+            : outcome.action
+              ? { ...(outcome.data as object), action: outcome.action }
+              : outcome.data;
           return {
             content: [{ type: 'text' as const, text: JSON.stringify(body) }],
             ...(outcome.ok ? {} : { isError: true }),
@@ -104,7 +110,7 @@ export class AssistantMcpService implements OnModuleDestroy {
       return 403;
     }
     const { personas } = await this.access.context(actor);
-    const allowed = new Set(toolsFor(personas));
+    const allowed = new Set(toolsFor(personas, this.config.ASSISTANT_AGENT_ENABLED));
     return {
       actor,
       requestId: grant.requestId,

@@ -6,6 +6,7 @@ import type { Request, Response } from 'express';
 import { HttpException } from '@nestjs/common';
 import { SignJWT } from 'jose';
 import {
+  assistantActionSchema,
   assistantEventSchema,
   assistantRequestSchema,
   type AssistantEvent,
@@ -544,4 +545,124 @@ test('the worker saves one gift idea per message, for buyers, within the daily c
   assert.equal((await saveIdea(service, undefined, jpeg)).code, 401);
   await service.onModuleDestroy();
   await coordinator.onModuleDestroy();
+});
+
+// --- Agent mode proposals -------------------------------------------------------------------
+
+const shop = {
+  ...market,
+  listOrders: async () => [order('NSJ-3', 'SENT'), order('NSJ-1', 'WORKING')],
+  listProducts: async () => [
+    { id: 'prod-cups', name: 'Nabeul cups', price: '12.500', minQuantity: 20 },
+  ],
+  cart: async () => ({ lines: [{ product: { id: 'prod-cups' }, quantity: 10 }] }),
+} as unknown as MarketService;
+
+test('proposal tools exist only for buyers, and only with agent mode on', () => {
+  const proposals = ['propose_cart_quantity', 'propose_cancel_order', 'propose_custom_request'];
+  const off = toolsFor(['BUYER_REPRESENTATIVE']);
+  const on = toolsFor(['BUYER_REPRESENTATIVE'], true);
+  assert.ok(proposals.every((t) => !off.includes(t as never) && on.includes(t as never)));
+  assert.ok(proposals.every((t) => !toolsFor(['NASJ_FINANCE'], true).includes(t as never)));
+  assert.throws(
+    () => config({ ASSISTANT_TOOLS_ENABLED: 'false', ASSISTANT_AGENT_ENABLED: 'true' }),
+    /ASSISTANT_AGENT_ENABLED needs ASSISTANT_TOOLS_ENABLED/,
+  );
+});
+
+test('a cart proposal is checked against the catalog and the minimum, and changes nothing', async () => {
+  const outcome = await runTool(shop, actor, 'propose_cart_quantity', {
+    product: 'prod-cups',
+    quantity: 30,
+  });
+  assert.ok(outcome.ok);
+  assert.deepEqual(outcome.action, {
+    kind: 'set_cart_quantity',
+    productId: 'prod-cups',
+    product: 'Nabeul cups',
+    quantity: 30,
+    inCart: 10,
+    pricePerPieceTnd: '12.500',
+  });
+  assert.ok(assistantActionSchema.safeParse(outcome.action).success);
+  assert.deepEqual(
+    await runTool(shop, actor, 'propose_cart_quantity', { product: 'prod-cups', quantity: 5 }),
+    { ok: true, data: { proposed: false, reason: 'BELOW_MINIMUM', minQuantity: 20 } },
+  );
+  assert.deepEqual(
+    await runTool(shop, actor, 'propose_cart_quantity', { product: 'nope', quantity: 30 }),
+    { ok: false, code: 'NOT_FOUND' },
+  );
+});
+
+test('only a waiting order can be proposed for cancelling', async () => {
+  const outcome = await runTool(shop, actor, 'propose_cancel_order', {
+    order: 'nsj-3',
+    reason: 'We changed the event date',
+  });
+  assert.ok(outcome.ok);
+  assert.deepEqual(outcome.action, {
+    kind: 'cancel_order',
+    orderId: 'id-NSJ-3',
+    code: 'NSJ-3',
+    title: 'Hand-painted mug',
+    reason: 'We changed the event date',
+  });
+  const working = await runTool(shop, actor, 'propose_cancel_order', {
+    order: 'NSJ-1',
+    reason: 'Too late?',
+  });
+  assert.deepEqual(working, {
+    ok: true,
+    data: { proposed: false, reason: 'NOT_CANCELLABLE', code: 'NSJ-1' },
+  });
+  assert.equal(
+    (await runTool(shop, actor, 'propose_cancel_order', { order: 'NSJ-3', reason: 'x' })).ok,
+    false,
+  );
+});
+
+test('a custom request proposal only carries checked text to the form', async () => {
+  const input = {
+    title: 'Wedding favours',
+    description: 'Small blue and white bowls for 120 guests',
+    quantity: 120,
+    ideaId: 'cmidea0000000000000000001',
+  };
+  const outcome = await runTool(shop, actor, 'propose_custom_request', input);
+  assert.ok(outcome.ok);
+  assert.deepEqual(outcome.action, { kind: 'custom_request', ...input });
+  assert.equal(
+    (await runTool(shop, actor, 'propose_custom_request', { ...input, ideaId: '../x' })).ok,
+    false,
+  );
+});
+
+test('MCP hands the proposal to the worker next to what the model reads', async () => {
+  const service = new AssistantMcpService(
+    config({ ASSISTANT_AGENT_ENABLED: 'true' }),
+    fakeDb({}),
+    access(['BUYER_REPRESENTATIVE']),
+    shop,
+    uploadsFake,
+  );
+  const header = await bearer({
+    ...grant,
+    tools: toolsFor(['BUYER_REPRESENTATIVE'], true),
+    requestId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  });
+  const result = await rpc(service, header, 'tools/call', {
+    name: 'propose_cancel_order',
+    arguments: { order: 'NSJ-3', reason: 'Event moved' },
+  });
+  const body = JSON.parse(result.message.result.content[0].text);
+  assert.equal(body.proposed, true);
+  assert.equal(body.action.kind, 'cancel_order');
+  // With agent mode off the same token offers no proposal tools.
+  const off = mcp();
+  const listed = await rpc(off, header, 'tools/list');
+  const names = listed.message.result.tools.map((t: { name: string }) => t.name);
+  assert.equal(names.includes('propose_cancel_order'), false);
+  await service.onModuleDestroy();
+  await off.onModuleDestroy();
 });

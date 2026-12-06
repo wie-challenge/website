@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { z } from 'zod';
 import type {
+  AssistantAction,
   AssistantToolName,
   MarketOrderView,
   MarketProductView,
@@ -113,6 +114,44 @@ export const toolInputs = {
         .describe('The handmade gift to draw, in English: craft, object, colours, materials'),
     })
     .strict(),
+  propose_cart_quantity: z
+    .object({
+      product: z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9_-]{1,128}$/)
+        .describe('Product id from search_products'),
+      quantity: z
+        .number()
+        .int()
+        .min(1)
+        .max(100000)
+        .describe('How many pieces the cart line should hold after confirming'),
+    })
+    .strict(),
+  propose_cancel_order: z
+    .object({
+      order: orderRef.describe('Order code such as NSJ-12, or the order id'),
+      reason: z.string().trim().min(3).max(300).describe("The buyer's reason, in their words"),
+    })
+    .strict(),
+  propose_custom_request: z
+    .object({
+      title: z.string().trim().min(3).max(120).describe('Short name of the piece'),
+      description: z
+        .string()
+        .trim()
+        .min(10)
+        .max(2000)
+        .describe('What the buyer wants: size, colours, materials, occasion'),
+      quantity: z.number().int().min(1).max(100000),
+      ideaId: z
+        .string()
+        .regex(/^[a-z0-9]{20,40}$/)
+        .optional()
+        .describe('Id of a gift idea image drawn in this chat, if the buyer wants to use it'),
+    })
+    .strict(),
 } satisfies Record<AssistantToolName, z.ZodType>;
 
 export const toolDescriptions: Record<AssistantToolName, string> = {
@@ -127,6 +166,12 @@ export const toolDescriptions: Record<AssistantToolName, string> = {
   list_my_notifications: "Read the user's 10 most recent NASJ notifications and the unread count.",
   draw_gift_idea:
     'Draw one concept image of a handmade Tunisian gift the buyer describes, to help them imagine a custom order. Only when the buyer asks to see or imagine a gift. The image is shown to the buyer; it is not a product photo and not a promise of the result. At most once per message.',
+  propose_cart_quantity:
+    "Propose setting how many pieces of one catalog product are in the buyer's cart. Changes nothing: the buyer sees a card and confirms it. Only when the buyer asks to add or change a cart quantity.",
+  propose_cancel_order:
+    'Propose cancelling one of the buyer\'s orders. Changes nothing: the buyer sees a card and confirms it. Only orders still at "Request sent" or "Awaiting approval" can be cancelled.',
+  propose_custom_request:
+    'Propose starting a custom request. Opens the custom request form filled in with this title, description and quantity (and the gift idea image, if given); the buyer adds the photo and sends it.',
 };
 
 // Server-side map: which personas may use which tool. The token's list is intersected with
@@ -137,17 +182,31 @@ const everyone: AssistantToolName[] = [
   'get_order',
   'list_my_notifications',
 ];
-export function toolsFor(personas: readonly Persona[]): AssistantToolName[] {
-  return personas.includes('BUYER_REPRESENTATIVE')
-    ? [...everyone, 'get_my_cart', 'draw_gift_idea']
-    : everyone;
+const proposals: AssistantToolName[] = [
+  'propose_cart_quantity',
+  'propose_cancel_order',
+  'propose_custom_request',
+];
+/** Agent mode (ASSISTANT_AGENT_ENABLED) adds the buyer's proposal tools. */
+export function toolsFor(personas: readonly Persona[], agent = false): AssistantToolName[] {
+  if (!personas.includes('BUYER_REPRESENTATIVE')) return everyone;
+  return [...everyone, 'get_my_cart', 'draw_gift_idea', ...(agent ? proposals : [])];
 }
 
 export type ToolOutcome =
-  | { ok: true; data: unknown }
+  | { ok: true; data: unknown; action?: AssistantAction }
   | { ok: false; code: 'NOT_FOUND' | 'FORBIDDEN' | 'INVALID_INPUT' | 'UNAVAILABLE' };
 
 const OPEN = new Set(['SENT', 'AWAITING_APPROVAL', 'WORKING', 'AT_NASJ', 'ON_THE_WAY']);
+// The statuses MarketService.cancel accepts.
+const CANCELLABLE = new Set(['SENT', 'AWAITING_APPROVAL']);
+
+async function findOrder(market: Market, actor: Actor, order: string) {
+  const code = /^nsj-\d+$/i.test(order) ? order.toUpperCase() : null;
+  return code
+    ? (await market.listOrders(actor)).find((o) => o.code === code)
+    : await market.getOrder(actor, order);
+}
 
 export async function runTool(
   market: Market,
@@ -196,12 +255,69 @@ export async function runTool(
       }
       case 'get_order': {
         const { order } = parsed.data as z.infer<typeof toolInputs.get_order>;
-        const code = /^nsj-\d+$/i.test(order) ? order.toUpperCase() : null;
-        const found = code
-          ? (await market.listOrders(actor)).find((o) => o.code === code)
-          : await market.getOrder(actor, order);
+        const found = await findOrder(market, actor, order);
         if (!found) return { ok: false, code: 'NOT_FOUND' };
         return { ok: true, data: orderDetail(found) };
+      }
+      // Proposals: read and check only. The `action` goes to the widget as a card; the model
+      // gets `data`, which says nothing has changed yet.
+      case 'propose_cart_quantity': {
+        const input = parsed.data as z.infer<typeof toolInputs.propose_cart_quantity>;
+        const found = (await market.listProducts(actor, {})).find((p) => p.id === input.product);
+        if (!found) return { ok: false, code: 'NOT_FOUND' };
+        if (input.quantity < found.minQuantity)
+          return {
+            ok: true,
+            data: { proposed: false, reason: 'BELOW_MINIMUM', minQuantity: found.minQuantity },
+          };
+        const cart = await market.cart(actor);
+        const inCart = cart.lines.find((l) => l.product.id === found.id)?.quantity ?? 0;
+        return {
+          ok: true,
+          data: {
+            proposed: true,
+            waitingForBuyer: true,
+            product: found.name,
+            quantity: input.quantity,
+          },
+          action: {
+            kind: 'set_cart_quantity',
+            productId: found.id,
+            product: cut(found.name, 120) ?? found.name.slice(0, 120),
+            quantity: input.quantity,
+            inCart,
+            pricePerPieceTnd: found.price,
+          },
+        };
+      }
+      case 'propose_cancel_order': {
+        const input = parsed.data as z.infer<typeof toolInputs.propose_cancel_order>;
+        const found = await findOrder(market, actor, input.order);
+        if (!found) return { ok: false, code: 'NOT_FOUND' };
+        if (!CANCELLABLE.has(found.status))
+          return {
+            ok: true,
+            data: { proposed: false, reason: 'NOT_CANCELLABLE', code: found.code },
+          };
+        return {
+          ok: true,
+          data: { proposed: true, waitingForBuyer: true, code: found.code },
+          action: {
+            kind: 'cancel_order',
+            orderId: found.id,
+            code: found.code,
+            title: cut(found.title, 120) ?? found.code,
+            reason: input.reason,
+          },
+        };
+      }
+      case 'propose_custom_request': {
+        const input = parsed.data as z.infer<typeof toolInputs.propose_custom_request>;
+        return {
+          ok: true,
+          data: { proposed: true, waitingForBuyer: true, title: input.title },
+          action: { kind: 'custom_request', ...input },
+        };
       }
       case 'list_my_notifications': {
         const view = await market.notifications(actor);

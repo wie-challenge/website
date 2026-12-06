@@ -103,7 +103,7 @@ export class AssistantService {
             userId: actor.id,
             sessionId: actor.sessionId,
             requestId,
-            tools: toolsFor(context.personas),
+            tools: toolsFor(context.personas, this.config.ASSISTANT_AGENT_ENABLED),
             files: attachments.map((a) => a.id),
           })
         : undefined;
@@ -133,7 +133,8 @@ export class AssistantService {
               !res.headersSent &&
               event.type !== 'delta' &&
               event.type !== 'status' &&
-              event.type !== 'image'
+              event.type !== 'image' &&
+              event.type !== 'action'
             ) {
               stop(event.type === 'error' ? event.code : 'ASSISTANT_UNAVAILABLE');
               return;

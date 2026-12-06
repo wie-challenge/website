@@ -91,6 +91,9 @@ export const envSchema = z.object({
   // Nasouj read tools over the internal MCP endpoint (/internal/mcp, never proxied).
   ASSISTANT_TOOLS_ENABLED: bool.default(false),
   ASSISTANT_TOOL_TOKEN_SECRET: z.preprocess(optional, z.string().min(48).optional()),
+  // Agent mode: Nasouj may propose cart, cancel and custom request actions for buyers to
+  // confirm. Needs the tools; off by default.
+  ASSISTANT_AGENT_ENABLED: bool.default(false),
   LOG_LEVEL: z.enum(['silent', 'error', 'warn', 'info', 'debug']).default('info'),
   PAYMENTS_ENABLED: bool.default(false),
   PAYMENT_PROVIDER: z.enum(['mock', 'dhmad']).default('mock'),
@@ -157,6 +160,8 @@ export function validateEnvironment(values: Record<string, unknown>) {
     if (config.ASSISTANT_TOOL_TOKEN_SECRET === config.BETTER_AUTH_SECRET)
       throw new Error('ASSISTANT_TOOL_TOKEN_SECRET must differ from BETTER_AUTH_SECRET.');
   }
+  if (config.ASSISTANT_AGENT_ENABLED && !config.ASSISTANT_TOOLS_ENABLED)
+    throw new Error('ASSISTANT_AGENT_ENABLED needs ASSISTANT_TOOLS_ENABLED=true.');
   if (config.ARCJET_ENABLED && !config.ARCJET_KEY)
     throw new Error('ARCJET_KEY is required when ARCJET_ENABLED=true.');
   if (

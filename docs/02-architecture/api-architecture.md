@@ -225,7 +225,7 @@ Shared provenance metadata and export rules are defined in `packages/contracts/s
 `POST /api/v1/assistant/chat` uses the global verified-session, MFA, origin/JSON, CSRF and rate
 protections. Input is strict `{language: en|fr|ar, messages: [{role: user|assistant, content}],
 attachments?: [{id}] (max 3)}`. The server resolves personas, generates correlation IDs and
-streams bounded NDJSON `status` (`stage: tool|reading`), `image`, `delta`, `done`, or `error` events
+streams bounded NDJSON `status` (`stage: tool|reading`), `image`, `action` (agent mode), `delta`, `done`, or `error` events
 through a private RabbitMQ worker. Missing configuration returns 503. An attachment that is not
 the caller's own unexpired upload returns 400 before the stream starts.
 

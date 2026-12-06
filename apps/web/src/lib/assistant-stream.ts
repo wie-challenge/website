@@ -1,8 +1,10 @@
 import {
   assistantChatSchema,
   assistantEventSchema,
+  ASSISTANT_MAX_ACTIONS_PER_ANSWER,
   ASSISTANT_MAX_UPLOAD_BYTES,
   assistantUploadMimes,
+  type AssistantAction,
   type AssistantChat,
   type AssistantToolName,
   type AssistantUploadView,
@@ -18,6 +20,7 @@ export async function readAssistantStream(
   onText: (text: string) => void,
   onStatus: (activity: AssistantActivity) => void = () => {},
   onImage: (id: string) => void = () => {},
+  onAction: (action: AssistantAction) => void = () => {},
 ) {
   if (
     response.status === 503 &&
@@ -46,6 +49,7 @@ export async function readAssistantStream(
   let seq = 0;
   let length = 0;
   let done = false;
+  let actions = 0;
   const line = (text: string) => {
     const event = assistantEventSchema.parse(JSON.parse(text));
     requestId ??= event.requestId;
@@ -68,6 +72,11 @@ export async function readAssistantStream(
     }
     if (event.type === 'image') {
       onImage(event.id);
+      return;
+    }
+    if (event.type === 'action') {
+      if (++actions > ASSISTANT_MAX_ACTIONS_PER_ANSWER) throw new Error('INVALID_STREAM');
+      onAction(event.action);
       return;
     }
     length += event.text.length;
@@ -102,6 +111,7 @@ export async function streamAssistant(
   onText: (text: string) => void,
   onStatus?: (activity: AssistantActivity) => void,
   onImage?: (id: string) => void,
+  onAction?: (action: AssistantAction) => void,
 ) {
   assistantChatSchema.parse(chat);
   const { csrfToken } = await apiFetch<MeView>('/api/v1/me');
@@ -119,7 +129,7 @@ export async function streamAssistant(
     body: JSON.stringify(chat),
     signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
   });
-  await readAssistantStream(response, onText, onStatus, onImage);
+  await readAssistantStream(response, onText, onStatus, onImage, onAction);
 }
 
 export type UploadProblem = 'FILE_TOO_LARGE' | 'FILE_TYPE_REJECTED' | 'UPLOAD_FAILED';

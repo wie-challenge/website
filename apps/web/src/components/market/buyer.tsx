@@ -383,6 +383,25 @@ export function Cart() {
   );
 }
 
+// Filled in by Nasouj (/custom-request?title=…&description=…&quantity=…&idea=<id>): text the
+// buyer can still change, and a gift idea image that is the buyer's own upload (24 hours).
+type Prefill = { title: string; description: string; quantity: string };
+function usePrefill() {
+  const [fields, setFields] = useState<Prefill | null>(null);
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const quantity = Number(query.get('quantity'));
+    const values = {
+      title: (query.get('title') ?? '').slice(0, 120),
+      description: (query.get('description') ?? '').slice(0, 2000),
+      quantity:
+        Number.isInteger(quantity) && quantity >= 1 && quantity <= 100000 ? String(quantity) : '',
+    };
+    if (values.title || values.description || values.quantity) setFields(values);
+  }, []);
+  return fields;
+}
+
 // A gift idea Nasouj drew (/custom-request?idea=<id>): the buyer's own image, kept 24 hours.
 function useGiftIdea() {
   const [idea, setIdea] = useState<{ file: File; url: string } | null>(null);
@@ -410,6 +429,7 @@ function useGiftIdea() {
 export function CustomOrder() {
   const router = useRouter();
   const idea = useGiftIdea();
+  const prefill = usePrefill();
   const context = useResource<IdentityContext>('/api/v1/me/context');
   const cart = useResource<MarketCartView>('/api/v1/market/cart');
   const company = context.data?.organizations.find((org) => org.type === 'BUYER_BUSINESS');
@@ -430,6 +450,8 @@ export function CustomOrder() {
       {billing && (
         <section className="panel">
           <ActionForm
+            // Remount once Nasouj's prefill is read, so the fields show it.
+            key={prefill ? 'prefilled' : 'empty'}
             label="Send custom request"
             successMessage="Your custom request was sent."
             action={async (data) => {
@@ -458,7 +480,7 @@ export function CustomOrder() {
               router.push(`/orders/${order.id}`);
             }}
           >
-            <Input name="title" label="What do you need?" required />
+            <Input name="title" label="What do you need?" value={prefill?.title} required />
             <div className="field">
               <Label htmlFor="custom-description">Describe it</Label>
               <Textarea
@@ -466,6 +488,7 @@ export function CustomOrder() {
                 name="description"
                 required
                 rows={4}
+                defaultValue={prefill?.description}
                 placeholder="Size, colours, materials, your logo, the occasion…"
               />
             </div>
@@ -491,7 +514,14 @@ export function CustomOrder() {
               accept="image/png,image/jpeg,image/webp"
               required={!idea}
             />
-            <Input name="quantity" label="Quantity" type="number" min="1" required />
+            <Input
+              name="quantity"
+              label="Quantity"
+              type="number"
+              min="1"
+              value={prefill?.quantity}
+              required
+            />
             <Input name="neededBy" label="Needed by (optional)" type="date" />
           </ActionForm>
         </section>

@@ -112,3 +112,38 @@ test('passes on a drawn gift idea image and refuses a malformed image id', async
     readAssistantStream(stream([{ ...image, seq: 0, id: '../../etc/passwd' }]), () => {}),
   );
 });
+
+test('passes on proposals for the user to confirm, at most three per answer', async () => {
+  const action = {
+    version: 1,
+    requestId,
+    seq: 0,
+    type: 'action',
+    action: {
+      kind: 'cancel_order',
+      orderId: 'id-NSJ-3',
+      code: 'NSJ-3',
+      title: 'Mugs',
+      reason: 'Event moved',
+    },
+  };
+  const seen: string[] = [];
+  await readAssistantStream(
+    stream([action, { ...delta, seq: 1 }, { ...done, seq: 2 }]),
+    () => {},
+    () => {},
+    () => {},
+    (a) => seen.push(a.kind),
+  );
+  assert.deepEqual(seen, ['cancel_order']);
+  const four = [0, 1, 2, 3].map((seq) => ({ ...action, seq }));
+  await assert.rejects(
+    readAssistantStream(stream(four), () => {}),
+    {
+      message: 'INVALID_STREAM',
+    },
+  );
+  // An action the contract does not know is refused.
+  const forged = { ...action, action: { kind: 'checkout' } };
+  await assert.rejects(readAssistantStream(stream([forged]), () => {}));
+});
