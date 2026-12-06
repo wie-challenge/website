@@ -5,13 +5,11 @@ import { Weave } from '@/components/brand';
 import { NAV_LINKS } from './content';
 import styles from './landing-v2.module.css';
 import { Magnetic } from './motion/magnetic';
-import { WeaveFallback } from './three/weave-fallback';
 
-/** Closes the weaving narrative: the cloth from the hero, now finished. */
+/** Closing call to action. No decorative thread drawing: the journey above carries the story. */
 export function LandingClosing() {
   return (
     <section className={styles.closing} aria-labelledby="closing-title">
-      <WeaveFallback className={styles.closingWeave} draw />
       <div className={`${styles.frame} ${styles.closingInner}`}>
         <div data-reveal>
           {/* Existing NASJ line, also used on the sign-in page. */}

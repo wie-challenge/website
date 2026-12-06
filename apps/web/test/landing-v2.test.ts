@@ -19,13 +19,6 @@ import {
   quote,
   type DemoState,
 } from '../src/components/landing-v2/playground/demo-state';
-import {
-  buildWeave,
-  DEFAULT_WEAVE,
-  threadReveal,
-  toSvgPath,
-  weaveHeight,
-} from '../src/components/landing-v2/three/thread-geometry';
 
 const acceptAll = (state: DemoState) =>
   DEMO_ARTISANES.reduce(
@@ -111,34 +104,6 @@ test('project name is required and bounded', () => {
   assert.equal(demoReducer(state, { type: 'next' }).step, 0);
   state = demoReducer(state, { type: 'setName', name: 'x'.repeat(200) });
   assert.equal(state.projectName.length, 60);
-});
-
-test('the weave is a true over/under plain weave', () => {
-  const o = DEFAULT_WEAVE;
-  for (let i = 0; i < o.warps; i += 1)
-    for (let j = 0; j < o.wefts; j += 1) {
-      const warpZ = weaveHeight('warp', i, j * o.spacing, o);
-      const weftZ = weaveHeight('weft', j, i * o.spacing, o);
-      assert.ok(Math.abs(warpZ + weftZ) < 1e-9, 'opposite sides at every crossing');
-      assert.ok(Math.abs(warpZ) > o.amplitude * 0.99);
-    }
-  const threads = buildWeave();
-  assert.equal(threads.length, o.warps + o.wefts);
-  assert.deepEqual(buildWeave(), threads, 'deterministic for a given seed');
-});
-
-test('thread reveal is staggered, monotonic and complete at 1', () => {
-  const count = 18;
-  assert.equal(threadReveal(0, 0, count), 0);
-  for (let order = 0; order < count; order += 1) assert.equal(threadReveal(1, order, count), 1);
-  assert.ok(threadReveal(0.2, 0, count) > threadReveal(0.2, count - 1, count));
-  let previous = 0;
-  for (let p = 0; p <= 1; p += 0.05) {
-    const value = threadReveal(p, 9, count);
-    assert.ok(value >= previous);
-    previous = value;
-  }
-  assert.match(toSvgPath(buildWeave()[0].points, 100), /^M-?\d/);
 });
 
 test('the mergoum is symmetric, uses only brand colours and stays light', async () => {

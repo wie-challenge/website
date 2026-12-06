@@ -1383,7 +1383,7 @@
   background: color-mix(in srgb, var(--ivory) 10%, transparent);
 }
 .compareAfter dt {
-  color: var(--gold-field);
+  color: #f1d99c;
   font-weight: 700;
 }
 .compareAfter dd {
@@ -1394,6 +1394,13 @@
   z-index: 1;
   font-family: var(--font-display-stack);
   font-weight: 700;
+}
+.compareBefore .compareTag {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--ivory);
+  color: var(--charcoal);
 }
 .compareAfter .compareTag {
   text-align: end;
@@ -1835,14 +1842,6 @@
   background: var(--forest-deep);
   color: var(--ivory);
 }
-.closingWeave {
-  position: absolute;
-  inset-block: -10%;
-  inset-inline-end: -12%;
-  inline-size: min(70vw, 900px);
-  block-size: 120%;
-  opacity: 0.55;
-}
 .closingInner {
   position: relative;
   display: grid;
@@ -1857,26 +1856,6 @@
   letter-spacing: -0.035em;
   line-height: 1.02;
 }
-/* The finished cloth draws itself as it scrolls in, where scroll-driven animation exists. */
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .closingWeave[data-draw] path {
-      stroke-dasharray: 1;
-      animation: weave-draw linear both;
-      animation-timeline: view();
-      animation-range: entry 10% cover 55%;
-    }
-  }
-}
-@keyframes weave-draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
 /* Footer */
 .footer {
   background: var(--ivory);
