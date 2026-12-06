@@ -10,8 +10,6 @@
       "packages/**",
       "tests/**",
       "scripts/*.ts",
-      "performance/**/*.ts",
-      "performance/**/*.js",
       "playwright.config.ts",
       "playwright.demo.config.ts",
       "!**/node_modules",

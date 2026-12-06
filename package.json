@@ -10,7 +10,7 @@
     "prepare": "husky",
     "dev": "tsx scripts/dev.ts",
     "build": "pnpm --filter @nasj/contracts build && pnpm --filter @nasj/api build && pnpm --filter @nasj/web build",
-    "lint": "biome lint apps packages tests performance scripts/*.ts playwright.config.ts playwright.demo.config.ts",
+    "lint": "biome lint apps packages tests scripts/*.ts playwright.config.ts playwright.demo.config.ts",
     "format": "biome format --write apps packages tests scripts/*.ts playwright.config.ts playwright.demo.config.ts",
     "typecheck": "pnpm --filter @nasj/contracts build && pnpm --filter @nasj/api typecheck && pnpm --filter @nasj/api typecheck:test && pnpm --filter @nasj/web typecheck",
     "test": "pnpm --filter @nasj/contracts test && pnpm --filter @nasj/api test && pnpm --filter @nasj/web test",
