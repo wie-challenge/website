@@ -1227,7 +1227,9 @@ export class CommerceService {
           quoteTnd:
             buyers.includes(o.rfq.buyerOrganizationId) ||
             finance.includes(o.rfq.operatorOrganizationId)
-              ? formatTnd(o.rfq.quoteMillimes!)
+              ? o.rfq.quoteMillimes === null
+                ? null
+                : formatTnd(o.rfq.quoteMillimes)
               : null,
           provenance: 'SYNTHETIC',
           buyerOrganizationId: o.rfq.buyerOrganizationId,

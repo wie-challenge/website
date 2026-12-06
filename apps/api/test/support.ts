@@ -47,7 +47,14 @@ export async function deployTestMigrations(url: string, throughMigration: string
   }
 }
 export async function disposableDatabase(
-  options: { foundationOnly?: boolean; demo?: boolean; throughMigration?: string } = {},
+  options: {
+    foundationOnly?: boolean;
+    demo?: boolean;
+    throughMigration?: string;
+    queryStats?: boolean;
+    cpus?: string;
+    memoryMb?: string;
+  } = {},
 ) {
   const name = `nasj-test-${randomBytes(8).toString('hex')}`;
   const databaseName = options.demo ? 'nasj_demo' : 'foundation_test';
@@ -68,7 +75,12 @@ export async function disposableDatabase(
     `POSTGRES_DB=${databaseName}`,
     '-p',
     '127.0.0.1::5432',
+    ...(options.cpus ? ['--cpus', options.cpus] : []),
+    ...(options.memoryMb ? ['--memory', `${options.memoryMb}m`] : []),
     process.env.POSTGRES_TEST_IMAGE ?? 'postgres:17.7-alpine',
+    ...(options.queryStats
+      ? ['-c', 'shared_preload_libraries=pg_stat_statements', '-c', 'track_io_timing=on']
+      : []),
   ]);
   const stop = async () => {
     await exec('docker', ['--context', 'default', 'rm', '-f', '--volumes', name]).catch(() => {});
