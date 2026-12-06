@@ -51,3 +51,4 @@ alert log. Wiring them to on-call is not implemented.
 
 - [Operational runbooks](operational-runbooks.md)
 - [Background jobs](background-jobs.md)
+- [Performance and reliability lab](../../performance/README.md)
