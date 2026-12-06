@@ -197,11 +197,56 @@ export async function runE16Scenarios({ db, register, mutate, check, config }: H
       env: { ...process.env, ...environment },
       timeout: 30000,
     };
-    await promisify(execFile)('pnpm', ['worker', '--once'], options);
+    const expiredBucketKey = 'e16-expired-rate-bucket';
+    const activeBucketKey = 'e16-active-rate-bucket';
+    await db.rateBucket.createMany({
+      data: [
+        { key: expiredBucketKey, count: 3, resetAt: new Date(Date.now() - 60_000) },
+        { key: activeBucketKey, count: 2, resetAt: new Date(Date.now() + 60_000) },
+      ],
+    });
+    try {
+      await promisify(execFile)('pnpm', ['worker', '--once'], options);
+      assert.equal(
+        await db.rateBucket.findUnique({ where: { key: expiredBucketKey } }),
+        null,
+        'worker must prune expired RateBucket rows',
+      );
+      assert.ok(
+        await db.rateBucket.findUnique({ where: { key: activeBucketKey } }),
+        'worker must preserve unexpired RateBucket rows',
+      );
+    } finally {
+      await db.rateBucket.deleteMany({
+        where: { key: { in: [expiredBucketKey, activeBucketKey] } },
+      });
+    }
     const result = await promisify(execFile)('pnpm', ['worker', '--status'], options);
     const status = JSON.parse(result.stdout.trim());
     assert.ok(Array.isArray(status.counts));
     assert.equal(typeof status.oldestPendingAgeMs, 'number');
+    assert.equal(status.quarantinedWebhooks, 0);
+    await db.webhookInboxEvent.create({
+      data: {
+        provider: 'dhmad',
+        environment: 'sandbox',
+        webhookId: 'e16-quarantined-webhook',
+        eventType: 'escrow.funded',
+        eventTimestamp: new Date(),
+        signatureVerified: true,
+        payload: {},
+        status: 'QUARANTINED',
+      },
+    });
+    try {
+      const quarantinedResult = await promisify(execFile)('pnpm', ['worker', '--status'], options);
+      const quarantinedStatus = JSON.parse(quarantinedResult.stdout.trim());
+      assert.equal(quarantinedStatus.quarantinedWebhooks, 1);
+    } finally {
+      await db.webhookInboxEvent.deleteMany({
+        where: { provider: 'dhmad', environment: 'sandbox', webhookId: 'e16-quarantined-webhook' },
+      });
+    }
     // Own the unhealthy endpoint: a developer's real API may already be healthy on port 3001.
     const unavailable = createServer((_request, response) => response.writeHead(503).end());
     await new Promise<void>((resolve) => unavailable.listen(0, '127.0.0.1', resolve));
@@ -294,6 +339,76 @@ export async function runE16Scenarios({ db, register, mutate, check, config }: H
       });
       await dispatchBatch(db, 100);
       assert.equal(await db.eventReceipt.count({ where: { eventId: event.id } }), 1);
+    },
+  );
+  await check(
+    'E16 concurrent workers process distinct outbox events simultaneously without blocking',
+    async () => {
+      while (await dispatchBatch(db, 100)) {
+        /* Drain any prior pending/retry events so only the two test events are queued. */
+      }
+      await iamTransaction(db, actor, (tx) =>
+        audit(tx, actor, {
+          action: 'e16.concurrent.one',
+          targetType: 'ArtisanProfile',
+          targetId: profile.id,
+        }),
+      );
+      await iamTransaction(db, actor, (tx) =>
+        audit(tx, actor, {
+          action: 'e16.concurrent.two',
+          targetType: 'ArtisanProfile',
+          targetId: profile.id,
+        }),
+      );
+      const [first, second] = await Promise.all([
+        db.outboxEvent.findFirstOrThrow({
+          where: { actorId: actor.id, eventType: 'e16.concurrent.one' },
+        }),
+        db.outboxEvent.findFirstOrThrow({
+          where: { actorId: actor.id, eventType: 'e16.concurrent.two' },
+        }),
+      ]);
+      const entered = new Set<string>();
+      let releaseBarrier!: () => void;
+      const bothEntered = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () =>
+            reject(new Error('Concurrent outbox workers blocked instead of running in parallel')),
+          3000,
+        );
+        releaseBarrier = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      const barrierConsumer = async (
+        tx: Parameters<typeof recordReceipt>[0],
+        row: Parameters<typeof recordReceipt>[1],
+      ) => {
+        entered.add(row.id);
+        if (entered.size === 2) releaseBarrier();
+        await bothEntered;
+        await recordReceipt(tx, row);
+      };
+      const [processedA, processedB] = await Promise.all([
+        dispatchBatch(db, 1, barrierConsumer),
+        dispatchBatch(db, 1, barrierConsumer),
+      ]);
+      assert.equal(processedA, 1);
+      assert.equal(processedB, 1);
+      assert.equal(entered.size, 2);
+      assert.ok(entered.has(first.id) && entered.has(second.id));
+      assert.equal(
+        (await db.outboxEvent.findUniqueOrThrow({ where: { id: first.id } })).status,
+        'DELIVERED',
+      );
+      assert.equal(
+        (await db.outboxEvent.findUniqueOrThrow({ where: { id: second.id } })).status,
+        'DELIVERED',
+      );
+      assert.equal(await db.eventReceipt.count({ where: { eventId: first.id } }), 1);
+      assert.equal(await db.eventReceipt.count({ where: { eventId: second.id } }), 1);
     },
   );
 }

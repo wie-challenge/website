@@ -6,6 +6,7 @@ export function operationalAlerts(input: {
   backupAgeMs?: number | null;
   notificationFailures?: number;
   notificationAgeReview?: number;
+  quarantinedWebhooks?: number;
 }) {
   const alerts: string[] = [];
   if (!input.ready) alerts.push('API_NOT_READY');
@@ -16,5 +17,6 @@ export function operationalAlerts(input: {
     alerts.push('BACKUP_STALE');
   if ((input.notificationFailures ?? 0) > 0) alerts.push('NOTIFICATION_REVIEW_REQUIRED');
   if ((input.notificationAgeReview ?? 0) > 0) alerts.push('NOTIFICATION_SENDING_AGE_REVIEW');
+  if ((input.quarantinedWebhooks ?? 0) > 0) alerts.push('WEBHOOK_QUARANTINED');
   return alerts;
 }
