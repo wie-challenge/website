@@ -96,8 +96,8 @@ test('aggregateDailyWellnessSummary merges overlapping sensor_availability inter
   assert.ok(day1.validSensorCoverage > 0.5 && day1.validSensorCoverage <= 1.0);
   assert.equal(day1.dataCompleteness, 'no_reminders');
 
-  // Midnight boundary: 2026-12-01 has no events on that date, so coverage is null
-  assert.equal(day2.validSensorCoverage, null);
+  // The occurrence is on day 1, but its interval contributes only the clipped overlap on day 2.
+  assert.equal(day2.validSensorCoverage, 0.666667);
   assert.equal(day2.dataCompleteness, 'insufficient_data');
 });
 
