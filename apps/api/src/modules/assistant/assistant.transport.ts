@@ -1,25 +1,42 @@
 import { connect } from 'amqplib';
+import type { z } from 'zod';
 import { assistantEventSchema, type AssistantEvent } from '@nasj/contracts';
 
 export const ASSISTANT_QUEUE = 'nasouj.chat.v1';
+export const TRANSCRIBE_QUEUE = 'nasouj.transcribe.v1';
 export const queueOptions = {
   durable: false,
   arguments: { 'x-message-ttl': 60000, 'x-max-length': 100, 'x-overflow': 'reject-publish' },
 };
 
-export function decodeAssistantEvent(
+export function decodeReply<E extends { requestId: string }>(
+  schema: z.ZodType<E>,
   body: Buffer,
   correlationId: unknown,
   requestId: string,
-): AssistantEvent | null {
+): E | null {
   if (correlationId !== requestId) return null;
   if (body.length > 20000) throw new Error('Oversized event');
-  const event = assistantEventSchema.parse(JSON.parse(body.toString('utf8')));
+  const event = schema.parse(JSON.parse(body.toString('utf8')));
   return event.requestId === requestId ? event : null;
 }
+export const decodeAssistantEvent = (body: Buffer, correlationId: unknown, requestId: string) =>
+  decodeReply(assistantEventSchema, body, correlationId, requestId);
+
+/** Which queue a request goes to and what its replies look like. */
+export type Route<E> = { queue: string; schema: z.ZodType<E> };
+const chatRoute: Route<AssistantEvent> = { queue: ASSISTANT_QUEUE, schema: assistantEventSchema };
 
 // A reply queue belongs to one HTTP request. No browser-supplied routing or identity is accepted.
-export async function openAssistantTransport(url: string, signal: AbortSignal) {
+/** The chat stream (queue nasouj.chat.v1). */
+export const openAssistantTransport = (url: string, signal: AbortSignal) =>
+  openBrokerTransport(url, signal, chatRoute);
+
+export async function openBrokerTransport<E extends { requestId: string }>(
+  url: string,
+  signal: AbortSignal,
+  route: Route<E>,
+) {
   const connection = await connect(url, { timeout: 5000 });
   connection.on('error', () => {}); // Never log broker URLs/credentials.
   let closed = false;
@@ -37,7 +54,7 @@ export async function openAssistantTransport(url: string, signal: AbortSignal) {
     signal.throwIfAborted();
     const channel = await connection.createConfirmChannel();
     channel.on('error', () => {});
-    const requestQueue = await channel.assertQueue(ASSISTANT_QUEUE, queueOptions);
+    const requestQueue = await channel.assertQueue(route.queue, queueOptions);
     if (requestQueue.consumerCount === 0) throw new Error('No assistant consumer');
     const reply = await channel.assertQueue('', {
       exclusive: true,
@@ -49,7 +66,7 @@ export async function openAssistantTransport(url: string, signal: AbortSignal) {
       async start(
         requestId: string,
         body: { deadline: number },
-        event: (event: AssistantEvent) => void,
+        event: (event: E) => void,
         failed: () => void,
       ) {
         connection.once('close', () => {
@@ -66,7 +83,8 @@ export async function openAssistantTransport(url: string, signal: AbortSignal) {
               return;
             }
             try {
-              const parsed = decodeAssistantEvent(
+              const parsed = decodeReply(
+                route.schema,
                 message.content,
                 message.properties.correlationId,
                 requestId,
@@ -81,7 +99,7 @@ export async function openAssistantTransport(url: string, signal: AbortSignal) {
         signal.throwIfAborted();
         const remaining = body.deadline - Date.now();
         if (remaining <= 0) throw new Error('Assistant request expired');
-        channel.sendToQueue(ASSISTANT_QUEUE, Buffer.from(JSON.stringify(body)), {
+        channel.sendToQueue(route.queue, Buffer.from(JSON.stringify(body)), {
           correlationId: requestId,
           replyTo: reply.queue,
           contentType: 'application/json',

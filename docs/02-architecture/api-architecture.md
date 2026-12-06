@@ -235,6 +235,13 @@ bytes must match the declared type. Files belong to the user, are deleted after 
 are limited to 20 per user per hour. Returns `{id, filename, kind: image|pdf}`. Requires
 `ASSISTANT_TOOLS_ENABLED`, otherwise 503.
 
+`POST /api/v1/assistant/transcribe` (same protections, 6 MB JSON body) takes
+`{language: en|fr|ar, audio}`. `audio` is base64 WAV, PCM 16-bit, mono, 16 kHz, at most 30 s;
+the API checks the header itself. It returns `{text}` for the user to edit; nothing is sent to
+the chat automatically. It is limited to 30 per user per hour and one at a time, and the audio
+is not stored. It goes to the worker on the `nasouj.transcribe.v1` queue and waits up to 20 s
+for one `transcript` or `error` reply. It needs the same broker settings as chat, otherwise 503.
+
 Two internal routes sit outside `/api`, so nginx and the Next.js rewrite never forward them.
 Both require the chat's 90-second HS256 tool token, re-check the session, account and MFA, and
 share a limit of 10 calls per chat request:

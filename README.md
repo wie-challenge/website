@@ -233,7 +233,8 @@ Read tools and attached files need two server-only settings:
 - `ASSISTANT_TOOL_TOKEN_SECRET`: at least 48 characters, different from `BETTER_AUTH_SECRET`.
 
 The worker also needs `NASJ_CHAT_TOOLS_URL` pointing at the API's `/internal/mcp`. Never expose
-`/internal/*` publicly. Uploaded files live in the `AssistantUpload` table for 24 hours. See
+`/internal/*` publicly. Uploaded files live in the `AssistantUpload` table for 24 hours. Voice input needs no website setting; set
+`NASJ_CHAT_ELEVENLABS_API_KEY` on the worker for Derja (Omni alone handles English well). See
 [setup, contracts, tests and limits](docs/03-engineering/nasouj-assistant.md).
 
 ### Production CI/CD

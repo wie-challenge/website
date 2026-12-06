@@ -4,6 +4,7 @@ import { MarketModule } from '../market/market.module.js';
 import { AssistantMcpController } from './assistant-mcp.controller.js';
 import { AssistantMcpService } from './assistant-mcp.service.js';
 import { AssistantUploadService } from './assistant-upload.service.js';
+import { AssistantVoiceService } from './assistant-voice.service.js';
 import { AssistantFilesController } from './assistant-files.controller.js';
 import { AssistantController } from './assistant.controller.js';
 import { AssistantService } from './assistant.service.js';
@@ -11,6 +12,6 @@ import { AssistantService } from './assistant.service.js';
 @Module({
   imports: [FoundationModule, MarketModule],
   controllers: [AssistantController, AssistantMcpController, AssistantFilesController],
-  providers: [AssistantService, AssistantMcpService, AssistantUploadService],
+  providers: [AssistantService, AssistantMcpService, AssistantUploadService, AssistantVoiceService],
 })
 export class AssistantModule {}

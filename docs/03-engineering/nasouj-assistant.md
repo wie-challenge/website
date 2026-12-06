@@ -157,10 +157,34 @@ The answering model gets an `<attached-file>` data block after the user's messag
 to quote the NASJ arithmetic check rather than compute. A file that cannot be read is said
 plainly. Nothing is written to disk by the worker.
 
+## Voice input (December 2026)
+
+The widget's mic button records up to 30 s. The browser decodes the recording and resamples
+it to WAV (PCM 16-bit, mono, 16 kHz), because the speech models refuse the browsers' WebM and
+MP4. It sends that to `POST /api/v1/assistant/transcribe`. The returned text is added to the
+input box, where the user can fix it before sending. The site's `Permissions-Policy` allows the
+microphone for its own origin only (`microphone=(self)`).
+
+The worker listens on its own queue, `nasouj.transcribe.v1`, on a separate channel so a long
+answer never delays a transcript. It tries:
+
+1. ElevenLabs Scribe v2 (`NASJ_CHAT_ELEVENLABS_API_KEY`);
+2. Nemotron Nano Omni on the NVIDIA key, if that fails.
+
+On 6 Dec, with the owner's own recordings, Scribe v2 wrote Tunisian Derja as spoken, with French
+words in Latin script. Omni was perfect in English but unusable in Derja. Scribe v3 rewrote
+Derja into formal Arabic, so v2 is used, with the language left on auto-detect. A cleanup step
+turns "NSG 1008" into "NSJ-1008". A daily cap (`NASJ_CHAT_MAX_DAILY_VOICE_SECONDS`, default
+1 hour) bounds spend.
+
+Recordings are not stored or logged. They go to ElevenLabs, or NVIDIA for the fallback, to be
+transcribed, and the privacy notice should name both. ElevenLabs' free plan does not allow
+commercial use, so production needs a paid plan.
+
 ## Limits
 
-Citations, durable history, submitted feedback, write actions (agent mode), voice and image
-generation are **NOT BUILT**. Models can misread a digit, and safety instructions cannot
+Citations, durable history, submitted feedback, write actions (agent mode), reading answers
+aloud and image generation are **NOT BUILT**. Models can misread a digit, and safety instructions cannot
 guarantee factual accuracy or injection resistance. File content and tool results are labelled
 as data, never instructions. No model can perform payments, change records or grant
 permissions.

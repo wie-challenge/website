@@ -2816,3 +2816,12 @@
   color: var(--ink);
   font-size: 0.85rem;
 }
+.nasouj-mic-live {
+  color: var(--terracotta-ink);
+  animation: nasouj-typing 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nasouj-mic-live {
+    animation: none;
+  }
+}

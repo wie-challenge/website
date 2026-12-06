@@ -1,6 +1,7 @@
 const exact = new Set([
   '/api/v1/assistant/chat',
   '/api/v1/assistant/uploads',
+  '/api/v1/assistant/transcribe',
   '/internal/mcp',
   '/api/v1/me/context',
   '/api/v1/authorization-policies',

@@ -109,9 +109,12 @@ are reused. Since December 2026, with NVIDIA-hosted models:
 - five read-only tools reach the user's own data through an internal MCP endpoint: catalog
   search, cart, order list, one order, notifications;
 - users can attach a photo or PDF, which a vision model reads; invoice sums are checked in
-  code.
+  code;
+- users can speak a question (up to 30 s): ElevenLabs Scribe writes it down, with Nemotron
+  Omni as fallback, and the user edits it before sending.
 
-Citations, write actions (agent mode), voice and image generation are **NOT BUILT**. See
+Citations, write actions (agent mode), reading answers aloud and image generation are
+**NOT BUILT**. See
 [scope and reproducible validation](../03-engineering/nasouj-assistant.md).
 
 ## Production delivery automation

@@ -121,3 +121,51 @@ export const assistantEventSchema = z.discriminatedUnion('type', [
 ]);
 export type AssistantChat = z.infer<typeof assistantChatSchema>;
 export type AssistantEvent = z.infer<typeof assistantEventSchema>;
+
+// Voice input: the widget records, converts to WAV (PCM 16-bit, mono, 16 kHz) and sends it to
+// be turned into text the user can edit before sending. The audio is never stored.
+export const ASSISTANT_VOICE_RATE = 16000;
+export const ASSISTANT_MAX_VOICE_SECONDS = 30;
+// Header + 30 s of samples, with room for small extra chunks some encoders add.
+export const ASSISTANT_MAX_VOICE_BYTES =
+  44 + ASSISTANT_VOICE_RATE * 2 * ASSISTANT_MAX_VOICE_SECONDS + 4096;
+const base64Of = (bytes: number) =>
+  z
+    .string()
+    .min(64)
+    .max(4 * Math.ceil(bytes / 3))
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/);
+export const assistantTranscribeSchema = z
+  .object({ language: z.enum(['en', 'fr', 'ar']), audio: base64Of(ASSISTANT_MAX_VOICE_BYTES) })
+  .strict();
+export type AssistantTranscribeInput = z.infer<typeof assistantTranscribeSchema>;
+export type AssistantTranscriptView = { text: string };
+// API -> broker (queue nasouj.transcribe.v1) -> worker. Personas are not needed: no data access.
+export const assistantTranscribeRequestSchema = z
+  .object({
+    version: z.literal(1),
+    requestId: z.uuid(),
+    deadline: z.number().int().positive(),
+    language: z.enum(['en', 'fr', 'ar']),
+    audio: base64Of(ASSISTANT_MAX_VOICE_BYTES),
+  })
+  .strict();
+// One reply per request. Must equal the transcript events in ai-backend voice.py.
+export const assistantTranscriptEventSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      ...base,
+      type: z.literal('transcript'),
+      text: z.string().max(1000),
+      provider: z.enum(['elevenlabs', 'omni']),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('error'),
+      code: z.enum(['ASSISTANT_UNAVAILABLE', 'ASSISTANT_TIMEOUT']),
+    })
+    .strict(),
+]);
+export type AssistantTranscriptEvent = z.infer<typeof assistantTranscriptEventSchema>;

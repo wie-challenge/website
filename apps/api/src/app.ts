@@ -89,6 +89,7 @@ export async function createApp(options: { config?: AppConfig; arcjet?: ArcjetNe
       '/api/v1/market/files',
       '/api/v1/market/products/import',
       '/api/v1/assistant/uploads',
+      '/api/v1/assistant/transcribe',
     ].includes(req.path) && req.method === 'POST'
       ? marketFileJson
       : /^\/api\/v1\/procurement\/rfqs\/[a-zA-Z0-9_-]{1,128}\/attachments$/.test(req.path) &&
