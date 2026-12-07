@@ -34,7 +34,14 @@ Errors contain `code`, safe `message`, optional field issues and `requestId`; th
 
 Checkout processes only currently approved cart lines. If some lines become ineligible, it creates orders for the remaining approved lines and consumes the buyer's entire cart, including ineligible lines; it does not reject the whole checkout. Order requests, their initial events, coordinator in-app notifications and cart consumption commit together. A successful idempotent replay returns its persisted order IDs even if a product was archived after the original checkout.
 
-Personal wellness is served under `/api/v1/wellness/me`. Physical telemetry submission returns `503 PHYSICAL_INGESTION_DISABLED`.
+Personal wellness is served under `/api/v1/wellness/me`; all responses are private and no-store.
+Wearer-owned device pairing, list/unpair, and data export/deletion routes live under the same
+boundary. Simulator devices use the bearer-authenticated
+`POST /api/v1/wellness/devices/telemetry` endpoint. Accepted events and processing work commit
+atomically to PostgreSQL and the existing NestJS worker persists TypeScript-owned daily summaries;
+weekly summaries are computed on demand from indexed event history. The public pairing route
+currently permits simulator-source devices only. Physical telemetry submission remains disabled
+and returns `503 PHYSICAL_INGESTION_DISABLED`.
 
 ## Marketplace organization verification
 
@@ -63,7 +70,7 @@ All routes below are relative to `/api/v1/commerce`, require the independent Nes
 
 All exact fields/types are in `packages/contracts/src/commerce/contracts.ts`; state/role edges and money/quantity semantics are documented in [commerce architecture](commerce-domain.md). Dates are ISO timestamps, amounts are TND strings, quantities are whole pieces, all commercial `provenance` inputs must be `SYNTHETIC`. A positive quote has a future expiry before delivery. Offer terms include quantity, unit/total pay, effort range, expiry/deadline, specification, materials, rework and payment conditions before voluntary acceptance.
 
-Buyer projections contain their own RFQs/orders/receipts and omit artisan offers/batches/payouts. Artisans receive their own terms, production and payouts without buyer quote/receipts or other artisans. QA cannot read individual money columns/payment records; production/finance see offer pay as required to create/reconcile terms. Draft RFQs remain private until submission. Platform ADMIN or organization-manager status alone grants no operational role. Individual wearable fields have no contract or persistence column and are rejected by strict schemas.
+Buyer projections contain their own RFQs/orders/receipts and omit artisan offers/batches/payouts. Artisans receive their own terms, production and payouts without buyer quote/receipts or other artisans. QA cannot read individual money columns/payment records; production/finance see offer pay as required to create/reconcile terms. Draft RFQs remain private until submission. Platform ADMIN or organization-manager status alone grants no operational role. Wellness records use separate wearer-scoped tables and are not exposed through commercial projections or commercial retention tables.
 
 
 ## Reports, CSV and transactional inbox
