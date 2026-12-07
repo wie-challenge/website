@@ -18,11 +18,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/pr.yml
-    with:
-      iot_app_id: ${{ vars.NASJ_IOT_APP_ID }}
-    secrets:
-      iot_app_private_key: ${{ secrets.NASJ_IOT_APP_PRIVATE_KEY }}
-      iot_read_token: ${{ secrets.NASJ_IOT_READ_TOKEN }}
   infrastructure:
     permissions:
       contents: read

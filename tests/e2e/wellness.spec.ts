@@ -69,7 +69,7 @@ test('authenticated wellness dashboard displays connected synthetic events and s
   const simulatorDir = process.env.IOT_SIMULATOR_DIR;
   expect(
     simulatorDir,
-    'IOT_SIMULATOR_DIR must point to the separately checked out simulator',
+    'IOT_SIMULATOR_DIR must point to the installed NASJ simulator package',
   ).toBeTruthy();
   const credentialDir = await mkdtemp(join(tmpdir(), 'nasj-wellness-simulator-e2e-'));
   const credentialsFile = join(credentialDir, 'credentials.json');

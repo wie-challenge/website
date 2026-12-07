@@ -4,32 +4,17 @@ This runbook records a safe review and merge sequence for website #307/#308, AI 
 and IoT #5. It does not authorize a merge, production migration, deployment, physical
 telemetry, or model activation.
 
-## Hosted E2E access to the private IoT repository
+## CI and rollout acceptance
 
-The website E2E checks out the exact IoT simulator commit
-`2b396f17fb64caa267ab3e5b0b6616dbb8f72f29`. The workflow must retain this real
-simulator dependency. Configure one of these owner-managed credentials in the
-`wie-challenge/website` repository:
+Website and AI retain hosted CI and authorized automatic production delivery to the
+existing Felcloud VPS. IoT qualification runs locally, including firmware target builds
+and resource checks. Firmware flashing is manual.
 
-1. **Preferred: GitHub App.** Install an App only on `wie-challenge/iot`, grant it
-   **Contents: read-only**, and configure repository variable `NASJ_IOT_APP_ID` plus
-   secret `NASJ_IOT_APP_PRIVATE_KEY`. The workflow mints an installation token scoped
-   to the `iot` repository and that permission. The token is short-lived, masked by the
-   token action, removed from checkout git configuration, and revoked by the action's
-   post step.
-2. **Fallback: fine-grained token.** If an appropriate App cannot be installed, an
-   owner may create `NASJ_IOT_READ_TOKEN`, restricted to the single `iot` repository
-   with **Contents: read-only**. Set an expiration and rotate it through the normal
-   owner-controlled process.
-
-The workflow accepts only a complete App configuration or the fallback token. It
-fails before checkout with a specific error when credentials are absent or the App
-configuration is partial. Do not put token values in Actions variables, command-line
-arguments, logs, artifacts, or Git. The website repository currently has no configured
-IoT credential; hosted E2E therefore cannot pass until an owner performs this setup.
-AI #10 also checks out this pinned IoT commit in its manually dispatched artifact-backed
-qualification job. Configure the same least-privilege credential in `ai-backend` before
-enabling that job; the default AI 3.12/3.14 checks do not need the IoT checkout.
+Website E2E verifies the pinned simulator snapshot in `vendor/iot` and runs it
+through authenticated HTTPS, NestJS, PostgreSQL, the worker, and the browser
+dashboard. No private checkout credential is required. Refresh the snapshot from a
+reviewed IoT commit and require connected browser E2E to pass on each refresh.
+AI artifact qualification reads the model export from its existing verified bundle.
 
 ## Review and merge order
 
@@ -46,7 +31,7 @@ authorization. Safe dependency order after those gates are satisfied:
    and deployment-script review pass. It improves future failure localization; it does
    not prove the root cause of run `47706138435` is fixed.
 4. **Website #307** — persistent wellness API, migration, processing and dashboard.
-   Merge last, after hosted E2E passes with the real IoT checkout and after migration,
+   Merge last, after hosted E2E passes with the vendored IoT simulator and after migration,
    consent, retention, backup and deployment approvals are recorded.
 
 Website `main` pushes currently have `PRODUCTION_DEPLOY_ENABLED=true`. Merging either
