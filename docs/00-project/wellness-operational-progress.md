@@ -13,7 +13,7 @@ activation, or deployment are authorized by these synthetic checks.
 | W2 — persistent data | Locally and hosted database-qualified | Additive Prisma migration, device/wearer relations, separate consent history, events/quarantine, summaries, privacy requests. All 229 integration scenarios passed against disposable PostgreSQL 16.11 and 17.7 locally and in hosted CI; migration checks confirmed prior rows preserved. Production migration is gated. |
 | W3 — authenticated simulator ingestion | Locally and hosted application-qualified | Single-use pairing, scrypt verifier, bearer authentication, server-derived wearer/provenance, batch limits, rate protection, idempotency/quarantine and committed acknowledgments. Integration checks cover valid/invalid credentials, challenge replay, retries, out-of-order sequence, conflict quarantine, revocation, consent withdrawal and wearer/admin isolation. Physical source remains disabled. |
 | W4 — durable processing | Locally and hosted database-qualified | Existing NestJS outbox and TypeScript processor, retry/recovery, versioned persisted daily summaries; weekly aggregation is on-demand from indexed event history. Existing killed-worker/restart outbox integration scenarios pass; delayed jobs after deletion do not recreate records. |
-| W5 — private dashboard and synthetic E2E | Synthetic acceptance passed locally; hosted E2E blocked by cross-repository access | FR/EN/AR including RTL, empty states, device/consent/privacy controls and a real simulator-to-browser E2E. Existing PostgreSQL-backed app restart test confirms settings survive process restart. The connected local E2E proves event-to-summary persistence/display with synthetic events. Hosted E2E reaches the IoT checkout but gets HTTP `Repository not found`; website Actions needs a least-privilege read-only credential for the private `wie-challenge/iot` repository. |
+| W5 — private dashboard and connected synthetic E2E | Hosted qualification passed | FR/EN/AR including RTL, empty states, device/consent/privacy controls and connected simulator-to-browser E2E. Website CI run [47833933557](https://github.com/wie-challenge/website/actions/runs/47833933557) passed with the vendored, checksum-verified IoT simulator snapshot; no private IoT checkout is required. The test sends synthetic events through authenticated API, PostgreSQL and the TypeScript worker into the private dashboard. |
 | W6 — firmware networking and physical qualification | Partial; blocked on interface and hardware prerequisites | Simulator reports aggregate transfer metrics and hosted ESP32-S3 target builds pass. Dedicated IRAM is 16,383/16,384 B (one byte free) in the core and Wi-Fi probe; that is a real section limit, not a false combined-memory report. The Wi-Fi probe links with Wi-Fi IRAM speed options disabled and uses 85,400/341,760 B DIRAM, but does not qualify TLS/runtime heap. No qualified HTTPS/TLS adapter, physical bring-up, NVS/flash encryption, device-bearer settings/re-pair API, or board validation. |
 | W7 — controlled production rollout | Not authorized | Requires reviewed/green PRs, approved retention and consent governance, production migration plan/authorization, physical/model decisions, and successful production deployment qualification. |
 
@@ -22,7 +22,7 @@ activation, or deployment are authorized by these synthetic checks.
 | Milestone | Status | Evidence or remaining gate |
 |---|---|---|
 | M01 — dataset integrity | Implemented on feature branch | WISDM and PPG-DaLiA raw archive hashes match existing immutable processed manifests; mismatches reject. |
-| M02 — clean-checkout reproducibility | Partial on feature branch | Allowlisted SHA-256 bundle installer and manual artifact-backed CI job implemented. Python 3.12 and 3.14 hosted suites pass; the artifact-backed qualification is skipped because no durable HTTPS artifact URL and trusted digest are configured. |
+| M02 — clean-checkout reproducibility | Local artifact-backed qualification passed; hosted retrieval remains partial | Allowlisted SHA-256 bundle installer and manual artifact-backed CI job implemented. The local immutable-artifact bundle passed 30/30 artifact-dependent tests (evidence: `docs/evidence/wellness-qualification-local-2026-12-07.json` on AI PR #10). Python 3.12/3.14 CI passes; hosted artifact qualification remains skipped until a trusted durable HTTPS artifact URL and release digest are configured. |
 | M03 — MLflow restore | Complete from prior isolated evidence | 4 experiments, 52 runs, 2 registered models, 2 aliases and 254 artifact files; sanitized evidence retained. No repeat restore needed. |
 | M04 — qualification policy | Proposed only | Thresholds remain null/unaccepted; independent artisan activity evaluation protocol needed. No model promotion. |
 | M05 — activation and rollback | Verified on main; feature-branch requalification evidence | Isolated test-key lifecycle tests cover signatures, tampering, compatibility, disable, fallback and rollback. Current TinyML model remains unapproved. |
@@ -55,8 +55,8 @@ in `test-results/wellness-authenticated-wel-75093--and-supports-RTL-on-mobile/`.
 ## External blockers and rollout gates
 
 - Website, AI, IoT and deployment changes have pushed feature branches and draft PRs. Website
-  quality, build, audit, SAST, infrastructure validation and PostgreSQL 16/17 checks pass; hosted
-  browser E2E is blocked on authorized cross-repository read access. AI Python 3.12/3.14 checks and
+  quality, build, audit, SAST, infrastructure validation, PostgreSQL 16/17 checks and hosted
+  connected browser E2E pass; the E2E uses the vendored checksum-verified simulator snapshot. AI Python 3.12/3.14 checks and
   IoT host/simulator/ESP32-S3 target checks pass. The artifact-backed AI qualification is skipped
   until its trusted bundle source is configured. The feature branches are not merged by this work.
 - The production deploy workflow failed in its pinned SSH deploy step. The retained protected log
@@ -65,8 +65,8 @@ in `test-results/wellness-authenticated-wel-75093--and-supports-RTL-on-mobile/`.
 - ESP32-S3 dedicated IRAM was reported at 16,383/16,384 bytes. No networking was added because the
   current 24 KiB NVS partition has no encryption, the API lacks a dedicated device settings/re-pair
   route, and physical hardware/TLS endpoint qualification is unavailable.
-- The M02 bundle needs a maintainer-provided durable HTTPS source and trusted digest to run the
-  artifact-backed qualification job on a clean checkout.
+- M02's artifact-backed tests passed locally from a SHA-256 recorded temporary bundle. The GitHub
+  artifact-backed job still needs a maintainer-provided durable HTTPS source and trusted digest.
 - M04 needs owner acceptance and an independent representative artisan activity dataset.
 - Operational TinyML/Kumo use, real-data retention periods, physical telemetry and production
   database migrations each require their own qualification and explicit authorization.
