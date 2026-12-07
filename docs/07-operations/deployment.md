@@ -120,6 +120,19 @@ The claim is built in a private temporary directory, its digest is synchronized,
 and the completed directory is atomically renamed into place before synchronizing
 the claims directory. A published claim is never automatically deleted.
 
+When production reports `MIGRATION_AUTHORIZATION_REQUIRED`, verify the active
+release SHA on the host and take the candidate SHA and bundle digest from the
+verified release job. Record the approval as a regular `root:root` file with mode
+`0600`. If the candidate has no claim and no pending transaction, rerun the
+failed deploy job from the original CI run so it uses the same signed artifact.
+Rerunning the release build may produce a different digest and require a new
+approval.
+
+Older helpers could publish the claim before checking migration authorization.
+If a failed candidate has a claim and no pending transaction, preserve the claim,
+install the reviewed helper through the maintenance procedure below, and use a
+new protected-main SHA with an approval for its newly attested bundle.
+
 | Interruption point | Durable evidence | Safe next step |
 | --- | --- | --- |
 | Before D5 transaction | No pending marker and no claim | Correct the preflight failure and retry the same artifact; attestation, authorization, backup and main HEAD are checked again. |
