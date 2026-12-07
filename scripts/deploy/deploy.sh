@@ -251,9 +251,10 @@ if [[ $mode == --attested ]]; then
   [[ -f $verifier && ! -L $verifier && $(stat -c '%u:%g:%a' "$verifier") == 0:0:755 ]]
   [[ -d $claims && ! -L $claims && $(stat -c '%u:%g:%a' "$claims") == 0:0:700 ]]
   "$verifier" "$incoming" "$sha" "$digest"
-  # Consume the source SHA while holding the canonical lock. A crash, failed
-  # release or rollback never makes that automated authorization reusable.
-  if ! mkdir -m 0700 -- "$claims/$sha" 2>/dev/null; then
+  provenance_claim_consumed=false
+  # A previously consumed source is a no-op only if that exact release is
+  # active, recorded as current, and both application and worker checks pass.
+  if [[ -e $claims/$sha ]]; then
     # Identical delivery is a no-op only while that exact release is healthy
     # and active, never after interruption or a rollback to an older release.
     if [[ $old_target == "$release" && -f $claims/$sha/digest &&
@@ -266,9 +267,21 @@ if [[ $mode == --attested ]]; then
     echo 'PROVENANCE_REPLAY_REJECTED' >&2
     exit 1
   fi
+fi
+consume_provenance_claim() {
+  [[ $mode == --attested ]] || return 0
+  [[ ${provenance_claim_consumed:-false} == false ]] || return 0
+  # Reserve the source only after authorization, schema and backup preflight
+  # have passed. Callers persist D5 state before this reservation and before
+  # any migration or service activation can change production state.
+  if ! mkdir -m 0700 -- "$claims/$sha" 2>/dev/null; then
+    echo 'PROVENANCE_REPLAY_REJECTED' >&2
+    return 1
+  fi
   printf 'sha256:%s\n' "$digest" > "$claims/$sha/digest"
   sync -f "$claims"
-fi
+  provenance_claim_consumed=true
+}
 if [[ -e "$release" ]]; then
   [[ -f "$release/.artifact-sha256" && "$(cat "$release/.artifact-sha256")" == "$digest" ]]
   min_free_bytes=${MIN_DEPLOY_FREE_BYTES:-4536870912}
@@ -362,6 +375,10 @@ case "$schema_status" in
     migration_state=approved_expand_contract
     backup_verified=true
     migration_approval=$expected_approval
+    if [[ $mode == --attested ]]; then
+      "$verifier" --main-head "$sha"
+      consume_provenance_claim
+    fi
     migration_transaction() {
       local phase=$1
       printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=%s\nmigration=%s\nbackup_verified=%s\nmigration_approval=%s\n' \
@@ -373,6 +390,9 @@ case "$schema_status" in
     # Persist migration under D5's existing authoritative transaction before
     # Prisma can make any database change. Recovery retains ambiguous phases.
     migration_transaction migration_running
+    if [[ $mode == --attested ]]; then
+      consume_provenance_claim
+    fi
     migration_status=0
     (
       ulimit -f 1024
@@ -410,6 +430,9 @@ printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=activating\nmigrati
   "$old_target" "$release" "$activation_strategy" "$sha" "$digest" "$migration_state" "$backup_verified" "$migration_approval" > "$pending.tmp"
 mv -T "$pending.tmp" "$pending"
 sync -f "$state_dir"
+if [[ $mode == --attested ]]; then
+  consume_provenance_claim
+fi
 switched=true
 activate_release
 # Blue-green activation owns traffic and slot services, while this existing D5

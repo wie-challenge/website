@@ -220,6 +220,32 @@ exit 0
             env=env,
         )
         lock.close()
+        if failure == "authorization-retry":
+            claim = root / "state/provenance-claims" / NEW
+            assert result.returncode != 0
+            assert b"MIGRATION_AUTHORIZATION_REQUIRED" in result.stdout + result.stderr
+            assert not claim.exists(), "preflight rejection must not consume provenance"
+            assert not (root / "state/pending").exists()
+            assert "migrate deploy" not in (root / "calls").read_text()
+
+            approval_path = root / "config/approvals" / NEW
+            approval_path.write_text(f"expand-contract {OLD} sha256:{digest}")
+            approval_path.chmod(0o600)
+            backup_helper = root / "config/backup-before-migrate"
+            backup_helper.write_text("#!/bin/sh\nexit 0\n")
+            backup_helper.chmod(0o755)
+            result = subprocess.run(
+                command,
+                check=False,
+                input=data,
+                capture_output=True,
+                env={**env, "FAILURE": ""},
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert claim.is_dir()
+            approval = True
+            backup = True
+            success = True
         if failure == "pending":
             assert b"RECOVERY_REQUIRED" in result.stdout
         combined = result.stdout + result.stderr
@@ -276,7 +302,16 @@ exit 0
                 assert "stop nasj-worker" not in calls
         if attested:
             claim = root / "state/provenance-claims" / NEW
-            if failure == "concurrent":
+            preflight_rejections = {
+                "backup",
+                "invalid-approval",
+                "invalid-backup",
+                "missing-backup",
+            }
+            if failure == "concurrent" or (
+                not success
+                and (failure in preflight_rejections or (schema == "10" and not approval))
+            ):
                 assert not claim.exists()
             else:
                 assert (claim / "digest").read_text() == f"sha256:{digest}\n"
@@ -310,7 +345,7 @@ case(failure="concurrent", attested=True)
 case(failure="interrupted", attested=True)
 case(failure="worker", attested=True)
 case(failure="public", attested=True)
-case(schema="10", attested=True)
+case(schema="10", failure="authorization-retry", attested=True)
 case(schema="10", approval=True, backup=True, failure="backup", attested=True)
 case(schema="10", approval=True, backup=True, failure="migration")
 case(schema="10", approval=True, backup=True, success=True)
