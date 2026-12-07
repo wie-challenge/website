@@ -1,12 +1,66 @@
 import { expect, test } from '@playwright/test';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rmdir, unlink } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const origin = 'http://127.0.0.1:3100';
 const password = 'Browser-wellness-password-2026!';
+
+async function startSimulatorTlsProxy(directory: string) {
+  const key = join(directory, 'key.pem');
+  const cert = join(directory, 'cert.pem');
+  await promisify(execFile)('openssl', [
+    'req',
+    '-x509',
+    '-newkey',
+    'rsa:2048',
+    '-nodes',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=127.0.0.1',
+    '-addext',
+    'subjectAltName=IP:127.0.0.1',
+    '-keyout',
+    key,
+    '-out',
+    cert,
+  ]);
+  const server = createServer(
+    { key: await readFile(key), cert: await readFile(cert) },
+    (req, res) => {
+      const upstream = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: 3101,
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        },
+        (response) => {
+          res.writeHead(response.statusCode ?? 502, response.headers);
+          response.pipe(res);
+        },
+      );
+      upstream.on('error', () => {
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
+      });
+      req.pipe(upstream);
+    },
+  );
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Missing simulator TLS port');
+  return { server, cert, url: `https://127.0.0.1:${address.port}` };
+}
 
 test('authenticated wellness dashboard displays connected synthetic events and supports RTL on mobile', async ({
   page,
@@ -89,13 +143,16 @@ test('authenticated wellness dashboard displays connected synthetic events and s
         meanRequestDurationMs: number;
       }
     | undefined;
+  let tls: Awaited<ReturnType<typeof startSimulatorTlsProxy>> | undefined;
   try {
+    tls = await startSimulatorTlsProxy(credentialDir);
     const simulatorStartedAt = performance.now();
     const simulator = await promisify(execFile)('pnpm', ['integrate'], {
       cwd: simulatorDir,
       env: {
         ...process.env,
-        NASJ_API_BASE_URL: 'http://127.0.0.1:3101',
+        NASJ_API_BASE_URL: tls.url,
+        NODE_EXTRA_CA_CERTS: tls.cert,
         NASJ_APP_ORIGIN: origin,
         NASJ_SIMULATOR_DURATION_MS: String(43 * 60_000),
         NASJ_SIMULATOR_INTERVAL_MS: '10000',
