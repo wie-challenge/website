@@ -51,8 +51,8 @@ original services before proceeding.
 
 Authorize the exact reviewed artifact by writing `sha256:ARTIFACT_SHA256` into
 `/etc/nasj/releases/FULL_SHA`. Once the host and governance checks are complete, set
-`PRODUCTION_DEPLOY_ENABLED=true` for eligible main runs. A job that failed awaiting
-authorization can be retried against its original artifact while it remains available.
+`PRODUCTION_DEPLOY_ENABLED=true` for eligible main runs. For attested retries, check eligibility of the original producing attempt before
+reusing an available artifact.
 
 For pending migrations, additionally record
 `expand-contract PREVIOUS_FULL_SHA sha256:ARTIFACT_SHA256` in
@@ -123,10 +123,14 @@ the claims directory. A published claim is never automatically deleted.
 When production reports `MIGRATION_AUTHORIZATION_REQUIRED`, verify the active
 release SHA on the host and take the candidate SHA and bundle digest from the
 verified release job. Record the approval as a regular `root:root` file with mode
-`0600`. If the candidate has no claim and no pending transaction, rerun the
-failed deploy job from the original CI run so it uses the same signed artifact.
-Rerunning the release build may produce a different digest and require a new
-approval.
+`0600`. The verifier accepts an artifact only while its producing attempt is
+in progress or after that attempt succeeds. A failed deploy can mark the
+producing attempt failed even though the required CI and release jobs passed.
+If the candidate has no claim or pending transaction, rerun the full workflow
+and record approval for the newly attested digest before the deploy job runs.
+If a different bundle was staged for the same SHA, hold the deployment lock
+and retain the old bundle and approval outside the candidate path before
+recording the new approval.
 
 Older helpers could publish the claim before checking migration authorization.
 If a failed candidate has a claim and no pending transaction, preserve the claim,
@@ -135,7 +139,7 @@ new protected-main SHA with an approval for its newly attested bundle.
 
 | Interruption point | Durable evidence | Safe next step |
 | --- | --- | --- |
-| Before D5 transaction | No pending marker and no claim | Correct the preflight failure and retry the same artifact; attestation, authorization, backup and main HEAD are checked again. |
+| Before D5 transaction | No pending marker and no claim | Correct the preflight failure. Check the producing attempt's eligibility before reusing its artifact. Attestation, authorization, backup and main HEAD are checked again. |
 | After D5 persistence, before claim publication | D5 pending; no published claim | Stop automatic deployment. Use D5 recovery with explicit migration classification and backup comparison. If recovery proves no effect and clears D5, retry only after authorization checks pass. |
 | During claim staging, before atomic rename | D5 pending; an unpublished `.claim-*` staging directory may remain | Treat as pending D5 recovery. Staging directories do not authorize a release. Do not delete or promote one manually. |
 | During/after atomic claim publication | D5 pending; claim may be absent or complete for the exact digest | Use D5 recovery and inspect the claim. Never remove it. If migration is reconciled as no-effect while the claim remains consumed, issue a newly authorized release SHA for a retry. |
