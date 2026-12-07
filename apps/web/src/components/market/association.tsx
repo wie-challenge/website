@@ -409,6 +409,37 @@ const artisaneBody = (data: FormData) => ({
   agreed: data.get('agreed') === 'on',
 });
 
+// Her own login (optional): she, or a relative, gets an invitation email. She then sees only
+// the orders she works on and her pay, and can ask Nasouj about them in Derja.
+function WomanLogin({ woman, onDone }: { woman: MarketWomanView; onDone: () => unknown }) {
+  if (woman.login === 'ACTIVE') return <span className={styles.muted}>Active</span>;
+  return (
+    <ModalAction
+      label={woman.login === 'INVITED' ? 'Invited · send again' : 'Give her a login'}
+      variant="outline"
+      title={`A login for ${woman.name}`}
+      description="She gets an email to create her account. She will see only the orders she works on and her pay, and can ask Nasouj about them in Derja."
+      submitLabel="Send the invitation"
+      successMessage="Invitation sent."
+      onSuccess={onDone}
+      action={(data) =>
+        apiFetch(`/api/v1/market/women/${woman.id}/login`, {
+          method: 'POST',
+          body: { email: text(data, 'email') },
+        })
+      }
+    >
+      <Input
+        name="email"
+        label="Her email (or a relative's)"
+        type="email"
+        value={woman.loginEmail ?? undefined}
+        required
+      />
+    </ModalAction>
+  );
+}
+
 export function AssociationArtisanes() {
   const women = useResource<MarketWomanView[]>('/api/v1/market/women');
   const crafts = useResource<Craft[]>('/api/v1/market/crafts');
@@ -456,6 +487,7 @@ export function AssociationArtisanes() {
                 <th scope="col">Active orders</th>
                 <th scope="col">Owed</th>
                 <th scope="col">Paid</th>
+                <th scope="col">Her login</th>
                 <th scope="col">
                   <span className="sr-only">Manage</span>
                 </th>
@@ -471,6 +503,9 @@ export function AssociationArtisanes() {
                   <td>{woman.activeOrders}</td>
                   <td>{money(woman.owed)}</td>
                   <td>{money(woman.paid)}</td>
+                  <td>
+                    <WomanLogin woman={woman} onDone={women.reload} />
+                  </td>
                   <td>
                     {crafts.data && (
                       <ModalAction

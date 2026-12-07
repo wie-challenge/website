@@ -46,6 +46,20 @@ test('company and association navigation stay separate', () => {
     assert(association.includes(path));
   assert(!association.includes('/catalog') && !association.includes('/cart'));
 });
+test('an artisane sees only her own work, not her association or the catalog', () => {
+  const links = routes('ARTISAN');
+  assert(links.includes('/my-work'));
+  assert(
+    !links.some(
+      (p) =>
+        p.startsWith('/association') ||
+        p.startsWith('/nasj') ||
+        p.startsWith('/admin') ||
+        ['/catalog', '/cart', '/orders', '/team'].includes(p),
+    ),
+  );
+  assert.equal(workspaceRoleLabel(context('ARTISAN')), 'Artisane');
+});
 test('missing identity context never invents operational access from legacy capability flags', () => {
   const sections = workspaceNavigation(null, { ...legacy, admin: true, buyer: true });
   assert(

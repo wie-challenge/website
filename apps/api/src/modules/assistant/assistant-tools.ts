@@ -29,6 +29,7 @@ type Market = Pick<
   | 'payments'
   | 'productsForReview'
   | 'organizations'
+  | 'myWork'
 >;
 
 const cut = (text: string | null | undefined, max: number) =>
@@ -48,6 +49,17 @@ const product = (p: MarketProductView) => ({
   region: p.associationRegion ?? null,
   description: cut(p.description, 160),
 });
+
+// Plain step names for an artisane (she never sees the company's or NASJ's screens).
+const artisaneStep: Record<MarketOrderView['status'], string> = {
+  SENT: 'New request, not accepted yet',
+  AWAITING_APPROVAL: 'Waiting for approval',
+  WORKING: 'Being made',
+  AT_NASJ: 'Handed to NASJ',
+  ON_THE_WAY: 'On its way to the company',
+  DELIVERED: 'Delivered',
+  CANCELLED: 'Cancelled',
+};
 
 const orderLine = (o: MarketOrderView) => ({
   id: o.id,
@@ -168,9 +180,12 @@ export const toolInputs = {
   list_payments_to_check: z.object({}).strict(),
   list_products_to_review: z.object({}).strict(),
   list_organizations_to_review: z.object({}).strict(),
+  get_my_artisane_work: z.object({}).strict(),
 } satisfies Record<AssistantToolName, z.ZodType>;
 
 export const toolDescriptions: Record<AssistantToolName, string> = {
+  get_my_artisane_work:
+    "This artisane's own work: the orders she works on (up to 10, newest first) with the step, quantity, dates and her pay for each, whether it was paid, and her totals paid and not yet paid. Use for any question about her work, her orders or her money.",
   get_my_work:
     'What is waiting for this user right now, as counts: requests to handle, finance checks, organizations to review, orders needing the buyer. Use for "what do I have to do?".',
   list_my_products:
@@ -227,6 +242,8 @@ const proposals: AssistantToolName[] = [
 ];
 /** Agent mode (ASSISTANT_AGENT_ENABLED) adds the buyer's proposal tools. */
 export function toolsFor(personas: readonly Persona[], agent = false): AssistantToolName[] {
+  // A woman artisan reads only her own work: no catalog, company orders or notifications.
+  if (personas.length === 1 && personas[0] === 'ARTISAN') return ['get_my_artisane_work'];
   const tools = new Set<AssistantToolName>([...everyone, 'get_my_work']);
   for (const persona of personas) for (const tool of byPersona[persona] ?? []) tools.add(tool);
   if (personas.includes('BUYER_REPRESENTATIVE'))
@@ -318,6 +335,29 @@ export async function runTool(
             organizationsToReview: c.organizations,
             ordersWaitingForYourAnswer: c.orders,
             cartLines: c.cart,
+          },
+        };
+      }
+      case 'get_my_artisane_work': {
+        const work = await market.myWork(actor);
+        return {
+          ok: true,
+          data: {
+            association: work.associationName,
+            paidToHerTnd: work.paid,
+            // Her pay on orders not yet recorded as paid, including work still in progress.
+            notYetPaidTnd: work.owed,
+            orders: work.orders.slice(0, 10).map((o) => ({
+              code: o.code,
+              title: cut(o.title, 80),
+              quantity: o.quantity,
+              step: artisaneStep[o.status],
+              dateRequestedByBuyer: o.neededBy,
+              estimatedReadyDate: o.status === 'WORKING' ? o.estimatedFinish : null,
+              herPayTnd: o.pay,
+              paid: o.paidRecorded,
+            })),
+            moreOrders: Math.max(0, work.orders.length - 10),
           },
         };
       }

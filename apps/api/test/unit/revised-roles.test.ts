@@ -17,6 +17,7 @@ test('personas separate platform governance, buyer authority and internal financ
     'NASJ_FINANCE',
     'BUYER_REPRESENTATIVE',
     'ASSOCIATION_COORDINATOR',
+    'ARTISAN',
   ]);
   assert.deepEqual(rolesForOrganization('BUYER_BUSINESS'), ['BUYER_REPRESENTATIVE']);
   assert.deepEqual(rolesForOrganization('INTERNAL'), ['NASJ_OPERATOR']);

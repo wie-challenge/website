@@ -324,6 +324,16 @@ const personaNavigation: Record<OperationalPersona, NavSection[]> = {
       ],
     },
   ],
+  // She can reach NASJ directly (for example about her pay), not only through her association.
+  ARTISAN: [
+    {
+      label: 'Your work',
+      items: [
+        { href: '/my-work', label: 'My work', icon: 'tasks' },
+        { href: '/support/cases', label: 'Help from NASJ', icon: 'support' },
+      ],
+    },
+  ],
 };
 export function workspaceNavigation(
   context: import('@nasj/contracts').IdentityContext | null | undefined,
@@ -337,7 +347,10 @@ export function workspaceNavigation(
   sections.push({
     label: 'Account',
     items: [
-      ...(own ? [{ href: '/team', label: 'Your team', icon: 'users' as const }] : []),
+      // An artisane belongs to her association but does not manage its team.
+      ...(own && personas.some((p) => p !== 'ARTISAN')
+        ? [{ href: '/team', label: 'Your team', icon: 'users' as const }]
+        : []),
       ...(!personas.includes('PLATFORM_ADMIN')
         ? [{ href: '/wellness', label: 'Personal wellness', icon: 'privacy' as const }]
         : []),
@@ -356,6 +369,7 @@ export function workspaceRoleLabel(
     NASJ_FINANCE: 'NASJ finance',
     BUYER_REPRESENTATIVE: 'Company representative',
     ASSOCIATION_COORDINATOR: 'Association representative',
+    ARTISAN: 'Artisane',
   };
   return context?.personas.map((p) => labels[p]).join(' · ') || 'Your account';
 }

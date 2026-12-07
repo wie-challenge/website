@@ -581,8 +581,14 @@ export class OrganizationsService {
         },
         include: { roles: true, organization: true, permissionGrants: true },
       });
-      const inviterAuthorized =
-        invitation.organization.type !== 'BUYER_BUSINESS'
+      // A woman's own login (MarketService.inviteWoman): only the ARTISAN role, from the
+      // association's active coordinator.
+      const forArtisane = invitation.artisanProfileId !== null;
+      if (forArtisane && (invitation.roles.length !== 1 || invitation.roles[0] !== 'ARTISAN'))
+        fail(400, 'INVALID_INVITATION', 'This invitation is invalid, expired or already used.');
+      const inviterAuthorized = forArtisane
+        ? inviter?.status === 'ACTIVE' && inviter.isCoordinator
+        : invitation.organization.type !== 'BUYER_BUSINESS'
           ? invitation.createdBy.role === 'ADMIN'
           : (inviter?.status === 'ACTIVE' && inviter.isManager) ||
             invitation.createdBy.role === 'ADMIN';
@@ -592,9 +598,11 @@ export class OrganizationsService {
           'INVITER_UNAVAILABLE',
           'The inviter or organization no longer permits invitation acceptance.',
         );
-      this.validateRoles(invitation.organization.type, invitation.roles);
+      if (!forArtisane) this.validateRoles(invitation.organization.type, invitation.roles);
       if (invitation.organization.type !== 'INTERNAL')
         await this.assertNoOrganization(actor.id, tx);
+      if (forArtisane && (await tx.artisanProfile.findUnique({ where: { userId: actor.id } })))
+        fail(409, 'MEMBERSHIP_EXISTS', 'This account is already linked to an artisane.');
       if (
         await tx.organizationMember.findUnique({
           where: {
@@ -630,6 +638,23 @@ export class OrganizationsService {
         },
         include: { roles: true },
       });
+      if (forArtisane) {
+        // Her profile must still be with this association and have no login yet.
+        const linked = await tx.artisanProfile.updateMany({
+          where: {
+            id: invitation.artisanProfileId ?? '',
+            userId: null,
+            managements: { some: { organizationId: invitation.organizationId, endedAt: null } },
+          },
+          data: { userId: actor.id },
+        });
+        if (linked.count !== 1)
+          fail(
+            409,
+            'INVITATION_USED',
+            'This invitation can no longer be used; ask your association.',
+          );
+      }
       await audit(tx, actor, {
         action: 'invitation.accept',
         targetType: 'OrganizationMember',

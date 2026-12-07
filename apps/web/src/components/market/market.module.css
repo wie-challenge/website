@@ -549,3 +549,64 @@ a.row:hover {
   color: #a4332a;
   font-weight: 700;
 }
+
+/* A woman artisan's own page (My work): big, plain and right-to-left. */
+.myWork {
+  font-size: 1.05rem;
+}
+.workHello {
+  margin: 0 0 16px;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+.workTotals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.workTotal {
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+}
+.workTotal strong {
+  font-size: 1.5rem;
+}
+.workList {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workCard {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+}
+.workHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.workHead h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.workFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.workFacts dt {
+  color: var(--muted-foreground);
+  font-size: 0.9rem;
+}
+.workFacts dd {
+  margin: 0;
+  font-weight: 600;
+}

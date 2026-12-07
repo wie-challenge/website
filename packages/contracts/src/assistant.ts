@@ -7,6 +7,7 @@ export const assistantPersonaSchema = z.enum([
   'NASJ_FINANCE',
   'BUYER_REPRESENTATIVE',
   'ASSOCIATION_COORDINATOR',
+  'ARTISAN',
 ]);
 export const assistantMessageSchema = z
   .object({
@@ -97,7 +98,8 @@ export const assistantRequestSchema = z
 // propose_* (agent mode, buyers only, ASSISTANT_AGENT_ENABLED) never change anything: they
 // check the request and return an action the widget shows as a card for the user to confirm.
 // get_my_work and the list_* work views serve associations and NASJ staff: small summaries,
-// no personal data.
+// no personal data. get_my_artisane_work is the only tool of a woman artisan: her own orders
+// and her own pay.
 export const assistantToolNames = [
   'search_products',
   'get_my_cart',
@@ -114,6 +116,7 @@ export const assistantToolNames = [
   'list_payments_to_check',
   'list_products_to_review',
   'list_organizations_to_review',
+  'get_my_artisane_work',
 ] as const;
 export type AssistantToolName = (typeof assistantToolNames)[number];
 

@@ -858,3 +858,81 @@ test('work tools return counts and summaries without personal data', async () =>
   ])
     assert.equal(everything.includes(secret), false, secret);
 });
+
+// --- A woman artisan's own work ---------------------------------------------------------------
+
+const herWork = {
+  ...market,
+  myWork: async () => ({
+    name: 'Fatma B.',
+    associationName: 'Golden Thread',
+    owed: '150.000',
+    paid: '90.000',
+    orders: [
+      {
+        id: 'o1',
+        code: 'NSJ-7',
+        title: 'Woven baskets',
+        quantity: 20,
+        status: 'WORKING',
+        neededBy: '2026-12-20',
+        estimatedFinish: '2026-12-15',
+        pay: '150.000',
+        paidRecorded: false,
+        paymentChecked: false,
+      },
+      {
+        id: 'o2',
+        code: 'NSJ-8',
+        title: 'Mugs',
+        quantity: 10,
+        status: 'DELIVERED',
+        neededBy: null,
+        estimatedFinish: '2026-11-30',
+        pay: '90.000',
+        paidRecorded: true,
+        paymentChecked: true,
+      },
+    ],
+  }),
+} as unknown as MarketService;
+
+test('an artisane gets only her own work tool', () => {
+  assert.deepEqual(toolsFor(['ARTISAN']), ['get_my_artisane_work']);
+  assert.deepEqual(toolsFor(['ARTISAN'], true), ['get_my_artisane_work']);
+  for (const persona of ['BUYER_REPRESENTATIVE', 'ASSOCIATION_COORDINATOR', 'NASJ_FINANCE'])
+    assert.equal(toolsFor([persona]).includes('get_my_artisane_work'), false, persona);
+});
+
+test('her work tool gives plain steps and her pay, no internal codes', async () => {
+  const outcome = await runTool(herWork, actor, 'get_my_artisane_work', {});
+  assert.ok(outcome.ok);
+  assert.deepEqual(outcome.data, {
+    association: 'Golden Thread',
+    paidToHerTnd: '90.000',
+    notYetPaidTnd: '150.000',
+    orders: [
+      {
+        code: 'NSJ-7',
+        title: 'Woven baskets',
+        quantity: 20,
+        step: 'Being made',
+        dateRequestedByBuyer: '2026-12-20',
+        estimatedReadyDate: '2026-12-15',
+        herPayTnd: '150.000',
+        paid: false,
+      },
+      {
+        code: 'NSJ-8',
+        title: 'Mugs',
+        quantity: 10,
+        step: 'Delivered',
+        dateRequestedByBuyer: null,
+        estimatedReadyDate: null,
+        herPayTnd: '90.000',
+        paid: true,
+      },
+    ],
+    moreOrders: 0,
+  });
+});

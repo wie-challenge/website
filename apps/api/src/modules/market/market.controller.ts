@@ -32,6 +32,7 @@ import {
   marketReasonSchema,
   marketReviewSchema,
   marketRouteSchema,
+  marketWomanLoginSchema,
   marketWomanSchema,
   resourceIdSchema,
 } from '@nasj/contracts';
@@ -351,6 +352,16 @@ export class MarketController {
     @Body(new ZodValidationPipe(marketWomanSchema)) i: z.infer<typeof marketWomanSchema>,
   ) {
     return this.market.addWoman(a, i);
+  }
+  @Post('women/:id/login') inviteWoman(
+    @CurrentUser() a: Actor,
+    @Param('id', rid) id: string,
+    @Body(new ZodValidationPipe(marketWomanLoginSchema)) i: z.infer<typeof marketWomanLoginSchema>,
+  ) {
+    return this.market.inviteWoman(a, id, i.email);
+  }
+  @Get('my-work') myWork(@CurrentUser() a: Actor) {
+    return this.market.myWork(a);
   }
   @Put('women/:id') updateWoman(
     @CurrentUser() a: Actor,

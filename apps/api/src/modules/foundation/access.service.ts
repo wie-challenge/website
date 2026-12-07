@@ -75,6 +75,27 @@ export class AccessService {
       where: { userId: actor.id },
       select: { id: true },
     });
+    // A woman with her own login: her profile is linked and she is an ARTISAN member of an
+    // approved association that still manages her.
+    if (
+      ownProfile &&
+      approved.some(
+        (m) =>
+          partnerTypes.includes(m.organization.type) && m.roles.some((r) => r.role === 'ARTISAN'),
+      ) &&
+      (await db.artisanManagement.count({
+        where: {
+          artisanProfileId: ownProfile.id,
+          endedAt: null,
+          organizationId: {
+            in: approved
+              .filter((m) => partnerTypes.includes(m.organization.type))
+              .map((m) => m.organizationId),
+          },
+        },
+      }))
+    )
+      personas.push('ARTISAN');
     return {
       linkedArtisanProfileId: ownProfile?.id ?? null,
       personas,
@@ -92,7 +113,9 @@ export class AccessService {
                 ? '/catalog'
                 : coordinator
                   ? '/association/requests'
-                  : '/dashboard',
+                  : personas.includes('ARTISAN')
+                    ? '/my-work'
+                    : '/dashboard',
       realPayoutsEnabled: false,
       independentContactPath: '/participant-support',
     };

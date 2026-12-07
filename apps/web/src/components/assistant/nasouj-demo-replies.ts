@@ -7,7 +7,8 @@ export type NasoujRole =
   | 'association'
   | 'operator'
   | 'coordinator'
-  | 'finance';
+  | 'finance'
+  | 'artisane';
 export type NasoujLocale = 'en' | 'fr' | 'ar';
 
 type Localized = Record<NasoujLocale, string>;
@@ -101,6 +102,35 @@ export const nasoujTopics: Record<NasoujRole, NasoujTopic[]> = {
         en: 'Open it in Your orders to follow each step and see who is delivering it. You can cancel with the red button until the order is approved.',
         fr: 'Ouvrez-la dans Vos commandes pour suivre chaque étape et voir qui la livre. Vous pouvez l’annuler avec le bouton rouge jusqu’à son approbation.',
         ar: 'افتحه في طلباتك لمتابعة كل خطوة ومعرفة من يسلمه. يمكنك إلغاؤه بالزر الأحمر إلى أن تتم الموافقة عليه.',
+      },
+    },
+  ],
+  // A woman artisan with her own login. Arabic is Tunisian Derja: she is the reader.
+  artisane: [
+    {
+      keywords: ['work', 'order', 'travail', 'commande', 'خدمة', 'كوموند', 'خدمتي'],
+      question: {
+        en: 'What am I working on?',
+        fr: 'Sur quoi je travaille ?',
+        ar: 'شنوّة الخدمة اللي عندي توّا؟',
+      },
+      answer: {
+        en: 'Open My work: each order you work on is there, with its step, the quantity and the date.',
+        fr: 'Ouvrez Mon travail : chaque commande sur laquelle vous travaillez y est, avec son étape, la quantité et la date.',
+        ar: 'افتحي "My work": تلقاي فيها كل كوموند تخدمي فيها، المرحلة متاعها، الكمية والتاريخ.',
+      },
+    },
+    {
+      keywords: ['pay', 'money', 'paid', 'paiement', 'argent', 'فلوس', 'خلصوني', 'خلاص'],
+      question: {
+        en: 'Was I paid?',
+        fr: 'Est-ce que j’ai été payée ?',
+        ar: 'خلّصوني ولا مازال؟',
+      },
+      answer: {
+        en: 'My work shows your pay for each order and whether your association recorded it as paid.',
+        fr: 'Mon travail montre votre paie pour chaque commande et si votre association l’a enregistrée comme payée.',
+        ar: '"My work" توريك الفلوس متاعك في كل كوموند، وإذا الجمعية سجلت اللي خلصتك ولا لا.',
       },
     },
   ],

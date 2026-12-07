@@ -209,6 +209,20 @@ with the user's own session and CSRF token, so every rule of those endpoints sti
 custom request card opens `/custom-request` filled in; the buyer adds the photo and sends it.
 The model never writes anything.
 
+## Women artisans (December 2026)
+
+An association can give one of its women her own login: "Give her a login" on the Artisanes
+page calls `POST /api/v1/market/women/:id/login`, which creates an invitation with the
+`ARTISAN` role only and `Invitation.artisanProfileId` set (migration
+`20261207120000_artisane_login`; a database check keeps such invitations to `[ARTISAN]`). On
+acceptance the coordinator must still be the association's active coordinator, her profile must
+still be managed by the association and have no login, and it is then linked to her account.
+`AccessService` gives the `ARTISAN` persona to a linked profile that is an `ARTISAN` member of
+an approved association that still manages her; she lands on `/my-work`
+(`GET /api/v1/market/my-work`: her orders, her pay, paid or not) and can open support cases.
+Nasouj gets the `artisane` profile (Derja first) and one tool, `get_my_artisane_work`. The seed
+links Rosa Bell to `rosa@green-hands.example`.
+
 ## Limits
 
 Citations, durable history, submitted feedback, a per-organization agent switch and reading

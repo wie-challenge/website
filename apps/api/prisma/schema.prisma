@@ -389,14 +389,19 @@ model Invitation {
   acceptedAt      DateTime?
   createdByUserId String
   createdBy       User             @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+  // Set when an association gives one of its women her own login (roles must be [ARTISAN]).
+  artisanProfileId String?
+  artisanProfile   ArtisanProfile? @relation(fields: [artisanProfileId], references: [id], onDelete: Restrict)
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
   @@index([organizationId, status])
   @@index([email, status])
+  @@index([artisanProfileId, status])
 }
 
 model ArtisanProfile {
+  invitations           Invitation[]
   marketOrders          MarketOrderArtisan[]
   marketDetail          MarketArtisanDetail?
   createdBy             User?                     @relation("ArtisanCreator", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "ArtisanProfile_createdById_fk")

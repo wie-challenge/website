@@ -75,6 +75,7 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_payments_to_check: 'Checking payments…',
     list_products_to_review: 'Checking products to review…',
     list_organizations_to_review: 'Checking organizations to review…',
+    get_my_artisane_work: 'Looking at your work…',
     reading: 'Reading your file…',
   },
   fr: {
@@ -93,6 +94,7 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_payments_to_check: 'Lecture des paiements…',
     list_products_to_review: 'Lecture des produits à valider…',
     list_organizations_to_review: 'Lecture des organisations à valider…',
+    get_my_artisane_work: 'Lecture de votre travail…',
     reading: 'Lecture de votre fichier…',
   },
   ar: {
@@ -111,6 +113,7 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_payments_to_check: 'نثبت في الخلاص…',
     list_products_to_review: 'نثبت في المنتوجات اللي تستنى المراجعة…',
     list_organizations_to_review: 'نثبت في الجمعيات والشركات اللي تستنى…',
+    get_my_artisane_work: 'نثبت في الخدمة متاعك…',
     reading: 'نقرا في الملف متاعك…',
   },
 };
@@ -220,7 +223,8 @@ const clearCopy = { en: 'Clear conversation', fr: 'Effacer la conversation', ar:
 
 export function NasoujWidget({ role }: { role: NasoujRole }) {
   const [open, setOpen] = useState(false);
-  const [locale, setLocale] = useState<NasoujLocale>('en');
+  // Women artisans read Arabic first; everyone else starts in English and can switch.
+  const [locale, setLocale] = useState<NasoujLocale>(role === 'artisane' ? 'ar' : 'en');
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [state, setState] = useState<'idle' | 'thinking' | 'answering'>('idle');

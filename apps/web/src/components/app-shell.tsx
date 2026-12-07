@@ -24,6 +24,7 @@ function nasoujRole(context?: IdentityContext | null): NasoujRole {
   const personas = context?.personas ?? [];
   if (personas.includes('BUYER_REPRESENTATIVE')) return 'buyer';
   if (personas.includes('ASSOCIATION_COORDINATOR')) return 'association';
+  if (personas.includes('ARTISAN')) return 'artisane';
   if (personas.includes('NASJ_COORDINATOR')) return 'coordinator';
   if (personas.includes('NASJ_FINANCE')) return 'finance';
   if (personas.includes('NASJ_OPERATOR') || personas.includes('PLATFORM_ADMIN')) return 'operator';

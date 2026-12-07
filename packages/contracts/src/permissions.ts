@@ -54,6 +54,8 @@ export const operationalPersonas = [
   'NASJ_FINANCE',
   'BUYER_REPRESENTATIVE',
   'ASSOCIATION_COORDINATOR',
+  // A woman with her own login, linked to her artisane profile by her association.
+  'ARTISAN',
 ] as const;
 export type OperationalPersona = (typeof operationalPersonas)[number];
 export const permissionCatalog = [
