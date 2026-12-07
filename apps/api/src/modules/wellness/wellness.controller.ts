@@ -123,6 +123,7 @@ export class WellnessController {
 export class WellnessDeviceController {
   constructor(@Inject(WellnessService) private readonly wellness: WellnessService) {}
 
+  // nosemgrep: nasj-public-route -- Pairing starts with an expiring one-time challenge created by the authenticated wearer route.
   @Public()
   @Post('pair')
   @Header('Cache-Control', 'no-store')
@@ -130,6 +131,7 @@ export class WellnessDeviceController {
     return this.wellness.pairSimulatorDevice(body);
   }
 
+  // nosemgrep: nasj-public-route -- Telemetry is authenticated in the service with the paired device's revocable bearer credential.
   @Public()
   @Post('telemetry')
   @Header('Cache-Control', 'no-store')
