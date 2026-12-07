@@ -7,6 +7,7 @@ import io
 import json
 import os
 import pwd
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -22,7 +23,7 @@ def archive(extra=None, sha=NEW):
     stream = io.BytesIO()
     files = {
         ".release.json": json.dumps(
-            {"sha": sha, "node": VERSION, "platform": "linux", "arch": "x64"}
+            {"sha": sha, "node": VERSION, "platform": "linux", "arch": "x64", "worker_protocol": "v1"}
         ),
         "apps/api/dist/main.js": "",
         "apps/api/dist/jobs/main.js": "",
@@ -60,6 +61,9 @@ def case(
         ]:
             (root / name).mkdir(parents=True)
         (root / "current").symlink_to(root / "releases/legacy")
+        (root / "releases/legacy/.release.json").write_text(
+            json.dumps({"sha": OLD, "node": VERSION, "worker_protocol": "v1"})
+        )
         (root / "state/current").write_text("original\n")
         user = pwd.getpwuid(os.getuid()).pw_name
         (root / "config/deploy.conf").write_text(f"""RELEASE_ROOT={root}/releases
@@ -71,6 +75,7 @@ MIGRATION_USER={user}
 NODE_BIN={NODE}
 PUBLIC_HEALTH_URL=https://nasj.example.com/api/health/ready
 LEGACY_SHA={OLD}
+{"ACTIVATION_STRATEGY=blue-green" if failure.startswith("bluegreen") else ""}
 """)
         (root / "state").chmod(0o700)
         (root / "state/logs").chmod(0o700)
@@ -78,18 +83,35 @@ LEGACY_SHA={OLD}
         if attested:
             (root / "config/enable-attested").touch(mode=0o600)
             verifier = root / "verifier"
-            verifier.write_text("#!/bin/sh\nexit 0\n")
+            verifier.write_text("#!/bin/sh\n[ \"$1\" = --main-head ] && [ \"$FAILURE\" = main-head ] && exit 44\nexit 0\n")
             verifier.chmod(0o755)
         (root / "config").chmod(0o711)
         (root / "config/deploy.conf").chmod(0o600)
         (root / "releases").chmod(0o755)
         scripts = {
             "chown": "#!/bin/sh\nexit 0\n",
+            "df": "#!/bin/sh\n[ \"$FAILURE\" = df ] && exit 42\nexec /bin/df \"$@\"\n",
             "mv": """#!/bin/sh
-previous= last=
+previous= last= first=
 for arg in "$@"; do previous=$last; last=$arg; done
+case "$FAILURE:$previous" in
+  claim-before-publish:*/.claim-*) exit 55;;
+esac
 if [ "$last" = "$PENDING" ] && grep -qx 'phase=migration_complete' "$previous"; then touch "$MIGRATION_COMPLETE"; fi
 exec /bin/mv "$@"
+""",
+            "sync": """#!/bin/sh
+last=
+for arg in "$@"; do last=$arg; done
+case "$FAILURE:$last" in
+  before-d5:*pending.tmp) exit 66;;
+  during-claim-persist:*/digest) exit 67;;
+  after-claim-persist:*/provenance-claims) exit 68;;
+esac
+if [ "$last" = "$(dirname "$PENDING")" ] && [ "$FAILURE" = after-d5-before-claim ] && grep -qx 'phase=migration_running' "$PENDING"; then /usr/bin/sync "$@" || exit; kill -TERM "$PPID"; exit 143; fi
+if [ "$last" = "$(dirname "$PENDING")" ] && [ "$FAILURE" = after-activation-d5-before-claim ] && grep -qx 'phase=activating' "$PENDING"; then /usr/bin/sync "$@" || exit; kill -TERM "$PPID"; exit 143; fi
+if [ "$last" = "$(dirname "$PENDING")" ] && [ "$FAILURE" = after-migration-complete-before-activation ] && grep -qx 'phase=migration_complete' "$PENDING"; then /usr/bin/sync "$@" || exit; kill -TERM "$PPID"; exit 143; fi
+exec /usr/bin/sync "$@"
 """,
             "systemctl": """#!/bin/sh
 printf '%s\n' "$*" >> "$CALLS"
@@ -113,6 +135,8 @@ case "$*" in
   *'migrate deploy'*)
     grep -qx 'phase=migration_running' "$PENDING" || exit 92
     [ "$FAILURE" = migration ] && exit 1
+    [ "$FAILURE" = after-claim-before-migration ] && exit 77
+    [ "$FAILURE" = migration-after-effect ] && touch "$MIGRATED" && exit 78
     touch "$MIGRATED";;
   *--status*) if [ "$FAILURE" = worker ] && [ "$(readlink "$LIVE")" = "$NEW_RELEASE" ]; then exit 1; fi;;
 esac
@@ -123,6 +147,14 @@ exit 0
             path = root / "bin" / name
             path.write_text(script)
             path.chmod(0o755)
+        adapter = root / "adapter"
+        adapter.write_text("""#!/bin/sh
+[ "$FAILURE" = bluegreen-before-route ] && exit 81
+ln -s "$GREEN_ROUTE" "$ACTIVE_ROUTE.tmp" && mv -Tf "$ACTIVE_ROUTE.tmp" "$ACTIVE_ROUTE" || exit 82
+[ "$FAILURE" = bluegreen-after-route ] && exit 83
+exit 0
+""")
+        adapter.chmod(0o755)
         if failure != "unauthorized":
             (root / "config/releases" / NEW).write_text(f"sha256:{digest}\n")
         if approval:
@@ -166,6 +198,7 @@ exit 0
             )
             .replace("/usr/local/sbin/nasj-deploy", str(helper))
             .replace("/usr/local/libexec/nasj-verify-release-provenance", str(root / "verifier"))
+            .replace("/usr/local/libexec/nasj-bluegreen-activate", str(adapter))
         )
         source = source.replace(
             "for trusted_path in / /etc /var /var/lib /usr /usr/local /usr/local/libexec /usr/local/sbin;",
@@ -202,6 +235,14 @@ exit 0
             (root / "config/deploy.conf").write_text(
                 (root / "config/deploy.conf").read_text() + "MIN_DEPLOY_INODES_EXTRACT=999999999999\n"
             )
+        if failure.startswith("bluegreen"):
+            routes = root / "config/blue-green/routes"
+            routes.mkdir(parents=True)
+            blue, green = routes / "routes.blue.conf", routes / "routes.green.conf"
+            blue.touch(); green.touch()
+            active = root / "config/blue-green/routes.active.conf"
+            active.symlink_to(blue)
+            env.update({"ACTIVE_ROUTE": str(active), "GREEN_ROUTE": str(green)})
         source = source.replace("flock -w 900", "flock -w 0")
         helper.write_text(source)
         if failure == "pending":
@@ -219,9 +260,41 @@ exit 0
             env=env,
         )
         lock.close()
+        if failure == "authorization-retry":
+            claim = root / "state/provenance-claims" / NEW
+            assert result.returncode != 0
+            assert b"MIGRATION_AUTHORIZATION_REQUIRED" in result.stdout + result.stderr
+            assert not claim.exists(), "preflight rejection must not consume provenance"
+            assert not (root / "state/pending").exists()
+            assert "migrate deploy" not in (root / "calls").read_text()
+
+            approval_path = root / "config/approvals" / NEW
+            approval_path.write_text(f"expand-contract {OLD} sha256:{digest}")
+            approval_path.chmod(0o600)
+            backup_helper = root / "config/backup-before-migrate"
+            backup_helper.write_text("#!/bin/sh\nexit 0\n")
+            backup_helper.chmod(0o755)
+            result = subprocess.run(
+                command,
+                check=False,
+                input=data,
+                capture_output=True,
+                env={**env, "FAILURE": ""},
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert claim.is_dir()
+            approval = True
+            backup = True
+            success = True
         if failure == "pending":
             assert b"RECOVERY_REQUIRED" in result.stdout
         combined = result.stdout + result.stderr
+        if not success:
+            assert b"DEPLOY_STAGE_FAILED stage=" in combined, combined.decode()
+            for line in combined.splitlines():
+                if b"DEPLOY_STAGE_FAILED" in line:
+                    assert re.fullmatch(rb"DEPLOY_STAGE_FAILED stage=[a-z0-9_]+ status=[0-9]+", line), line
+            assert b"postgres://" not in combined and b"DATABASE_URL=" not in combined
         if schema == "10" and not approval:
             assert b"MIGRATION_AUTHORIZATION_REQUIRED" in combined
         if failure == "invalid-approval":
@@ -238,8 +311,38 @@ exit 0
             assert b"INSUFFICIENT_DEPLOY_STORAGE" in combined
         if failure == "low-inodes":
             assert b"INSUFFICIENT_DEPLOY_INODES" in combined
+        if failure == "df":
+            assert b"DEPLOY_STEP_FAILED line=" in combined
+            assert b"status=42" in combined
         if failure == "concurrent":
             assert b"DEPLOY_LOCK_TIMEOUT" in result.stdout
+        if failure in {"before-d5", "main-head"}:
+            assert not (root / "state/pending").exists()
+            assert not (root / "state/provenance-claims" / NEW).exists()
+        if failure in {"after-d5-before-claim", "claim-before-publish", "during-claim-persist"}:
+            assert (root / "state/pending").exists()
+            assert "phase=migration_running" in (root / "state/pending").read_text()
+            assert not (root / "state/provenance-claims" / NEW).exists()
+        if failure == "after-activation-d5-before-claim":
+            assert (root / "state/pending").exists()
+            assert "phase=activating" in (root / "state/pending").read_text()
+            assert not (root / "state/provenance-claims" / NEW).exists()
+        if failure in {"after-claim-persist", "after-claim-before-migration", "migration-after-effect"}:
+            assert (root / "state/pending").exists()
+            assert (root / "state/provenance-claims" / NEW / "digest").read_text() == f"sha256:{digest}\n"
+        if failure == "after-claim-before-migration":
+            assert not (root / "migrated").exists()
+        if failure == "migration-after-effect":
+            assert (root / "migrated").exists(), "injected migration may have committed before interruption"
+        if failure in {"after-claim-before-migration", "migration-after-effect"}:
+            assert (root / "calls").read_text().count("migrate deploy") == 1
+        if failure == "after-migration-complete-before-activation":
+            assert (root / "state/pending").exists()
+            assert "phase=migration_complete" in (root / "state/pending").read_text()
+            assert (root / "migrated").exists()
+            assert (root / "calls").read_text().count("migrate deploy") == 1
+        if failure.startswith("bluegreen"):
+            assert (root / "state/pending").exists()
         assert (result.returncode == 0) == success, (
             f"rc={result.returncode}\n"
             + result.stdout.decode()
@@ -272,14 +375,35 @@ exit 0
                 assert "stop nasj-worker" not in calls
         if attested:
             claim = root / "state/provenance-claims" / NEW
-            if failure == "concurrent":
+            preflight_rejections = {
+                "backup",
+                "invalid-approval",
+                "invalid-backup",
+                "missing-backup",
+                "main-head",
+                "before-d5",
+                "after-d5-before-claim",
+                "after-activation-d5-before-claim",
+                "claim-before-publish",
+                "during-claim-persist",
+                "payload-mismatch",
+            }
+            if failure == "concurrent" or (
+                not success
+                and (failure in preflight_rejections or (schema == "10" and not approval))
+            ):
                 assert not claim.exists()
             else:
                 assert (claim / "digest").read_text() == f"sha256:{digest}\n"
-                replay = subprocess.run(command, input=data, capture_output=True, env=env)
+                if (root / "state/pending").exists():
+                    replay = subprocess.run(command, input=data, capture_output=True, env=env)
+                    assert replay.returncode and b"RECOVERY_REQUIRED" in replay.stdout
+                    assert (claim / "digest").read_text() == f"sha256:{digest}\n"
+                else:
+                    replay = subprocess.run(command, input=data, capture_output=True, env=env)
                 if success:
                     assert replay.returncode == 0 and b"DEPLOY_ALREADY_CURRENT" in replay.stdout
-                else:
+                elif not (root / "state/pending").exists():
                     assert replay.returncode and b"PROVENANCE_REPLAY_REJECTED" in replay.stdout
                 if failure == "interrupted":
                     # A human's separately authorized exact-digest recovery can
@@ -288,6 +412,10 @@ exit 0
                                                env={**env, "FAILURE":""})
                     assert recovered.returncode == 0, recovered.stdout
                     assert claim.is_dir()
+            if failure in {"before-d5", "main-head"}:
+                retry = subprocess.run(command, input=data, capture_output=True,
+                                      env={**env, "FAILURE": ""})
+                assert retry.returncode == 0, retry.stdout + retry.stderr
         print(
             "PASS",
             failure
@@ -306,13 +434,29 @@ case(failure="concurrent", attested=True)
 case(failure="interrupted", attested=True)
 case(failure="worker", attested=True)
 case(failure="public", attested=True)
-case(schema="10", attested=True)
+case(schema="10", failure="authorization-retry", attested=True)
 case(schema="10", approval=True, backup=True, failure="backup", attested=True)
 case(schema="10", approval=True, backup=True, failure="migration")
 case(schema="10", approval=True, backup=True, success=True)
+case(failure="before-d5", attested=True)
+case(failure="after-activation-d5-before-claim", attested=True)
+for fault in [
+    "main-head",
+    "before-d5",
+    "after-d5-before-claim",
+    "claim-before-publish",
+    "during-claim-persist",
+    "after-claim-persist",
+    "after-claim-before-migration",
+    "migration-after-effect",
+    "after-migration-complete-before-activation",
+]:
+    case(schema="10", approval=True, backup=True, failure=fault, attested=True)
+for fault in ["bluegreen-before-route", "bluegreen-after-route"]:
+    case(failure=fault, success=False, attested=True)
 case(schema="10", approval=True, failure="invalid-approval")
-case(schema="10", approval=True, failure="missing-backup")
-case(schema="10", approval=True, backup=True, failure="invalid-backup")
+case(schema="10", approval=True, failure="missing-backup", attested=True)
+case(schema="10", approval=True, backup=True, failure="invalid-backup", attested=True)
 for fault in [
     "checksum",
     "unauthorized",
@@ -328,16 +472,17 @@ for fault in [
     "log-budget",
     "low-disk",
     "low-inodes",
+    "df",
 ]:
     case(failure=fault)
 case(schema="1")
 case(schema="11")
-case(schema="10")
+case(schema="10", attested=True)
 case(schema="10", approval=True)
 case(schema="10", approval=True, backup=True, failure="backup")
 case(schema="10", approval=True, backup=True, failure="migration")
 case(schema="10", approval=True, backup=True, success=True)
-case(payload=archive(sha=OLD))
+case(failure="payload-mismatch", payload=archive(sha=OLD), attested=True)
 case(payload=archive({"../escape": "bad"}))
 case(payload=archive({"apps/api/.env": "bad"}))
 # The SSH boundary rejects shell metacharacters before calling sudo.
