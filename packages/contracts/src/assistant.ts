@@ -96,6 +96,8 @@ export const assistantRequestSchema = z
 // website lists it, signs it into the token and stores the result (POST /internal/gift-ideas).
 // propose_* (agent mode, buyers only, ASSISTANT_AGENT_ENABLED) never change anything: they
 // check the request and return an action the widget shows as a card for the user to confirm.
+// get_my_work and the list_* work views serve associations and NASJ staff: small summaries,
+// no personal data.
 export const assistantToolNames = [
   'search_products',
   'get_my_cart',
@@ -106,6 +108,12 @@ export const assistantToolNames = [
   'propose_cart_quantity',
   'propose_cancel_order',
   'propose_custom_request',
+  'get_my_work',
+  'list_my_products',
+  'get_artisanes_summary',
+  'list_payments_to_check',
+  'list_products_to_review',
+  'list_organizations_to_review',
 ] as const;
 export type AssistantToolName = (typeof assistantToolNames)[number];
 

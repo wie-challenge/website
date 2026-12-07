@@ -137,8 +137,13 @@ session and request. Its claims list the user's allowed tools and attached file 
 - the session, account status and MFA;
 - the user's current personas: only tools allowed for those personas are offered.
 
-There are five read-only tools: `search_products`, `get_my_cart`, `list_my_orders`,
-`get_order` and `list_my_notifications`. They return small projections with no personal data.
+The read-only tools are `search_products`, `get_my_cart`, `list_my_orders`, `get_order`,
+`list_my_notifications` and `get_my_work` (the badge counts), plus work views by persona:
+`list_my_products` and `get_artisanes_summary` (association), `list_payments_to_check` and
+`list_products_to_review` (finance, admin), `list_organizations_to_review` (operator, admin).
+Each calls the same `MarketService` method as the website, which keeps its own role check. They
+return small projections with no personal data: no artisane names, ID numbers, phones, emails
+or proof files.
 The worker makes at most 4 tool calls per answer; the website allows at most 10 internal calls
 per chat request. The widget shows a short label while a tool runs. No tool writes anything.
 

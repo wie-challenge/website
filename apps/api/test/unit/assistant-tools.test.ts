@@ -424,7 +424,9 @@ test('MCP lists only allowed tools and returns tool results to an authorized cal
   const listed = await rpc(service, header, 'tools/list');
   assert.equal(listed.code, 200);
   const names = listed.message.result.tools.map((t: { name: string }) => t.name);
-  assert.deepEqual(names.sort(), toolsFor(['ASSOCIATION_COORDINATOR']).sort());
+  // Offered = the token's list ∩ what the current personas allow (here a buyer's token).
+  const allowed = new Set(toolsFor(['ASSOCIATION_COORDINATOR']));
+  assert.deepEqual(names.sort(), grant.tools.filter((t) => allowed.has(t)).sort());
   const cart = await rpc(service, header, 'tools/call', { name: 'get_my_cart', arguments: {} });
   assert.ok(cart.message.error, 'a tool outside the persona list does not exist');
   const found = await rpc(service, header, 'tools/call', {
@@ -665,4 +667,194 @@ test('MCP hands the proposal to the worker next to what the model reads', async 
   assert.equal(names.includes('propose_cancel_order'), false);
   await service.onModuleDestroy();
   await off.onModuleDestroy();
+});
+
+// --- Work views for associations and staff --------------------------------------------------
+
+const office = {
+  ...market,
+  counts: async () => ({ requests: 3, finance: 2, organizations: 1, orders: 0, cart: 0 }),
+  myProducts: async () => [
+    {
+      name: 'Mug',
+      craft: 'Pottery',
+      status: 'APPROVED',
+      price: '28.000',
+      minQuantity: 20,
+      leadTimeDays: 10,
+      reviewNote: 'old note',
+    },
+    {
+      name: 'Bowl',
+      craft: 'Pottery',
+      status: 'REJECTED',
+      price: '30.000',
+      minQuantity: 10,
+      leadTimeDays: 12,
+      reviewNote: 'Photo too dark',
+    },
+  ],
+  women: async () => [
+    {
+      id: 'w1',
+      name: 'Fatma B.',
+      region: 'Nabeul',
+      idNumber: '09876543',
+      phone: '+216 20 000 000',
+      skills: ['Pottery', 'Weaving'],
+      craftIds: [],
+      activeOrders: 1,
+      owed: '150.000',
+      paid: '0',
+    },
+    {
+      id: 'w2',
+      name: 'Salma K.',
+      region: 'Nabeul',
+      idNumber: '01234567',
+      phone: '+216 21 000 000',
+      skills: ['Pottery'],
+      craftIds: [],
+      activeOrders: 0,
+      owed: '20.500',
+      paid: '0',
+    },
+  ],
+  payments: async () => [
+    {
+      orderId: 'o1',
+      code: 'NSJ-7',
+      associationName: 'Golden Thread',
+      artisanId: 'w1',
+      artisanName: 'Fatma B.',
+      pay: '150.000',
+      paidRecorded: true,
+      paymentChecked: false,
+      proofUrl: '/proof',
+    },
+    {
+      orderId: 'o2',
+      code: 'NSJ-8',
+      associationName: 'Golden Thread',
+      artisanId: 'w2',
+      artisanName: 'Salma K.',
+      pay: '90.000',
+      paidRecorded: true,
+      paymentChecked: true,
+      proofUrl: '/proof',
+    },
+  ],
+  productsForReview: async () => [
+    {
+      name: 'Cushion',
+      craft: 'Embroidery',
+      associationName: 'Golden Thread',
+      price: '45.000',
+      minQuantity: 5,
+      status: 'PENDING_REVIEW',
+      artisanPay: '20.000',
+    },
+    {
+      name: 'Mug',
+      craft: 'Pottery',
+      associationName: 'Golden Thread',
+      price: '28.000',
+      minQuantity: 20,
+      status: 'APPROVED',
+    },
+  ],
+  organizations: async () => [
+    {
+      name: 'Dar Events',
+      type: 'BUYER_BUSINESS',
+      region: 'Tunis',
+      createdAt: '2026-12-01T09:00:00.000Z',
+      representativeName: 'Ali T.',
+      contactEmail: 'ali@dar.tn',
+      contactPhone: '+216 22 000 000',
+      people: [{ name: 'Ali T.', email: 'ali@dar.tn', manager: true }],
+    },
+  ],
+} as unknown as MarketService;
+
+test('work tools go to the right personas only', () => {
+  assert.ok(toolsFor(['NASJ_COORDINATOR']).includes('get_my_work'));
+  assert.deepEqual(
+    ['list_my_products', 'get_artisanes_summary'].map((t) =>
+      toolsFor(['ASSOCIATION_COORDINATOR']).includes(t as never),
+    ),
+    [true, true],
+  );
+  assert.equal(toolsFor(['BUYER_REPRESENTATIVE']).includes('list_payments_to_check'), false);
+  assert.ok(toolsFor(['NASJ_FINANCE']).includes('list_products_to_review'));
+  assert.equal(toolsFor(['NASJ_FINANCE']).includes('list_organizations_to_review'), false);
+  assert.ok(toolsFor(['NASJ_OPERATOR']).includes('list_organizations_to_review'));
+  assert.equal(toolsFor(['NASJ_OPERATOR']).includes('get_artisanes_summary'), false);
+  const both = toolsFor(['NASJ_FINANCE', 'NASJ_OPERATOR']);
+  assert.equal(new Set(both).size, both.length, 'no tool twice');
+});
+
+test('work tools return counts and summaries without personal data', async () => {
+  const run = async (name: Parameters<typeof runTool>[2]) => {
+    const outcome = await runTool(office, actor, name, {});
+    assert.ok(outcome.ok);
+    return outcome.data as Record<string, unknown>;
+  };
+  assert.deepEqual(await run('get_my_work'), {
+    requestsWaitingForYou: 3,
+    financeChecksWaiting: 2,
+    organizationsToReview: 1,
+    ordersWaitingForYourAnswer: 0,
+    cartLines: 0,
+  });
+  const products = (await run('list_my_products')).products as {
+    status: string;
+    reviewNote: string | null;
+  }[];
+  assert.deepEqual(
+    products.map((p) => p.reviewNote),
+    [null, 'Photo too dark'],
+  );
+  // Plain words, never internal status codes.
+  assert.deepEqual(
+    products.map((p) => p.status),
+    ['In the catalog', 'Refused'],
+  );
+  assert.deepEqual(await run('get_artisanes_summary'), {
+    artisanes: 2,
+    byCraft: { Pottery: 2, Weaving: 1 },
+    withActiveOrders: 1,
+    payDueToArtisanesNotYetPaidTnd: '170.500',
+  });
+  assert.deepEqual(await run('list_payments_to_check'), {
+    count: 1,
+    payments: [{ order: 'NSJ-7', association: 'Golden Thread', payTnd: '150.000' }],
+  });
+  assert.equal((await run('list_products_to_review')).count, 1);
+  assert.deepEqual((await run('list_organizations_to_review')).organizations, [
+    { name: 'Dar Events', type: 'BUYER_BUSINESS', region: 'Tunis', appliedOn: '2026-12-01' },
+  ]);
+  const everything = JSON.stringify(
+    await Promise.all(
+      (
+        [
+          'get_artisanes_summary',
+          'list_payments_to_check',
+          'list_products_to_review',
+          'list_organizations_to_review',
+        ] as const
+      ).map(run),
+    ),
+  );
+  for (const secret of [
+    'Fatma',
+    'Salma',
+    '09876543',
+    '+216',
+    '@dar.tn',
+    'Ali T.',
+    '/proof',
+    'artisanPay',
+  ])
+    assert.equal(everything.includes(secret), false, secret);
 });

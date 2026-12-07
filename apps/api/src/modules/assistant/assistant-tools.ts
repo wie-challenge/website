@@ -18,7 +18,17 @@ import type { MarketService } from '../market/market.service.js';
 type Persona = string;
 type Market = Pick<
   MarketService,
-  'listProducts' | 'cart' | 'listOrders' | 'getOrder' | 'notifications'
+  | 'listProducts'
+  | 'cart'
+  | 'listOrders'
+  | 'getOrder'
+  | 'notifications'
+  | 'counts'
+  | 'myProducts'
+  | 'women'
+  | 'payments'
+  | 'productsForReview'
+  | 'organizations'
 >;
 
 const cut = (text: string | null | undefined, max: number) =>
@@ -152,9 +162,27 @@ export const toolInputs = {
         .describe('Id of a gift idea image drawn in this chat, if the buyer wants to use it'),
     })
     .strict(),
+  get_my_work: z.object({}).strict(),
+  list_my_products: z.object({}).strict(),
+  get_artisanes_summary: z.object({}).strict(),
+  list_payments_to_check: z.object({}).strict(),
+  list_products_to_review: z.object({}).strict(),
+  list_organizations_to_review: z.object({}).strict(),
 } satisfies Record<AssistantToolName, z.ZodType>;
 
 export const toolDescriptions: Record<AssistantToolName, string> = {
+  get_my_work:
+    'What is waiting for this user right now, as counts: requests to handle, finance checks, organizations to review, orders needing the buyer. Use for "what do I have to do?".',
+  list_my_products:
+    "The association's own catalog products (up to 10): status, price per piece, minimum quantity, lead time and the review note if rejected.",
+  get_artisanes_summary:
+    "A summary of the association's artisanes without names or personal data: how many, by craft, active orders and pay owed in total.",
+  list_payments_to_check:
+    'Artisane payments recorded by associations and waiting for a NASJ finance check (up to 10): order code, association and amount. No artisane names.',
+  list_products_to_review:
+    'Catalog products waiting for NASJ review (up to 10): name, craft, association, price, minimum quantity.',
+  list_organizations_to_review:
+    'Organizations waiting for approval (up to 10): name, type, region and when they applied. No contact details.',
   search_products:
     'Search approved NASJ catalog products. Returns up to 10 with price per piece in TND (excluding tax), minimum quantity and lead time.',
   get_my_cart:
@@ -182,6 +210,16 @@ const everyone: AssistantToolName[] = [
   'get_order',
   'list_my_notifications',
 ];
+const byPersona: Record<string, AssistantToolName[]> = {
+  ASSOCIATION_COORDINATOR: ['list_my_products', 'get_artisanes_summary'],
+  NASJ_FINANCE: ['list_payments_to_check', 'list_products_to_review'],
+  NASJ_OPERATOR: ['list_organizations_to_review'],
+  PLATFORM_ADMIN: [
+    'list_payments_to_check',
+    'list_products_to_review',
+    'list_organizations_to_review',
+  ],
+};
 const proposals: AssistantToolName[] = [
   'propose_cart_quantity',
   'propose_cancel_order',
@@ -189,14 +227,25 @@ const proposals: AssistantToolName[] = [
 ];
 /** Agent mode (ASSISTANT_AGENT_ENABLED) adds the buyer's proposal tools. */
 export function toolsFor(personas: readonly Persona[], agent = false): AssistantToolName[] {
-  if (!personas.includes('BUYER_REPRESENTATIVE')) return everyone;
-  return [...everyone, 'get_my_cart', 'draw_gift_idea', ...(agent ? proposals : [])];
+  const tools = new Set<AssistantToolName>([...everyone, 'get_my_work']);
+  for (const persona of personas) for (const tool of byPersona[persona] ?? []) tools.add(tool);
+  if (personas.includes('BUYER_REPRESENTATIVE'))
+    for (const tool of ['get_my_cart', 'draw_gift_idea', ...(agent ? proposals : [])] as const)
+      tools.add(tool);
+  return [...tools];
 }
 
 export type ToolOutcome =
   | { ok: true; data: unknown; action?: AssistantAction }
   | { ok: false; code: 'NOT_FOUND' | 'FORBIDDEN' | 'INVALID_INPUT' | 'UNAVAILABLE' };
 
+// Plain words for product statuses: the model must never show internal codes.
+const productStatus: Record<string, string> = {
+  PENDING_REVIEW: 'Waiting for NASJ review',
+  APPROVED: 'In the catalog',
+  REJECTED: 'Refused',
+  ARCHIVED: 'Archived',
+};
 const OPEN = new Set(['SENT', 'AWAITING_APPROVAL', 'WORKING', 'AT_NASJ', 'ON_THE_WAY']);
 // The statuses MarketService.cancel accepts.
 const CANCELLABLE = new Set(['SENT', 'AWAITING_APPROVAL']);
@@ -258,6 +307,103 @@ export async function runTool(
         const found = await findOrder(market, actor, order);
         if (!found) return { ok: false, code: 'NOT_FOUND' };
         return { ok: true, data: orderDetail(found) };
+      }
+      case 'get_my_work': {
+        const c = await market.counts(actor);
+        return {
+          ok: true,
+          data: {
+            requestsWaitingForYou: c.requests,
+            financeChecksWaiting: c.finance,
+            organizationsToReview: c.organizations,
+            ordersWaitingForYourAnswer: c.orders,
+            cartLines: c.cart,
+          },
+        };
+      }
+      case 'list_my_products': {
+        const rows = await market.myProducts(actor);
+        return {
+          ok: true,
+          data: {
+            count: rows.length,
+            products: rows.slice(0, 10).map((p) => ({
+              name: p.name,
+              craft: p.craft,
+              status: productStatus[p.status] ?? p.status,
+              pricePerPieceTnd: p.price,
+              minQuantity: p.minQuantity,
+              leadTimeDays: p.leadTimeDays,
+              reviewNote: p.status === 'REJECTED' ? cut(p.reviewNote, 160) : null,
+            })),
+          },
+        };
+      }
+      case 'get_artisanes_summary': {
+        const rows = await market.women(actor);
+        const byCraft: Record<string, number> = {};
+        for (const w of rows)
+          for (const skill of w.skills) byCraft[skill] = (byCraft[skill] ?? 0) + 1;
+        const owed = rows.reduce((sum, w) => sum + (Number(w.owed) || 0), 0);
+        return {
+          ok: true,
+          data: {
+            artisanes: rows.length,
+            byCraft,
+            withActiveOrders: rows.filter((w) => w.activeOrders > 0).length,
+            // Pay for finished work the association has not yet recorded as paid.
+            payDueToArtisanesNotYetPaidTnd: owed.toFixed(3),
+          },
+        };
+      }
+      case 'list_payments_to_check': {
+        const rows = (await market.payments(actor)).filter(
+          (p) => p.paidRecorded && !p.paymentChecked,
+        );
+        return {
+          ok: true,
+          data: {
+            count: rows.length,
+            payments: rows.slice(0, 10).map((p) => ({
+              order: p.code,
+              association: p.associationName,
+              payTnd: p.pay,
+            })),
+          },
+        };
+      }
+      case 'list_products_to_review': {
+        const rows = (await market.productsForReview(actor)).filter(
+          (p) => p.status === 'PENDING_REVIEW',
+        );
+        return {
+          ok: true,
+          data: {
+            count: rows.length,
+            products: rows.slice(0, 10).map((p) => ({
+              name: p.name,
+              craft: p.craft,
+              association: p.associationName ?? null,
+              pricePerPieceTnd: p.price,
+              minQuantity: p.minQuantity,
+            })),
+          },
+        };
+      }
+      case 'list_organizations_to_review': {
+        const rows = await market.organizations(actor, 'PENDING_REVIEW');
+        return {
+          ok: true,
+          data: {
+            count: rows.length,
+            organizations: rows.slice(0, 10).map((o) => ({
+              name: o.name,
+              type: o.type,
+              region: o.region,
+              appliedOn: day(o.createdAt),
+            })),
+          },
+        };
       }
       // Proposals: read and check only. The `action` goes to the widget as a card; the model
       // gets `data`, which says nothing has changed yet.
