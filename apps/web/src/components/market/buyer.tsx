@@ -22,7 +22,15 @@ import {
   text,
   useResource,
 } from '../workspace-ui';
-import { FileField, ModalAction, ProductImage, chosenFile, imagePayload, money } from './market-ui';
+import {
+  FileField,
+  ModalAction,
+  ProductImage,
+  chosenFile,
+  loadGiftIdea,
+  money,
+  sendCustomRequest,
+} from './market-ui';
 import styles from './market.module.css';
 
 export const paymentLabels = {
@@ -410,12 +418,11 @@ function useGiftIdea() {
     if (!id || !/^[a-z0-9]{20,40}$/.test(id)) return;
     let cancelled = false;
     let url = '';
-    fetch(`/api/v1/assistant/uploads/${id}`, { credentials: 'same-origin', cache: 'no-store' })
-      .then((r) => (r.ok && r.headers.get('content-type') === 'image/jpeg' ? r.blob() : null))
-      .then((blob) => {
-        if (!blob || cancelled) return;
-        url = URL.createObjectURL(blob);
-        setIdea({ file: new File([blob], 'nasouj-gift-idea.jpg', { type: 'image/jpeg' }), url });
+    loadGiftIdea(id)
+      .then((file) => {
+        if (!file || cancelled) return;
+        url = URL.createObjectURL(file);
+        setIdea({ file, url });
       })
       .catch(() => {});
     return () => {
@@ -458,24 +465,12 @@ export function CustomOrder() {
               const file = chosenFile(data, 'photo') ?? idea?.file;
               if (!file) throw new Error('Add a photo of the product you have in mind.');
               if (!company) throw new Error('An approved company account is required.');
-              const photo = await apiFetch<{ id: string }>('/api/v1/market/files', {
-                method: 'POST',
-                body: {
-                  purpose: 'ORDER_PHOTO',
-                  organizationId: company.id,
-                  ...(await imagePayload(file)),
-                },
-              });
-              const neededBy = text(data, 'neededBy');
-              const order = await apiFetch<{ id: string }>('/api/v1/market/orders/custom', {
-                method: 'POST',
-                body: {
-                  title: text(data, 'title'),
-                  description: text(data, 'description'),
-                  quantity: Number(text(data, 'quantity')),
-                  photoFileId: photo.id,
-                  ...(neededBy ? { neededBy } : {}),
-                },
+              const order = await sendCustomRequest(company.id, {
+                title: text(data, 'title'),
+                description: text(data, 'description'),
+                quantity: Number(text(data, 'quantity')),
+                neededBy: text(data, 'neededBy') || undefined,
+                file,
               });
               router.push(`/orders/${order.id}`);
             }}

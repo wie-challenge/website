@@ -349,6 +349,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
       ...(attached ? { attachments: [{ id: attached.id }] } : {}),
     };
     let answer = '';
+    let drawn = '';
     try {
       await streamAssistant(
         request,
@@ -364,6 +365,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
         },
         (image) => {
           if (active.current !== controller) return;
+          drawn = image;
           setMessages((current) => current.map((m) => (m.id === id ? { ...m, image } : m)));
         },
         (action) => {
@@ -378,9 +380,12 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
       if (active.current === controller) {
         setMessages((current) => current.map((m) => (m.id === id ? { ...m, complete: true } : m)));
         // The file is read for this turn only; later turns keep just the conversation text.
+        // A drawn picture stays usable in later turns ("order it"): Nasouj reads its id from
+        // this line. The website only accepts the buyer's own image, whatever the id.
+        const note = drawn ? `\n[gift idea image: ${drawn}]` : '';
         history.current = [
           ...request.messages,
-          { role: 'assistant', content: answer.slice(0, 2000) },
+          { role: 'assistant', content: answer.slice(0, 2000 - note.length) + note },
         ];
       }
     } catch (cause) {

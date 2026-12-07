@@ -171,7 +171,9 @@ export const toolInputs = {
         .string()
         .regex(/^[a-z0-9]{20,40}$/)
         .optional()
-        .describe('Id of a gift idea image drawn in this chat, if the buyer wants to use it'),
+        .describe(
+          'Id of a gift idea image drawn in this chat (from draw_gift_idea or a "[gift idea image: id]" line), to use it as the photo',
+        ),
     })
     .strict(),
   get_my_work: z.object({}).strict(),
@@ -214,7 +216,7 @@ export const toolDescriptions: Record<AssistantToolName, string> = {
   propose_cancel_order:
     'Propose cancelling one of the buyer\'s orders. Changes nothing: the buyer sees a card and confirms it. Only orders still at "Request sent" or "Awaiting approval" can be cancelled.',
   propose_custom_request:
-    'Propose starting a custom request. Opens the custom request form filled in with this title, description and quantity (and the gift idea image, if given); the buyer adds the photo and sends it.',
+    'Propose a custom request. Changes nothing: the buyer sees a card. With ideaId (a gift idea image drawn in this chat), confirming the card sends the request with that image as its photo. Without ideaId, the card opens the filled-in form and the buyer adds a photo.',
 };
 
 // Server-side map: which personas may use which tool. The token's list is intersected with

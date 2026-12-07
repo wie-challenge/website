@@ -6,6 +6,7 @@ import {
   type MarketOrderStatus,
   type MarketOrderView,
 } from '@nasj/contracts';
+import { apiFetch } from '@/lib/api';
 import { Button } from '../ui/button';
 import { Modal } from '../ui/modal';
 import { ActionForm, Input, text } from '../workspace-ui';
@@ -340,6 +341,37 @@ export async function imagePayload(file: File) {
     mime: 'image/jpeg',
     base64: await readBase64(image),
   };
+}
+// A gift idea image Nasouj drew: the buyer's own upload, kept 24 hours. Null if gone.
+export async function loadGiftIdea(id: string): Promise<File | null> {
+  if (!/^[a-z0-9]{20,40}$/.test(id)) return null;
+  const response = await fetch(`/api/v1/assistant/uploads/${id}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return null;
+  return new File([await response.blob()], 'nasouj-gift-idea.jpg', { type: 'image/jpeg' });
+}
+// Sends a custom request: the photo first, then the request. Used by the form and by Nasouj's
+// confirm card, both with the buyer's own session.
+export async function sendCustomRequest(
+  organizationId: string,
+  input: { title: string; description: string; quantity: number; neededBy?: string; file: File },
+) {
+  const photo = await apiFetch<{ id: string }>('/api/v1/market/files', {
+    method: 'POST',
+    body: { purpose: 'ORDER_PHOTO', organizationId, ...(await imagePayload(input.file)) },
+  });
+  return apiFetch<{ id: string }>('/api/v1/market/orders/custom', {
+    method: 'POST',
+    body: {
+      title: input.title,
+      description: input.description,
+      quantity: input.quantity,
+      photoFileId: photo.id,
+      ...(input.neededBy ? { neededBy: input.neededBy } : {}),
+    },
+  });
 }
 export function chosenFile(data: FormData, name: string) {
   const value = data.get(name);
