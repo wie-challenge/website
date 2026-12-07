@@ -3454,6 +3454,7 @@ model WellnessEventQuarantine {
 
   @@index([wearerRef, receivedAt])
   @@index([deviceId, eventId])
+  @@unique([deviceId, eventId, digest, reason])
 }
 
 model WellnessSummary {

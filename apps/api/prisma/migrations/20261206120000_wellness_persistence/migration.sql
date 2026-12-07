@@ -175,6 +175,7 @@ CREATE INDEX "WellnessEventQuarantine_wearerRef_receivedAt_idx" ON "WellnessEven
 
 -- CreateIndex
 CREATE INDEX "WellnessEventQuarantine_deviceId_eventId_idx" ON "WellnessEventQuarantine"("deviceId", "eventId");
+CREATE UNIQUE INDEX "WellnessEventQuarantine_deviceId_eventId_digest_reason_key" ON "WellnessEventQuarantine"("deviceId", "eventId", "digest", "reason");
 
 -- CreateIndex
 CREATE INDEX "WellnessSummary_wearerRef_summaryDate_idx" ON "WellnessSummary"("wearerRef", "summaryDate");

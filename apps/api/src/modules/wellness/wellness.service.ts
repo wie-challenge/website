@@ -27,6 +27,36 @@ import { logger } from '../../common/logging.js';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALLOWED_TIMEZONES = new Set(['Africa/Tunis', 'UTC']);
 
+function isSerializationFailure(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) return false;
+  const code = error.code;
+  if (code === 'P2034' || code === '40001') return true;
+  if (code !== 'P2010' || !('meta' in error) || !error.meta || typeof error.meta !== 'object')
+    return false;
+  if ('code' in error.meta && error.meta.code === '40001') return true;
+  if (!('driverAdapterError' in error.meta)) return false;
+  const adapterError = error.meta.driverAdapterError;
+  if (!adapterError || typeof adapterError !== 'object' || !('cause' in adapterError)) return false;
+  const cause = adapterError.cause;
+  return Boolean(
+    cause && typeof cause === 'object' && 'originalCode' in cause && cause.originalCode === '40001',
+  );
+}
+
+async function wellnessSerializableTransaction<T>(
+  db: PrismaService,
+  operation: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await db.$transaction(operation, { isolationLevel: 'Serializable', timeout: 15000 });
+    } catch (error) {
+      if (!isSerializationFailure(error) || attempt >= 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+  }
+}
+
 export function authorizeWearerSelfAccess(actor: Actor | undefined, targetWearerRef: string): void {
   if (!actor) fail(401, 'UNAUTHENTICATED', 'Sign in to continue.');
   if (actor.role === 'ADMIN') {
@@ -321,34 +351,41 @@ export class WellnessService {
     const credential = randomBytes(32).toString('base64url');
     const salt = randomBytes(16).toString('hex');
     const verifier = credentialVerifier(credential, salt);
-    const device = await this.db.$transaction(
-      async (tx) => {
-        const challenge = await tx.wellnessPairingChallenge.findFirst({
-          where: { tokenHash: challengeHash, usedAt: null, expiresAt: { gt: now } },
-        });
-        if (!challenge)
-          fail(401, 'PAIRING_CHALLENGE_INVALID', 'Pairing challenge is expired or already used.');
-        const claimed = await tx.wellnessPairingChallenge.updateMany({
-          where: { id: challenge.id, usedAt: null, expiresAt: { gt: now } },
-          data: { usedAt: now },
-        });
-        if (claimed.count !== 1)
-          fail(409, 'PAIRING_CHALLENGE_USED', 'Pairing challenge was already used.');
-        return tx.wellnessDevice.create({
-          data: {
-            wearerRef: challenge.wearerRef,
-            status: 'ACTIVE',
-            source: 'SIMULATOR',
-            credentialVerifier: verifier,
-            credentialSalt: salt,
-            credentialVersion: 1,
-            pairedAt: now,
-          },
-          select: { id: true, wearerRef: true },
-        });
-      },
-      { isolationLevel: 'Serializable' },
-    );
+    const device = await wellnessSerializableTransaction(this.db, async (tx) => {
+      const challenge = await tx.wellnessPairingChallenge.findFirst({
+        where: { tokenHash: challengeHash, usedAt: null, expiresAt: { gt: now } },
+      });
+      if (!challenge)
+        fail(401, 'PAIRING_CHALLENGE_INVALID', 'Pairing challenge is expired or already used.');
+      await tx.$queryRaw`SELECT "wearerRef" FROM "WellnessConsent" WHERE "wearerRef" = ${challenge.wearerRef} FOR UPDATE`;
+      const consent = await tx.wellnessConsent.findUnique({
+        where: { wearerRef: challenge.wearerRef },
+      });
+      if (!consent?.collectionEnabled || !consent.syncEnabled)
+        fail(
+          403,
+          'WELLNESS_CONSENT_REQUIRED',
+          'Collection and synchronization consent are required.',
+        );
+      const claimed = await tx.wellnessPairingChallenge.updateMany({
+        where: { id: challenge.id, usedAt: null, expiresAt: { gt: now } },
+        data: { usedAt: now },
+      });
+      if (claimed.count !== 1)
+        fail(409, 'PAIRING_CHALLENGE_USED', 'Pairing challenge was already used.');
+      return tx.wellnessDevice.create({
+        data: {
+          wearerRef: challenge.wearerRef,
+          status: 'ACTIVE',
+          source: 'SIMULATOR',
+          credentialVerifier: verifier,
+          credentialSalt: salt,
+          credentialVersion: 1,
+          pairedAt: now,
+        },
+        select: { id: true, wearerRef: true },
+      });
+    });
     return { deviceId: device.id, credential, source: 'simulated' as const };
   }
 
@@ -528,68 +565,66 @@ export class WellnessService {
         'CONFIRMATION_REQUIRED',
         'Explicit wellness data deletion confirmation is required.',
       );
-    return this.db.$transaction(
-      async (tx) => {
-        const consent = await tx.wellnessConsent.upsert({
-          where: { wearerRef: actor.id },
-          create: {
-            wearerRef: actor.id,
-            collectionEnabled: false,
-            syncEnabled: false,
-            researchOptIn: false,
-          },
-          update: { collectionEnabled: false, syncEnabled: false, researchOptIn: false },
+    return wellnessSerializableTransaction(this.db, async (tx) => {
+      await tx.$queryRaw`SELECT "wearerRef" FROM "WellnessConsent" WHERE "wearerRef" = ${actor.id} FOR UPDATE`;
+      const consent = await tx.wellnessConsent.upsert({
+        where: { wearerRef: actor.id },
+        create: {
+          wearerRef: actor.id,
+          collectionEnabled: false,
+          syncEnabled: false,
+          researchOptIn: false,
+        },
+        update: { collectionEnabled: false, syncEnabled: false, researchOptIn: false },
+      });
+      const disabled = { collectionEnabled: false, syncEnabled: false, researchOptIn: false };
+      if (consent.collectionEnabled || consent.syncEnabled || consent.researchOptIn) {
+        await tx.wellnessConsentHistory.create({
+          data: { wearerRef: actor.id, consent: disabled },
         });
-        const disabled = { collectionEnabled: false, syncEnabled: false, researchOptIn: false };
-        if (consent.collectionEnabled || consent.syncEnabled || consent.researchOptIn) {
-          await tx.wellnessConsentHistory.create({
-            data: { wearerRef: actor.id, consent: disabled },
-          });
-        }
-        await tx.wellnessSettings.updateMany({ where: { wearerRef: actor.id }, data: disabled });
-        await tx.wellnessDevice.updateMany({
-          where: { wearerRef: actor.id, status: { in: ['ACTIVE', 'PAIRING'] } },
-          data: {
-            status: 'REVOKED',
-            revokedAt: new Date(),
-            credentialVerifier: null,
-            credentialSalt: null,
-            credentialVersion: { increment: 1 },
+      }
+      await tx.wellnessSettings.updateMany({ where: { wearerRef: actor.id }, data: disabled });
+      await tx.wellnessDevice.updateMany({
+        where: { wearerRef: actor.id, status: { in: ['ACTIVE', 'PAIRING'] } },
+        data: {
+          status: 'REVOKED',
+          revokedAt: new Date(),
+          credentialVerifier: null,
+          credentialSalt: null,
+          credentialVersion: { increment: 1 },
+        },
+      });
+      await tx.wellnessPairingChallenge.deleteMany({ where: { wearerRef: actor.id } });
+      const [events, quarantine, summaries] = await Promise.all([
+        tx.wellnessEventRecord.deleteMany({ where: { wearerRef: actor.id } }),
+        tx.wellnessEventQuarantine.deleteMany({ where: { wearerRef: actor.id } }),
+        tx.wellnessSummary.deleteMany({ where: { wearerRef: actor.id } }),
+      ]);
+      const devices = await tx.wellnessDevice.deleteMany({ where: { wearerRef: actor.id } });
+      const request = await tx.wellnessPrivacyRequest.create({
+        data: {
+          wearerRef: actor.id,
+          type: 'DELETE',
+          status: 'COMPLETE',
+          completedAt: new Date(),
+          result: {
+            deletedDevices: devices.count,
+            deletedEvents: events.count,
+            deletedQuarantinedEvents: quarantine.count,
+            deletedSummaries: summaries.count,
           },
-        });
-        await tx.wellnessPairingChallenge.deleteMany({ where: { wearerRef: actor.id } });
-        const [events, quarantine, summaries] = await Promise.all([
-          tx.wellnessEventRecord.deleteMany({ where: { wearerRef: actor.id } }),
-          tx.wellnessEventQuarantine.deleteMany({ where: { wearerRef: actor.id } }),
-          tx.wellnessSummary.deleteMany({ where: { wearerRef: actor.id } }),
-        ]);
-        const devices = await tx.wellnessDevice.deleteMany({ where: { wearerRef: actor.id } });
-        const request = await tx.wellnessPrivacyRequest.create({
-          data: {
-            wearerRef: actor.id,
-            type: 'DELETE',
-            status: 'COMPLETE',
-            completedAt: new Date(),
-            result: {
-              deletedDevices: devices.count,
-              deletedEvents: events.count,
-              deletedQuarantinedEvents: quarantine.count,
-              deletedSummaries: summaries.count,
-            },
-          },
-          select: {
-            id: true,
-            type: true,
-            status: true,
-            requestedAt: true,
-            completedAt: true,
-            result: true,
-          },
-        });
-        return request;
-      },
-      { isolationLevel: 'Serializable' },
-    );
+        },
+        select: {
+          id: true,
+          type: true,
+          status: true,
+          requestedAt: true,
+          completedAt: true,
+          result: true,
+        },
+      });
+      return request;
+    });
   }
 
   async ingestDeviceTelemetry(authorization: string | undefined, input: unknown) {
@@ -648,121 +683,137 @@ export class WellnessService {
         );
       }
       const digest = canonicalEventDigest(canonical);
-      const outcome = await this.db.$transaction(
-        async (tx) => {
-          const locked = await tx.wellnessDevice.findUnique({ where: { id: device.id } });
-          if (
-            locked?.status !== 'ACTIVE' ||
-            locked.credentialVersion !== device.credentialVersion ||
-            locked.credentialVerifier !== device.credentialVerifier
-          ) {
-            fail(401, 'DEVICE_UNAUTHENTICATED', 'Device credential is revoked.');
-          }
-          await tx.$queryRaw`SELECT "wearerRef" FROM "WellnessConsent" WHERE "wearerRef" = ${device.wearerRef} FOR UPDATE`;
-          const consent = await tx.wellnessConsent.findUnique({
-            where: { wearerRef: device.wearerRef },
-          });
-          if (!consent?.collectionEnabled || !consent.syncEnabled)
-            fail(
-              403,
-              'WELLNESS_CONSENT_REQUIRED',
-              'Collection and synchronization consent are required.',
-            );
-          const existing = await tx.wellnessEventRecord.findUnique({
-            where: { deviceId_eventId: { deviceId: device.id, eventId } },
-          });
-          if (existing) {
-            if (existing.digest === digest) return 'duplicate' as const;
-            await tx.wellnessEventQuarantine.create({
-              data: {
-                wearerRef: device.wearerRef,
+      const outcome = await wellnessSerializableTransaction(this.db, async (tx) => {
+        await tx.$queryRaw`SELECT "wearerRef" FROM "WellnessConsent" WHERE "wearerRef" = ${device.wearerRef} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "WellnessDevice" WHERE "id" = ${device.id} FOR UPDATE`;
+        const locked = await tx.wellnessDevice.findUnique({ where: { id: device.id } });
+        if (
+          locked?.status !== 'ACTIVE' ||
+          locked.credentialVersion !== device.credentialVersion ||
+          locked.credentialVerifier !== device.credentialVerifier
+        ) {
+          fail(401, 'DEVICE_UNAUTHENTICATED', 'Device credential is revoked.');
+        }
+        const consent = await tx.wellnessConsent.findUnique({
+          where: { wearerRef: device.wearerRef },
+        });
+        if (!consent?.collectionEnabled || !consent.syncEnabled)
+          fail(
+            403,
+            'WELLNESS_CONSENT_REQUIRED',
+            'Collection and synchronization consent are required.',
+          );
+        const existing = await tx.wellnessEventRecord.findUnique({
+          where: { deviceId_eventId: { deviceId: device.id, eventId } },
+        });
+        if (existing) {
+          if (existing.digest === digest) return 'duplicate' as const;
+          await tx.wellnessEventQuarantine.upsert({
+            where: {
+              deviceId_eventId_digest_reason: {
                 deviceId: device.id,
                 eventId,
-                deviceSeq: seq,
                 digest,
-                payload: canonical as unknown as Prisma.InputJsonValue,
                 reason: 'EVENT_ID_CONFLICT',
               },
-            });
-            return 'quarantined' as const;
-          }
-          const sequenceOwner = await tx.wellnessEventRecord.findUnique({
-            where: { deviceId_deviceSeq: { deviceId: device.id, deviceSeq: seq } },
-            select: { eventId: true, digest: true },
-          });
-          if (sequenceOwner) {
-            await tx.wellnessEventQuarantine.create({
-              data: {
-                wearerRef: device.wearerRef,
-                deviceId: device.id,
-                eventId,
-                deviceSeq: seq,
-                digest,
-                payload: canonical as unknown as Prisma.InputJsonValue,
-                reason: 'SEQUENCE_CONFLICT',
-              },
-            });
-            return 'quarantined' as const;
-          }
-          const receivedAt = new Date();
-          const acceptedEnvelope = buildAcceptedEvent({
-            event: canonical,
-            acceptedEventId: randomUUID(),
-            receivedAt: receivedAt.toISOString(),
-            acceptedAt: receivedAt.toISOString(),
-            nodeId: 'nasj-api',
-            wearerRef: device.wearerRef,
-            provenanceAssigned: 'simulated',
-            validationState: 'valid',
-            source: 'simulator',
-            identity: {
-              wearerRefClaimed: canonical.wearerRefClaimed ?? null,
-              claimVerified: false,
-              verifiedBy: null,
             },
-          });
-          const saved = await tx.wellnessEventRecord.create({
-            data: {
+            create: {
               wearerRef: device.wearerRef,
               deviceId: device.id,
               eventId,
               deviceSeq: seq,
               digest,
-              payload: acceptedEnvelope as unknown as Prisma.InputJsonValue,
-              receivedAt,
+              payload: canonical as unknown as Prisma.InputJsonValue,
+              reason: 'EVENT_ID_CONFLICT',
             },
+            update: {},
           });
-          const audit = await tx.auditEvent.create({
-            data: {
-              actorId: device.wearerRef,
-              action: 'wellness.telemetry.accepted',
-              targetType: 'WellnessEventRecord',
-              targetId: saved.id,
-              correlationId: randomUUID(),
-              after: { source: 'simulated', deviceId: device.id },
+          return 'quarantined' as const;
+        }
+        const sequenceOwner = await tx.wellnessEventRecord.findUnique({
+          where: { deviceId_deviceSeq: { deviceId: device.id, deviceSeq: seq } },
+          select: { eventId: true, digest: true },
+        });
+        if (sequenceOwner) {
+          await tx.wellnessEventQuarantine.upsert({
+            where: {
+              deviceId_eventId_digest_reason: {
+                deviceId: device.id,
+                eventId,
+                digest,
+                reason: 'SEQUENCE_CONFLICT',
+              },
             },
-            select: { id: true, actorId: true, correlationId: true },
-          });
-          await tx.outboxEvent.create({
-            data: {
-              id: randomUUID(),
-              auditEventId: audit.id,
-              eventType: 'wellness.telemetry.accepted',
-              version: 1,
-              actorId: audit.actorId,
-              targetType: 'WellnessEventRecord',
-              targetId: saved.id,
-              correlationId: audit.correlationId,
+            create: {
+              wearerRef: device.wearerRef,
+              deviceId: device.id,
+              eventId,
+              deviceSeq: seq,
+              digest,
+              payload: canonical as unknown as Prisma.InputJsonValue,
+              reason: 'SEQUENCE_CONFLICT',
             },
+            update: {},
           });
-          await tx.wellnessDevice.update({
-            where: { id: device.id },
-            data: { lastSequence: Math.max(locked.lastSequence, seq), lastSeenAt: receivedAt },
-          });
-          return 'accepted' as const;
-        },
-        { isolationLevel: 'Serializable' },
-      );
+          return 'quarantined' as const;
+        }
+        const receivedAt = new Date();
+        const acceptedEnvelope = buildAcceptedEvent({
+          event: canonical,
+          acceptedEventId: randomUUID(),
+          receivedAt: receivedAt.toISOString(),
+          acceptedAt: receivedAt.toISOString(),
+          nodeId: 'nasj-api',
+          wearerRef: device.wearerRef,
+          provenanceAssigned: 'simulated',
+          validationState: 'valid',
+          source: 'simulator',
+          identity: {
+            wearerRefClaimed: canonical.wearerRefClaimed ?? null,
+            claimVerified: false,
+            verifiedBy: null,
+          },
+        });
+        const saved = await tx.wellnessEventRecord.create({
+          data: {
+            wearerRef: device.wearerRef,
+            deviceId: device.id,
+            eventId,
+            deviceSeq: seq,
+            digest,
+            payload: acceptedEnvelope as unknown as Prisma.InputJsonValue,
+            receivedAt,
+          },
+        });
+        const audit = await tx.auditEvent.create({
+          data: {
+            actorId: device.wearerRef,
+            action: 'wellness.telemetry.accepted',
+            targetType: 'WellnessEventRecord',
+            targetId: saved.id,
+            correlationId: randomUUID(),
+            after: { source: 'simulated', deviceId: device.id },
+          },
+          select: { id: true, actorId: true, correlationId: true },
+        });
+        await tx.outboxEvent.create({
+          data: {
+            id: randomUUID(),
+            auditEventId: audit.id,
+            eventType: 'wellness.telemetry.accepted',
+            version: 1,
+            actorId: audit.actorId,
+            targetType: 'WellnessEventRecord',
+            targetId: saved.id,
+            correlationId: audit.correlationId,
+          },
+        });
+        await tx.wellnessDevice.update({
+          where: { id: device.id },
+          data: { lastSequence: Math.max(locked.lastSequence, seq), lastSeenAt: receivedAt },
+        });
+        return 'accepted' as const;
+      });
       if (outcome === 'accepted') accepted.push(eventId);
       if (outcome === 'duplicate') duplicate.push(eventId);
       if (outcome === 'quarantined') quarantined.push(eventId);

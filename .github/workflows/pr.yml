@@ -2,6 +2,16 @@
 name: Application verification
 on:
   workflow_call:
+    inputs:
+      iot_app_id:
+        description: GitHub App ID for the read-only IoT checkout integration
+        required: false
+        type: string
+    secrets:
+      iot_app_private_key:
+        required: false
+      iot_read_token:
+        required: false
 permissions: {}
 jobs:
   integration:
@@ -56,11 +66,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate private IoT checkout credentials
+        id: iot-auth
+        shell: bash
+        env:
+          IOT_APP_ID: ${{ inputs.iot_app_id }}
+          IOT_APP_PRIVATE_KEY: ${{ secrets.iot_app_private_key }}
+          IOT_READ_TOKEN: ${{ secrets.iot_read_token }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$IOT_APP_ID" && -n "$IOT_APP_PRIVATE_KEY" ]]; then
+            echo 'method=app' >> "$GITHUB_OUTPUT"
+          elif [[ -n "$IOT_APP_ID" || -n "$IOT_APP_PRIVATE_KEY" ]]; then
+            echo '::error::IoT GitHub App credentials are incomplete. Configure both NASJ_IOT_APP_ID and NASJ_IOT_APP_PRIVATE_KEY, or remove the partial App configuration and provide NASJ_IOT_READ_TOKEN.'
+            exit 1
+          elif [[ -n "$IOT_READ_TOKEN" ]]; then
+            echo 'method=token' >> "$GITHUB_OUTPUT"
+          else
+            echo '::error::Hosted wellness E2E requires a GitHub App credential scoped to read-only contents on wie-challenge/iot. Configure NASJ_IOT_APP_ID and NASJ_IOT_APP_PRIVATE_KEY; an owner-authorized fine-grained NASJ_IOT_READ_TOKEN with contents:read on only the iot repository is the fallback.'
+            exit 1
+          fi
+      - name: Mint short-lived IoT read token
+        id: iot-app-token
+        if: steps.iot-auth.outputs.method == 'app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ inputs.iot_app_id }}
+          private-key: ${{ secrets.iot_app_private_key }}
+          owner: wie-challenge
+          repositories: iot
+          permission-contents: read
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: wie-challenge/iot
           ref: 2b396f17fb64caa267ab3e5b0b6616dbb8f72f29
           path: .local/iot
+          token: ${{ steps.iot-app-token.outputs.token || secrets.iot_read_token }}
           persist-credentials: false
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:

@@ -43,7 +43,7 @@ function affectedDates(event: AggregatableEvent, timezone: string): string[] {
 
 export async function consumeWellnessEvent(tx: Prisma.TransactionClient, event: OutboxEvent) {
   const record = await tx.wellnessEventRecord.findUnique({ where: { id: event.targetId } });
-  if (!record || record.status === 'PROCESSED') return;
+  if (!record || record.status === 'PROCESSED' || record.status === 'SUPPRESSED') return;
   await tx.$queryRaw`SELECT "wearerRef" FROM "WellnessConsent" WHERE "wearerRef" = ${record.wearerRef} FOR UPDATE`;
   const consent = await tx.wellnessConsent.findUnique({ where: { wearerRef: record.wearerRef } });
   if (!consent?.collectionEnabled || !consent.syncEnabled) {
