@@ -27,9 +27,18 @@ assert 'http://127.0.0.1:3001/api/health/ready' in script
 
 lock = script.index('flock -w 900 9')
 auth = script.index('"$verifier" "$incoming" "$sha" "$digest"')
-durable_pending = script.index('mv -T "$pending.tmp" "$pending"')
-adapter = script.index('activate_release\n', durable_pending)
-assert lock < auth < durable_pending < adapter
+main_head = script.index('"$verifier" --main-head "$sha"')
+migration_pending = script.index('migration_transaction migration_running')
+migration_claim = script.index('consume_provenance_claim', migration_pending)
+migrate = script.index('node_modules/prisma/build/index.js migrate deploy')
+activation_pending = script.index('phase=activating')
+activation_claim = script.index('consume_provenance_claim', activation_pending)
+adapter = script.index('activate_release\n# Blue-green activation')
+assert lock < auth < main_head < migration_pending < migration_claim < migrate
+assert activation_pending < activation_claim < adapter
+assert script.index('sync -f "$staged_claim/digest"') < script.index('mv -T -- "$staged_claim" "$claims/$sha"')
+assert script.index('mv -T -- "$staged_claim" "$claims/$sha"') < script.index('sync -f "$claims"')
+assert 'DEPLOY_STAGE_FAILED stage=%s status=%s' in script
 
 # Both strategies remain inside the existing EXIT recovery trap. The existing
 # native rollback steps are retained and adapter errors are not ignored.

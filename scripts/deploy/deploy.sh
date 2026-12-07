@@ -3,12 +3,22 @@
 set -Eeuo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
+deploy_stage=bootstrap
+early_diagnostic() {
+  local status=$?
+  if (( status != 0 )); then
+    printf 'DEPLOY_STAGE_FAILED stage=%s status=%s\n' "$deploy_stage" "$status" >&2
+  fi
+}
+trap early_diagnostic EXIT
+deploy_stage=input_validation
 [[ ( $# == 2 || ( $# == 3 && $3 == --attested ) ) && "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
 sha=$1 digest=${2#sha256:} mode=${3:-manual}
 config_dir=/etc/nasj
 state_dir=/var/lib/nasj-deploy
 log_dir=$state_dir/logs
 extractor=/usr/local/libexec/nasj-extract-release.py
+deploy_stage=trusted_path_preflight
 for trusted_path in "$config_dir" "$state_dir" "$log_dir" /usr/local/sbin/nasj-deploy "$extractor"; do
   [[ ! -L "$trusted_path" ]] || { echo "Unsafe symlink: $trusted_path" >&2; exit 1; }
 done
@@ -34,11 +44,14 @@ for trusted_path in "$state_dir" "$log_dir"; do
     exit 1
   }
 done
+deploy_stage=deployment_lock
 exec 9>"$state_dir/deploy.lock"
 flock -w 900 9 || { echo 'DEPLOY_LOCK_TIMEOUT'; exit 1; }
 pending="$state_dir/pending"
+deploy_stage=pending_transaction_preflight
 [[ ! -e "$pending" ]] || { echo 'RECOVERY_REQUIRED: inspect the pending deployment'; exit 1; }
 unset BASH_ENV ENV CDPATH
+deploy_stage=deployment_configuration
 # shellcheck source=/dev/null
 source "$config_dir/deploy.conf"
 for required in RELEASE_ROOT CURRENT_LINK RUNTIME_ENV MIGRATION_ENV RUNTIME_USER MIGRATION_USER NODE_BIN PUBLIC_HEALTH_URL; do
@@ -47,6 +60,7 @@ done
 [[ $(stat -c '%u:%a' "$RELEASE_ROOT") == 0:755 ]]
 [[ "$PUBLIC_HEALTH_URL" =~ ^https://[a-zA-Z0-9.-]+/api/health/ready$ ]] || exit 2
 [[ "$RELEASE_ROOT" == /* && "$CURRENT_LINK" == /* ]]
+deploy_stage=active_release_preflight
 # Initial adoption is a separate reviewed cutover. Never replace an existing real live directory.
 if [[ ! -L "$CURRENT_LINK" || ! -d "$RELEASE_ROOT" ]]; then
   echo 'NATIVE_BOOTSTRAP_REQUIRED: preserve the existing live directory before enabling CD' >&2
@@ -62,6 +76,7 @@ if [[ -f "$old_target/.release.json" ]]; then
 fi
 # Keep historical evidence. Refuse new attempts before the budget fills; an
 # operator can archive old logs outside this tree under the deployment lock.
+deploy_stage=log_budget_preflight
 read -r log_bytes _ < <(du -sb -- "$log_dir")
 if [[ $log_bytes -ge 61865984 || $(find "$log_dir" -mindepth 1 -printf . | wc -c) -ge 1019 ]]; then
   echo 'DEPLOY_LOG_BUDGET_EXHAUSTED: archive reviewed logs before retrying' >&2
@@ -74,6 +89,14 @@ incoming=$(mktemp "$state_dir/incoming.XXXXXX")
 staging="$RELEASE_ROOT/.incoming-$sha-$$"
 release="$RELEASE_ROOT/$sha"
 switched=false
+failure_line=
+failure_status=
+deploy_stage=release_preflight
+record_deploy_error() {
+  failure_status=$1
+  failure_line=$2
+}
+trap 'record_deploy_error "$?" "$LINENO"' ERR
 switch_to() {
   local target=$1 temporary
   [[ $(stat -c '%d' "$(dirname "$CURRENT_LINK")") == $(stat -c '%d' "$RELEASE_ROOT") ]] || return 1
@@ -184,6 +207,10 @@ finish() {
   trap - EXIT
   if [[ "$status" != 0 ]]; then
     echo "DEPLOY_FAILED sha=$sha"
+    printf 'DEPLOY_STAGE_FAILED stage=%s status=%s\n' "${deploy_stage:-unknown}" "$status"
+    if [[ -n "$failure_line" && -n "$failure_status" ]]; then
+      printf 'DEPLOY_STEP_FAILED line=%s status=%s\n' "$failure_line" "$failure_status"
+    fi
     if [[ "$activation_strategy" == blue-green ]]; then
       # The blue-green adapter owns Nginx routing and slot services. A native
       # stop-start rollback here could disagree with the actual Nginx route.
@@ -215,6 +242,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 # The transport credential alone cannot approve code for execution on this host.
 authorization="$config_dir/releases/$sha"
+deploy_stage=release_authorization
 if [[ $mode == manual ]]; then
   if [[ ! -f "$authorization" || -L "$authorization" || $(stat -c '%u' "$authorization") != 0 ]]; then
     echo 'RELEASE_AUTHORIZATION_REQUIRED'
@@ -229,11 +257,13 @@ if [[ $mode == manual ]]; then
   fi
 fi
 # Limit the authenticated upload before considering any live-service changes (1 GiB compressed).
+deploy_stage=artifact_upload
 timeout 600 head -c 1073741825 > "$incoming"
 [[ $(stat -c %s "$incoming") -le 1073741824 ]]
 actual=$(sha256sum "$incoming"); actual=${actual%% *}
 [[ "$actual" == "$digest" ]]
 if [[ $mode == --attested ]]; then
+  deploy_stage=attestation_verification
   enabled=$config_dir/enable-attested
   [[ -f $enabled && ! -L $enabled && $(stat -c '%u:%g:%a' "$enabled") == 0:0:600 ]]
   verifier=/usr/local/libexec/nasj-verify-release-provenance
@@ -241,9 +271,10 @@ if [[ $mode == --attested ]]; then
   [[ -f $verifier && ! -L $verifier && $(stat -c '%u:%g:%a' "$verifier") == 0:0:755 ]]
   [[ -d $claims && ! -L $claims && $(stat -c '%u:%g:%a' "$claims") == 0:0:700 ]]
   "$verifier" "$incoming" "$sha" "$digest"
-  # Consume the source SHA while holding the canonical lock. A crash, failed
-  # release or rollback never makes that automated authorization reusable.
-  if ! mkdir -m 0700 -- "$claims/$sha" 2>/dev/null; then
+  provenance_claim_consumed=false
+  # A previously consumed source is a no-op only if that exact release is
+  # active, recorded as current, and both application and worker checks pass.
+  if [[ -e $claims/$sha ]]; then
     # Identical delivery is a no-op only while that exact release is healthy
     # and active, never after interruption or a rollback to an older release.
     if [[ $old_target == "$release" && -f $claims/$sha/digest &&
@@ -256,9 +287,26 @@ if [[ $mode == --attested ]]; then
     echo 'PROVENANCE_REPLAY_REJECTED' >&2
     exit 1
   fi
-  printf 'sha256:%s\n' "$digest" > "$claims/$sha/digest"
-  sync -f "$claims"
 fi
+consume_provenance_claim() {
+  [[ $mode == --attested ]] || return 0
+  [[ ${provenance_claim_consumed:-false} == false ]] || return 0
+  # D5 state is the recovery authority and must be durable before a source is
+  # consumed. Build the complete claim privately, then atomically publish it.
+  local staged_claim
+  staged_claim=$(mktemp -d "$claims/.claim-$sha.XXXXXXXX") || return 1
+  chmod 0700 "$staged_claim"
+  printf 'sha256:%s\n' "$digest" > "$staged_claim/digest"
+  chmod 0600 "$staged_claim/digest"
+  sync -f "$staged_claim/digest"
+  if ! mv -T -- "$staged_claim" "$claims/$sha" 2>/dev/null; then
+    rmdir "$staged_claim" 2>/dev/null || true
+    echo 'PROVENANCE_REPLAY_REJECTED' >&2
+    return 1
+  fi
+  sync -f "$claims"
+  provenance_claim_consumed=true
+}
 if [[ -e "$release" ]]; then
   [[ -f "$release/.artifact-sha256" && "$(cat "$release/.artifact-sha256")" == "$digest" ]]
   min_free_bytes=${MIN_DEPLOY_FREE_BYTES:-4536870912}
@@ -280,6 +328,7 @@ if [[ -z $avail_inodes || $avail_inodes -lt $min_free_inodes ]]; then
   exit 1
 fi
 if [[ ! -e "$release" ]]; then
+  deploy_stage=release_extraction
   python3 "$extractor" "$incoming" "$staging" "$sha"
   chown -R root:root "$staging"
   expected_node=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"])' "$staging/.release.json")
@@ -316,6 +365,7 @@ schema() (
   runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
     "$release/apps/api/scripts/deploy-check-schema.mjs"
 )
+deploy_stage=schema_preflight
 schema_status=0
 schema >"$log.schema" 2>&1 || schema_status=$?
 migration_state=unchanged
@@ -324,6 +374,7 @@ migration_approval=none
 case "$schema_status" in
   0) ;;
   10)
+    deploy_stage=migration_authorization
     approval_file=$config_dir/approvals/$sha
     expected_approval="expand-contract $old_sha sha256:$digest"
     if [[ ! -e $approval_file ]]; then
@@ -336,6 +387,7 @@ case "$schema_status" in
       echo "MIGRATION_AUTHORIZATION_INVALID sha=$sha" >&2
       exit 1
     fi
+    deploy_stage=backup_verification
     backup_helper=$config_dir/backup-before-migrate
     if [[ ! -f $backup_helper || -L $backup_helper || ! -x $backup_helper ||
           $(stat -c '%u:%g:%a' "$backup_helper") != 0:0:755 ]]; then
@@ -352,17 +404,28 @@ case "$schema_status" in
     migration_state=approved_expand_contract
     backup_verified=true
     migration_approval=$expected_approval
+    if [[ $mode == --attested ]]; then
+      deploy_stage=main_head_revalidation
+      "$verifier" --main-head "$sha"
+    fi
     migration_transaction() {
       local phase=$1
       printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=%s\nmigration=%s\nbackup_verified=%s\nmigration_approval=%s\n' \
         "$old_target" "$release" "$activation_strategy" "$sha" "$digest" "$phase" \
         "$migration_state" "$backup_verified" "$migration_approval" > "$pending.tmp"
+      sync -f "$pending.tmp"
       mv -T "$pending.tmp" "$pending"
       sync -f "$state_dir"
     }
     # Persist migration under D5's existing authoritative transaction before
     # Prisma can make any database change. Recovery retains ambiguous phases.
+    deploy_stage=d5_migration_transaction
     migration_transaction migration_running
+    if [[ $mode == --attested ]]; then
+      deploy_stage=provenance_claim
+      consume_provenance_claim
+    fi
+    deploy_stage=database_migration
     migration_status=0
     (
       ulimit -f 1024
@@ -374,12 +437,14 @@ case "$schema_status" in
       echo "MIGRATION_FAILED status=$migration_status; D5 transaction retained" >&2
       exit 1
     fi
+    deploy_stage=migration_postcheck
     schema_status=0
     schema >"$log.schema" 2>&1 || schema_status=$?
     if (( schema_status != 0 )); then
       echo "MIGRATION_POSTCHECK_FAILED status=$schema_status; D5 transaction retained" >&2
       exit 1
     fi
+    deploy_stage=d5_migration_complete
     migration_transaction migration_complete
     ;;
   11)
@@ -389,18 +454,27 @@ case "$schema_status" in
   *) echo 'SCHEMA_CHECK_FAILED: running application unchanged'; false ;;
 esac
 if [[ "$old_target" == "$release" ]]; then
+  deploy_stage=healthy_same_sha_check
   ready && worker_ready
   echo "DEPLOY_ALREADY_CURRENT sha=$sha"
   exit 0
 fi
 if [[ $mode == --attested ]]; then
+  deploy_stage=main_head_revalidation
   "$verifier" --main-head "$sha"
 fi
+deploy_stage=d5_activation_transaction
 printf '%s\n%s\nstrategy=%s\nsha=%s\ndigest=sha256:%s\nphase=activating\nmigration=%s\nbackup_verified=%s\nmigration_approval=%s\n' \
   "$old_target" "$release" "$activation_strategy" "$sha" "$digest" "$migration_state" "$backup_verified" "$migration_approval" > "$pending.tmp"
+sync -f "$pending.tmp"
 mv -T "$pending.tmp" "$pending"
 sync -f "$state_dir"
+if [[ $mode == --attested ]]; then
+  deploy_stage=provenance_claim
+  consume_provenance_claim
+fi
 switched=true
+deploy_stage=application_activation
 activate_release
 # Blue-green activation owns traffic and slot services, while this existing D5
 # helper owns the canonical release symlink and durable current/previous files.
