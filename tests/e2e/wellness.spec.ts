@@ -177,7 +177,9 @@ test('authenticated wellness dashboard displays connected synthetic events and s
       unlink(credentialsFile).catch(() => undefined),
       unlink(queueFile).catch(() => undefined),
     ]);
-    await rmdir(credentialDir);
+    tls?.server.close();
+    tls?.server.closeAllConnections();
+    await rm(credentialDir, { recursive: true, force: true });
   }
   if (!simulatorResult) throw new Error('Simulator integration did not return metrics.');
   const workerStartedAt = performance.now();
