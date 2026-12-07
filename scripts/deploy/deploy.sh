@@ -74,6 +74,13 @@ incoming=$(mktemp "$state_dir/incoming.XXXXXX")
 staging="$RELEASE_ROOT/.incoming-$sha-$$"
 release="$RELEASE_ROOT/$sha"
 switched=false
+failure_line=
+failure_status=
+record_deploy_error() {
+  failure_status=$1
+  failure_line=$2
+}
+trap 'record_deploy_error "$?" "$LINENO"' ERR
 switch_to() {
   local target=$1 temporary
   [[ $(stat -c '%d' "$(dirname "$CURRENT_LINK")") == $(stat -c '%d' "$RELEASE_ROOT") ]] || return 1
@@ -184,6 +191,9 @@ finish() {
   trap - EXIT
   if [[ "$status" != 0 ]]; then
     echo "DEPLOY_FAILED sha=$sha"
+    if [[ -n "$failure_line" && -n "$failure_status" ]]; then
+      printf 'DEPLOY_STEP_FAILED line=%s status=%s\n' "$failure_line" "$failure_status"
+    fi
     if [[ "$activation_strategy" == blue-green ]]; then
       # The blue-green adapter owns Nginx routing and slot services. A native
       # stop-start rollback here could disagree with the actual Nginx route.

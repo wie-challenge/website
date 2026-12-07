@@ -85,6 +85,7 @@ LEGACY_SHA={OLD}
         (root / "releases").chmod(0o755)
         scripts = {
             "chown": "#!/bin/sh\nexit 0\n",
+            "df": "#!/bin/sh\n[ \"$FAILURE\" = df ] && exit 42\nexec /bin/df \"$@\"\n",
             "mv": """#!/bin/sh
 previous= last=
 for arg in "$@"; do previous=$last; last=$arg; done
@@ -238,6 +239,9 @@ exit 0
             assert b"INSUFFICIENT_DEPLOY_STORAGE" in combined
         if failure == "low-inodes":
             assert b"INSUFFICIENT_DEPLOY_INODES" in combined
+        if failure == "df":
+            assert b"DEPLOY_STEP_FAILED line=" in combined
+            assert b"status=42" in combined
         if failure == "concurrent":
             assert b"DEPLOY_LOCK_TIMEOUT" in result.stdout
         assert (result.returncode == 0) == success, (
@@ -328,6 +332,7 @@ for fault in [
     "log-budget",
     "low-disk",
     "low-inodes",
+    "df",
 ]:
     case(failure=fault)
 case(schema="1")
