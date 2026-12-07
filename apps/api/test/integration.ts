@@ -49,6 +49,7 @@ import { PrismaService } from '../src/database/prisma.service.js';
 import { logger } from '../src/common/logging.js';
 import { captureMail, disposableDatabase, testConfig } from './support.js';
 import { startWellnessProxy } from './wellness-proxy.js';
+import { dispatchBatch, outboxStatus } from '../src/jobs/outbox.js';
 logger.level = 'silent';
 const database = await disposableDatabase();
 const mail = await captureMail();
@@ -169,7 +170,7 @@ try {
       const daily = await alice.client.request(apiRoute);
       assert.equal(daily.status, 200);
       assert.equal(daily.body.wearerRef, alice.me.user.id);
-      assert.deepEqual(daily.body.provenanceSummary, ['simulated']);
+      assert.deepEqual(daily.body.provenanceSummary, []);
       assert.equal(daily.headers.get('cache-control'), 'private, no-store');
       const after = await db.rateBucket.findUniqueOrThrow({
         where: {
@@ -219,16 +220,362 @@ try {
         assert.equal(rejected.status, 400, String(value));
       }
       assert.deepEqual((await alice.client.request('/api/v1/wellness/me/settings')).body, original);
+      const noConsentChallenge = await mutate(
+        alice.client,
+        '/api/v1/wellness/me/devices/pairing-challenge',
+        'POST',
+        {},
+      );
+      const deniedPairing = await anon.request('/api/v1/wellness/devices/pair', 'POST', {
+        challenge: noConsentChallenge.body.challenge,
+      });
+      assert.equal(deniedPairing.status, 403);
+      assert.equal(await db.wellnessDevice.count({ where: { wearerRef: alice.me.user.id } }), 0);
       const updated = await mutate(alice.client, '/api/v1/wellness/me/settings', 'PATCH', {
         reminderIntervalMs: 60_000,
         collectionEnabled: true,
-        syncEnabled: false,
+        syncEnabled: true,
         researchOptIn: false,
       });
       assert.equal(updated.status, 200);
       assert.equal(updated.body.reminderIntervalMs, 60_000);
       assert.equal(updated.body.consent.collectionEnabled, true);
       assert.equal(updated.headers.get('cache-control'), 'private, no-store');
+
+      const challenge = await mutate(
+        alice.client,
+        '/api/v1/wellness/me/devices/pairing-challenge',
+        'POST',
+        {},
+      );
+      assert.equal(challenge.status, 201);
+      const pairingAttempts = await Promise.all([
+        anon.request('/api/v1/wellness/devices/pair', 'POST', {
+          challenge: challenge.body.challenge,
+        }),
+        anon.request('/api/v1/wellness/devices/pair', 'POST', {
+          challenge: challenge.body.challenge,
+        }),
+      ]);
+      assert.equal(pairingAttempts.filter((result) => result.status === 201).length, 1);
+      assert.ok(pairingAttempts.every((result) => [201, 401, 409].includes(result.status)));
+      const paired = pairingAttempts.find((result) => result.status === 201)!;
+      assert.equal(paired.status, 201);
+      assert.equal(paired.body.source, 'simulated');
+      const replayedPairingChallenge = await anon.request('/api/v1/wellness/devices/pair', 'POST', {
+        challenge: challenge.body.challenge,
+      });
+      assert.equal(replayedPairingChallenge.status, 401);
+      const makeCanonicalEvent = (eventId: string, deviceSeq: number, reminderId: string) => ({
+        event_id: eventId,
+        event_schema_version: '1.1.0',
+        event_type: 'reminder_issued',
+        device: {
+          device_id: paired.body.deviceId,
+          model: 'nasj-simulator-test',
+          firmware_version: 'test-1.0',
+          hardware_revision: 'synthetic',
+        },
+        wearer_ref_claimed: bob.me.user.id,
+        provenance_claimed: 'simulated',
+        occurred_at: '2026-11-30T10:00:00.000+01:00',
+        device_seq: deviceSeq,
+        boot_id: 'boot-integration-test-01',
+        monotonic_ms: deviceSeq * 1000,
+        clock_uncertainty_ms: 0,
+        sync_status: null,
+        event_payload: {
+          reminder_id: reminderId,
+          reminder_reason: 'scheduled',
+          scheduled_at: '2026-11-30T10:00:00.000+01:00',
+        },
+      });
+      const event = makeCanonicalEvent('synthetic-wellness-e2e-1', 10, 'synthetic-reminder-1');
+      const unauthorizedDevicePost = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [event] },
+      );
+      assert.equal(unauthorizedDevicePost.status, 401);
+      const deviceHeaders = { Authorization: `Bearer ${paired.body.credential}` };
+      const invalidCredential = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [event] },
+        { Authorization: `Bearer ${'x'.repeat(44)}` },
+      );
+      assert.equal(invalidCredential.status, 401);
+      const raceEvent = makeCanonicalEvent('synthetic-wellness-consent-race', 9, 'race-reminder');
+      let markConsentLocked!: () => void;
+      let unlockConsent!: () => void;
+      const consentLocked = new Promise<void>((resolve) => {
+        markConsentLocked = resolve;
+      });
+      const consentRelease = new Promise<void>((resolve) => {
+        unlockConsent = resolve;
+      });
+      const revocationTransaction = db.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT "wearerRef" FROM "WellnessConsent" WHERE "wearerRef" = ${alice.me.user.id} FOR UPDATE`;
+          markConsentLocked();
+          await consentRelease;
+          await tx.wellnessConsent.update({
+            where: { wearerRef: alice.me.user.id },
+            data: { collectionEnabled: false, syncEnabled: false },
+          });
+          await tx.wellnessSettings.update({
+            where: { wearerRef: alice.me.user.id },
+            data: { collectionEnabled: false, syncEnabled: false },
+          });
+        },
+        { timeout: 15000 },
+      );
+      await consentLocked;
+      const racingIngestion = anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [raceEvent] },
+        deviceHeaders,
+      );
+      let ingestionWaitedOnConsent = false;
+      try {
+        const lockDeadline = Date.now() + 5000;
+        while (Date.now() < lockDeadline) {
+          const [waitState] = await db.$queryRaw<{ waiting: boolean }[]>`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_stat_activity
+              WHERE pid <> pg_backend_pid()
+                AND wait_event_type = 'Lock'
+                AND query ILIKE '%FROM "WellnessConsent"%FOR UPDATE%'
+            ) AS waiting`;
+          if (waitState?.waiting) {
+            ingestionWaitedOnConsent = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      } finally {
+        unlockConsent();
+      }
+      assert.equal(ingestionWaitedOnConsent, true, 'ingestion should serialize on the consent row');
+      await revocationTransaction;
+      const consentRaceResult = await racingIngestion;
+      assert.ok(
+        [403, 409].includes(consentRaceResult.status),
+        JSON.stringify({ status: consentRaceResult.status, body: consentRaceResult.body }),
+      );
+      assert.equal(
+        await db.wellnessEventRecord.count({
+          where: { deviceId: paired.body.deviceId, eventId: raceEvent.event_id },
+        }),
+        0,
+      );
+      await mutate(alice.client, '/api/v1/wellness/me/settings', 'PATCH', {
+        collectionEnabled: true,
+        syncEnabled: true,
+      });
+      const simultaneous = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          anon.request(
+            '/api/v1/wellness/devices/telemetry',
+            'POST',
+            { deviceId: paired.body.deviceId, events: [event] },
+            deviceHeaders,
+          ),
+        ),
+      );
+      assert.ok(simultaneous.every((result) => result.status === 201));
+      assert.equal(
+        simultaneous.filter((result) => result.body.accepted?.includes(event.event_id)).length,
+        1,
+      );
+      assert.equal(
+        simultaneous.filter((result) => result.body.duplicate?.includes(event.event_id)).length,
+        7,
+      );
+      assert.equal(
+        await db.wellnessEventRecord.count({
+          where: { deviceId: paired.body.deviceId, eventId: event.event_id },
+        }),
+        1,
+      );
+      assert.equal(
+        await db.outboxEvent.count({ where: { eventType: 'wellness.telemetry.accepted' } }),
+        1,
+      );
+      const replay = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [event] },
+        deviceHeaders,
+      );
+      assert.equal(replay.status, 201);
+      assert.deepEqual(replay.body.duplicate, [event.event_id]);
+      const conflict = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        {
+          deviceId: paired.body.deviceId,
+          events: [makeCanonicalEvent(event.event_id, event.device_seq, 'conflicting-reminder')],
+        },
+        deviceHeaders,
+      );
+      assert.equal(conflict.status, 201);
+      assert.deepEqual(conflict.body.quarantined, [event.event_id]);
+      const conflictReplay = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        {
+          deviceId: paired.body.deviceId,
+          events: [makeCanonicalEvent(event.event_id, event.device_seq, 'conflicting-reminder')],
+        },
+        deviceHeaders,
+      );
+      assert.equal(conflictReplay.status, 201);
+      assert.deepEqual(conflictReplay.body.quarantined, [event.event_id]);
+      assert.equal(
+        await db.wellnessEventQuarantine.count({
+          where: {
+            deviceId: paired.body.deviceId,
+            eventId: event.event_id,
+            reason: 'EVENT_ID_CONFLICT',
+          },
+        }),
+        1,
+      );
+      await dispatchBatch(db, 100);
+      const persisted = await db.wellnessEventRecord.findUniqueOrThrow({
+        where: { deviceId_eventId: { deviceId: paired.body.deviceId, eventId: event.event_id } },
+      });
+      assert.equal(persisted.status, 'PROCESSED');
+      assert.equal(
+        (persisted.payload as { server: { wearerRef: string } }).server.wearerRef,
+        alice.me.user.id,
+      );
+      assert.equal(
+        (persisted.payload as { server: { provenanceAssigned: string } }).server.provenanceAssigned,
+        'simulated',
+      );
+      assert.equal(
+        (persisted.payload as { event: { wearerRefClaimed: string } }).event.wearerRefClaimed,
+        bob.me.user.id,
+      );
+      const monitored = (await outboxStatus(db)).wellness;
+      assert.equal(monitored.provenance, 'SIMULATOR_ONLY');
+      assert.equal(monitored.eventCounts.PROCESSED, 1);
+      assert.equal(monitored.quarantineCounts.EVENT_ID_CONFLICT, 1);
+      assert.equal(monitored.outboxCounts.DELIVERED, 1);
+      assert.equal(monitored.processingDelayMs.processedEvents, 1);
+      assert.equal(monitored.deviceSync.activeSimulatorDevices, 1);
+      assert.equal(monitored.deviceSync.syncedWithinFiveMinutes, 1);
+      assert.equal(JSON.stringify(monitored).includes(alice.me.user.id), false);
+      assert.equal(JSON.stringify(monitored).includes(paired.body.deviceId), false);
+      assert.equal(JSON.stringify(monitored).includes(event.event_id), false);
+      const exported = await alice.client.request('/api/v1/wellness/me/export');
+      assert.equal(exported.status, 200);
+      assert.equal(exported.headers.get('cache-control'), 'private, no-store');
+      assert.equal(exported.body.events.length, 1);
+      assert.equal(JSON.stringify(exported.body).includes(paired.body.credential), false);
+      const summary = await alice.client.request('/api/v1/wellness/me/daily?date=2026-11-30');
+      assert.equal(summary.body.reminderCount, 1);
+      assert.deepEqual(summary.body.provenanceSummary, ['simulated']);
+      const reminderHistory = await alice.client.request(
+        '/api/v1/wellness/me/reminders?date=2026-11-30',
+      );
+      assert.equal(reminderHistory.status, 200);
+      assert.equal(reminderHistory.body.length, 1);
+      assert.equal(reminderHistory.body[0].eventType, 'reminder_issued');
+      assert.equal(
+        (await bob.client.request(`/api/v1/wellness/me/daily?date=2026-11-30`)).body.reminderCount,
+        0,
+      );
+      const rotation = await mutate(
+        alice.client,
+        `/api/v1/wellness/me/devices/${paired.body.deviceId}/rotate-credential`,
+        'POST',
+        {},
+      );
+      assert.equal(rotation.status, 201);
+      const oldCredential = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [event] },
+        deviceHeaders,
+      );
+      assert.equal(oldCredential.status, 401);
+      const rotatedHeaders = { Authorization: `Bearer ${rotation.body.credential}` };
+      const delayedEvent = makeCanonicalEvent(
+        'synthetic-wellness-e2e-delayed',
+        12,
+        'synthetic-reminder-delayed',
+      );
+      const delayed = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [delayedEvent] },
+        deviceHeaders,
+      );
+      assert.equal(delayed.status, 401);
+      const acceptedDelayed = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [delayedEvent] },
+        rotatedHeaders,
+      );
+      assert.equal(acceptedDelayed.status, 201);
+      const outOfOrderEvent = makeCanonicalEvent(
+        'synthetic-wellness-e2e-out-of-order',
+        11,
+        'synthetic-reminder-out-of-order',
+      );
+      const outOfOrder = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [outOfOrderEvent] },
+        rotatedHeaders,
+      );
+      assert.equal(outOfOrder.status, 201);
+      assert.deepEqual(outOfOrder.body.accepted, [outOfOrderEvent.event_id]);
+      const withdrawn = await mutate(alice.client, '/api/v1/wellness/me/settings', 'PATCH', {
+        collectionEnabled: false,
+        syncEnabled: false,
+      });
+      assert.equal(withdrawn.status, 200);
+      const revokedCredential = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: paired.body.deviceId, events: [delayedEvent] },
+        deviceHeaders,
+      );
+      assert.equal(revokedCredential.status, 401);
+      await dispatchBatch(db, 100);
+      const suppressed = await db.wellnessEventRecord.findUniqueOrThrow({
+        where: {
+          deviceId_eventId: { deviceId: paired.body.deviceId, eventId: delayedEvent.event_id },
+        },
+      });
+      assert.equal(suppressed.status, 'SUPPRESSED');
+      assert.equal(
+        (await alice.client.request('/api/v1/wellness/me/export')).body.events.length,
+        3,
+      );
+      await mutate(alice.client, '/api/v1/wellness/me/settings', 'PATCH', {
+        collectionEnabled: true,
+        syncEnabled: true,
+      });
+      await db.outboxEvent.updateMany({
+        where: {
+          targetId: suppressed.id,
+          eventType: 'wellness.telemetry.accepted',
+          status: 'DELIVERED',
+        },
+        data: { status: 'RETRY', attempts: 0, availableAt: new Date(0), deliveredAt: null },
+      });
+      await dispatchBatch(db, 1);
+      assert.equal(
+        (await db.wellnessEventRecord.findUniqueOrThrow({ where: { id: suppressed.id } })).status,
+        'SUPPRESSED',
+      );
 
       const telemetryAnon = await anon.request('/api/v1/wellness/me/telemetry', 'POST', {});
       assert.equal(telemetryAnon.status, 401);
@@ -249,6 +596,56 @@ try {
       );
       assert.equal(adminTelemetry.status, 403);
       await db.user.update({ where: { id: alice.me.user.id }, data: { role: 'USER' } });
+      const deletionChallenge = await mutate(
+        alice.client,
+        '/api/v1/wellness/me/devices/pairing-challenge',
+        'POST',
+        {},
+      );
+      const deletionPairing = await anon.request('/api/v1/wellness/devices/pair', 'POST', {
+        challenge: deletionChallenge.body.challenge,
+      });
+      assert.equal(deletionPairing.status, 201);
+      const pendingDeleteEvent = {
+        ...makeCanonicalEvent('synthetic-wellness-delete-before-worker', 1, 'delete-reminder'),
+        device: {
+          ...makeCanonicalEvent('synthetic-wellness-delete-before-worker', 1, 'delete-reminder')
+            .device,
+          device_id: deletionPairing.body.deviceId,
+        },
+      };
+      const pendingDeletePost = await anon.request(
+        '/api/v1/wellness/devices/telemetry',
+        'POST',
+        { deviceId: deletionPairing.body.deviceId, events: [pendingDeleteEvent] },
+        { Authorization: `Bearer ${deletionPairing.body.credential}` },
+      );
+      assert.equal(pendingDeletePost.status, 201);
+      const deletion = await mutate(alice.client, '/api/v1/wellness/me/data-deletion', 'POST', {
+        confirmation: 'DELETE_MY_WELLNESS_DATA',
+      });
+      assert.equal(deletion.status, 201);
+      assert.equal(deletion.body.status, 'COMPLETE');
+      const staleOutboxCount = await db.outboxEvent.count({
+        where: { eventType: 'wellness.telemetry.accepted', status: { in: ['PENDING', 'RETRY'] } },
+      });
+      assert.ok(staleOutboxCount > 0, 'deletion test must leave a delayed outbox item');
+      await dispatchBatch(db, 100);
+      assert.equal(
+        await db.wellnessEventRecord.count({ where: { wearerRef: alice.me.user.id } }),
+        0,
+      );
+      assert.equal(
+        await db.wellnessEventQuarantine.count({ where: { wearerRef: alice.me.user.id } }),
+        0,
+      );
+      assert.equal(await db.wellnessSummary.count({ where: { wearerRef: alice.me.user.id } }), 0);
+      assert.deepEqual((await alice.client.request('/api/v1/wellness/me/export')).body.events, []);
+      assert.equal(
+        (await alice.client.request('/api/v1/wellness/me/daily?date=2026-11-30')).body
+          .reminderCount,
+        0,
+      );
     },
   );
   await check(

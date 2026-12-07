@@ -31,6 +31,10 @@ type WellnessRow = {
 };
 
 function makeWellnessDb(store = new Map<string, WellnessRow>()): PrismaService {
+  const consents = new Map<
+    string,
+    { wearerRef: string; collectionEnabled: boolean; syncEnabled: boolean; researchOptIn: boolean }
+  >();
   const wellnessSettings = {
     findUnique: async ({ where }: { where: { wearerRef: string } }) =>
       store.get(where.wearerRef) ?? null,
@@ -49,11 +53,47 @@ function makeWellnessDb(store = new Map<string, WellnessRow>()): PrismaService {
       return next;
     },
   };
+  const wellnessConsent = {
+    findUnique: async ({ where }: { where: { wearerRef: string } }) =>
+      consents.get(where.wearerRef) ?? null,
+    upsert: async ({
+      where,
+      create,
+      update,
+    }: {
+      where: { wearerRef: string };
+      create: {
+        wearerRef: string;
+        collectionEnabled: boolean;
+        syncEnabled: boolean;
+        researchOptIn: boolean;
+      };
+      update: Omit<typeof create, 'wearerRef'>;
+    }) => {
+      const next = {
+        ...(consents.get(where.wearerRef) ?? create),
+        ...update,
+        wearerRef: where.wearerRef,
+      };
+      consents.set(where.wearerRef, next);
+      return next;
+    },
+  };
+  const wellnessConsentHistory = { create: async () => ({}) };
+  const wellnessDevice = { updateMany: async () => ({ count: 0 }), findFirst: async () => null };
+  const txClient = {
+    wellnessSettings,
+    wellnessConsent,
+    wellnessConsentHistory,
+    wellnessDevice,
+    $queryRaw: async () => [],
+  };
   return {
     wellnessSettings,
-    $transaction: async <T>(
-      fn: (tx: { wellnessSettings: typeof wellnessSettings }) => Promise<T>,
-    ) => fn({ wellnessSettings }),
+    wellnessConsent,
+    wellnessConsentHistory,
+    wellnessDevice,
+    $transaction: async <T>(fn: (tx: typeof txClient) => Promise<T>) => fn(txClient),
   } as unknown as PrismaService;
 }
 
@@ -238,7 +278,7 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, pers
   const reloaded = await restarted.getSettings(actor);
   assert.deepEqual(reloaded, updated);
 
-  const device = service.getDeviceStatus(actor);
+  const device = await service.getDeviceStatus(actor);
   assert.equal(device.physicalIngestionEnabled, false);
   assert.equal(device.provenance, 'simulated');
 

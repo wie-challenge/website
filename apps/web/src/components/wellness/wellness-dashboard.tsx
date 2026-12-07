@@ -18,7 +18,15 @@ import {
   type WellnessLocale,
 } from './wellness-i18n';
 
-const DEFAULT_DEMO_DATE = '2026-11-30';
+type WellnessDeviceItem = {
+  id: string;
+  label: string;
+  source: 'SIMULATOR' | 'PHYSICAL';
+  status: string;
+  pairedAt: string | null;
+  lastSeenAt: string | null;
+  lastSequence: number;
+};
 const MINUTES_PER_MILLISECOND = 1 / 60_000;
 const reminderMinutesRange = {
   min: Math.ceil(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs.min * MINUTES_PER_MILLISECOND),
@@ -33,13 +41,33 @@ const cooldownMinutesRange = {
   max: Math.floor(WELLNESS_SETTINGS_LIMITS.cooldownMs.max * MINUTES_PER_MILLISECOND),
 };
 
-export function WellnessDashboard() {
+export function WellnessDashboard({ initialDate }: { initialDate: string }) {
   const [locale, setLocale] = useState<WellnessLocale>('fr');
-  const [selectedDate, setSelectedDate] = useState<string>(DEFAULT_DEMO_DATE);
+  const [selectedDate, setSelectedDate] = useState<string>(initialDate);
   const [daily, setDaily] = useState<DailyWellnessSummary | null>(null);
   const [weekly, setWeekly] = useState<WeeklyWellnessSummary | null>(null);
   const [device, setDevice] = useState<WellnessDeviceStatus | null>(null);
   const [settings, setSettings] = useState<WellnessSettings | null>(null);
+  const [devices, setDevices] = useState<WellnessDeviceItem[]>([]);
+  const [reminderHistory, setReminderHistory] = useState<
+    Array<{
+      eventId: string;
+      eventType:
+        | 'reminder_issued'
+        | 'reminder_acknowledged'
+        | 'reminder_snoozed'
+        | 'reminder_dismissed';
+      occurredAt: string;
+      reminderId: string | null;
+      provenance: string;
+    }>
+  >([]);
+  const [pairingChallenge, setPairingChallenge] = useState<string | null>(null);
+  const [rotatedCredential, setRotatedCredential] = useState<{
+    deviceId: string;
+    credential: string;
+  } | null>(null);
+  const [busyAction, setBusyAction] = useState<boolean>(false);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [unauthorized, setUnauthorized] = useState<boolean>(false);
@@ -47,7 +75,7 @@ export function WellnessDashboard() {
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
 
-  // Editable form state for demonstration settings
+  // Editable settings are persisted to the wearer account.
   const [reminderMinutes, setReminderMinutes] = useState<number>(45);
   const [restResetMinutes, setRestResetMinutes] = useState<number>(5);
   const [cooldownMinutes, setCooldownMinutes] = useState<number>(15);
@@ -63,20 +91,27 @@ export function WellnessDashboard() {
     setUnauthorized(false);
     setErrorMessage(null);
     try {
-      const [dailyRes, weeklyRes, deviceRes, settingsRes] = await Promise.all([
-        apiFetch<DailyWellnessSummary>(
-          `/api/v1/wellness/me/daily?date=${encodeURIComponent(selectedDate)}`,
-        ),
-        apiFetch<WeeklyWellnessSummary>(
-          `/api/v1/wellness/me/weekly?startDate=${encodeURIComponent(weekStartDate)}`,
-        ),
-        apiFetch<WellnessDeviceStatus>('/api/v1/wellness/me/device'),
-        apiFetch<WellnessSettings>('/api/v1/wellness/me/settings'),
-      ]);
+      const [dailyRes, weeklyRes, deviceRes, settingsRes, devicesRes, remindersRes] =
+        await Promise.all([
+          apiFetch<DailyWellnessSummary>(
+            `/api/v1/wellness/me/daily?date=${encodeURIComponent(selectedDate)}`,
+          ),
+          apiFetch<WeeklyWellnessSummary>(
+            `/api/v1/wellness/me/weekly?startDate=${encodeURIComponent(weekStartDate)}`,
+          ),
+          apiFetch<WellnessDeviceStatus>('/api/v1/wellness/me/device'),
+          apiFetch<WellnessSettings>('/api/v1/wellness/me/settings'),
+          apiFetch<WellnessDeviceItem[]>('/api/v1/wellness/me/devices'),
+          apiFetch<typeof reminderHistory>(
+            `/api/v1/wellness/me/reminders?date=${encodeURIComponent(selectedDate)}`,
+          ),
+        ]);
       setDaily(dailyRes);
       setWeekly(weeklyRes);
       setDevice(deviceRes);
       setSettings(settingsRes);
+      setDevices(devicesRes);
+      setReminderHistory(remindersRes);
       setReminderMinutes(Math.max(5, Math.round(settingsRes.reminderIntervalMs / 60_000)));
       setRestResetMinutes(Math.max(1, Math.round(settingsRes.restResetMs / 60_000)));
       setCooldownMinutes(Math.max(1, Math.round(settingsRes.cooldownMs / 60_000)));
@@ -133,6 +168,109 @@ export function WellnessDashboard() {
     }
   };
 
+  const handlePairingChallenge = async () => {
+    setBusyAction(true);
+    setErrorMessage(null);
+    try {
+      const result = await apiFetch<{ challenge: string }>(
+        '/api/v1/wellness/me/devices/pairing-challenge',
+        { method: 'POST' },
+      );
+      setPairingChallenge(result.challenge);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : copy.errorBody);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleUnpair = async (deviceId: string) => {
+    setBusyAction(true);
+    setErrorMessage(null);
+    try {
+      await apiFetch(`/api/v1/wellness/me/devices/${encodeURIComponent(deviceId)}`, {
+        method: 'DELETE',
+      });
+      setPairingChallenge(null);
+      setRotatedCredential(null);
+      await loadAll();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : copy.errorBody);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRotateCredential = async (deviceId: string) => {
+    setBusyAction(true);
+    setErrorMessage(null);
+    try {
+      const result = await apiFetch<{ deviceId: string; credential: string }>(
+        `/api/v1/wellness/me/devices/${encodeURIComponent(deviceId)}/rotate-credential`,
+        { method: 'POST' },
+      );
+      setRotatedCredential(result);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : copy.errorBody);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleMarkLost = async (deviceId: string) => {
+    setBusyAction(true);
+    setErrorMessage(null);
+    try {
+      await apiFetch(`/api/v1/wellness/me/devices/${encodeURIComponent(deviceId)}/lost`, {
+        method: 'POST',
+      });
+      setRotatedCredential(null);
+      await loadAll();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : copy.errorBody);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleExport = async () => {
+    setBusyAction(true);
+    setErrorMessage(null);
+    try {
+      const payload = await apiFetch<Record<string, unknown>>('/api/v1/wellness/me/export');
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+      );
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `nasj-wellness-export-${selectedDate}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : copy.errorBody);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleDeleteData = async () => {
+    if (!window.confirm(copy.deleteDataConfirmation)) return;
+    setBusyAction(true);
+    setErrorMessage(null);
+    try {
+      await apiFetch('/api/v1/wellness/me/data-deletion', {
+        method: 'POST',
+        body: { confirmation: 'DELETE_MY_WELLNESS_DATA' },
+      });
+      setPairingChallenge(null);
+      await loadAll();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : copy.errorBody);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   return (
     <div dir={copy.dir} lang={locale} className="space-y-6">
       <header className="flex flex-col gap-4 border-b border-black/10 pb-4 md:flex-row md:items-start md:justify-between">
@@ -160,13 +298,15 @@ export function WellnessDashboard() {
         </fieldset>
       </header>
 
-      <div
-        role="note"
-        className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
-      >
-        <p className="font-semibold">{copy.simulatedBannerTitle}</p>
-        <p className="mt-1 text-amber-900">{copy.simulatedBannerBody}</p>
-      </div>
+      {device?.connectionState === 'connected' && device.provenance === 'simulated' ? (
+        <div
+          role="note"
+          className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+        >
+          <p className="font-semibold">{copy.simulatedBannerTitle}</p>
+          <p className="mt-1 text-amber-900">{copy.simulatedBannerBody}</p>
+        </div>
+      ) : null}
 
       {unauthorized ? (
         <Card className="border-red-200 bg-red-50 p-6">
@@ -282,6 +422,30 @@ export function WellnessDashboard() {
                 </Card>
               </div>
             )}
+            <Card className="p-4">
+              <h3 className="text-sm font-semibold">{copy.reminderHistoryTitle}</h3>
+              {reminderHistory.length ? (
+                <ol className="mt-3 space-y-2">
+                  {reminderHistory.map((event) => (
+                    <li
+                      key={event.eventId}
+                      className="flex flex-wrap items-center justify-between gap-2 border-t border-black/10 pt-2 text-sm"
+                    >
+                      <span>{copy.reminderEventLabels[event.eventType]}</span>
+                      <time dateTime={event.occurredAt} className="text-xs text-black/65">
+                        {new Intl.DateTimeFormat(locale === 'ar' ? 'ar' : locale, {
+                          timeZone: 'Africa/Tunis',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }).format(new Date(event.occurredAt))}
+                      </time>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-2 text-sm text-black/65">{copy.noReminderHistory}</p>
+              )}
+            </Card>
           </section>
 
           {weekly ? (
@@ -371,6 +535,83 @@ export function WellnessDashboard() {
                     <dd className="font-medium">{copy.devicePhysicalDisabledValue}</dd>
                   </div>
                 </dl>
+                <div className="space-y-2 border-t border-black/10 pt-3">
+                  <h3 className="text-sm font-semibold">{copy.deviceListTitle}</h3>
+                  {devices.length ? (
+                    devices.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/10 p-3 text-xs"
+                      >
+                        <div>
+                          <p className="font-medium">
+                            {item.label} ·{' '}
+                            {item.source === 'SIMULATOR'
+                              ? copy.simulatorSourceLabel
+                              : copy.physicalSourceLabel}
+                          </p>
+                          <p className="text-black/60">
+                            {item.status} · {copy.lastSequenceLabel}: {item.lastSequence}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {item.status === 'ACTIVE' ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handleRotateCredential(item.id)}
+                                className="rounded border border-black/20 px-3 py-1.5 hover:bg-black/5 disabled:opacity-50"
+                              >
+                                {copy.rotateCredentialLabel}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handleMarkLost(item.id)}
+                                className="rounded border border-amber-300 px-3 py-1.5 text-amber-900 hover:bg-amber-50 disabled:opacity-50"
+                              >
+                                {copy.markLostLabel}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handleUnpair(item.id)}
+                                className="rounded border border-black/20 px-3 py-1.5 hover:bg-black/5 disabled:opacity-50"
+                              >
+                                {copy.unpairLabel}
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-xs text-black/60">{copy.noDeviceLabel}</p>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handlePairingChallenge()}
+                    className="rounded-md border border-black/20 px-3 py-2 text-xs font-medium hover:bg-black/5 disabled:opacity-50"
+                  >
+                    {copy.createPairingChallengeLabel}
+                  </button>
+                  {pairingChallenge ? (
+                    <div className="rounded-md border border-black/10 bg-black/[0.02] p-3 text-xs">
+                      <p>{copy.pairingChallengeHint}</p>
+                      <code className="mt-2 block break-all select-all">{pairingChallenge}</code>
+                    </div>
+                  ) : null}
+                  {rotatedCredential ? (
+                    <div className="rounded-md border border-black/10 bg-black/[0.02] p-3 text-xs">
+                      <p>{copy.rotatedCredentialHint}</p>
+                      <code className="mt-2 block break-all select-all">
+                        {rotatedCredential.credential}
+                      </code>
+                    </div>
+                  ) : null}
+                </div>
                 <div className="rounded-md border border-black/10 bg-black/[0.02] p-3 text-xs text-black/70">
                   <p className="font-semibold">{copy.physicalTelemetryBlockedTitle}</p>
                   <p className="mt-1">{copy.physicalTelemetryBlockedBody}</p>
@@ -509,6 +750,31 @@ export function WellnessDashboard() {
               </Card>
             ) : null}
           </div>
+
+          <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
+            <div>
+              <h2 className="text-sm font-semibold">{copy.personalDataTitle}</h2>
+              <p className="mt-1 text-xs text-black/60">{copy.personalDataHint}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleExport()}
+                className="rounded-md border border-black/20 px-3 py-2 text-xs font-medium hover:bg-black/5 disabled:opacity-50"
+              >
+                {copy.exportDataLabel}
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleDeleteData()}
+                className="rounded-md border border-red-300 px-3 py-2 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+              >
+                {copy.deleteDataLabel}
+              </button>
+            </div>
+          </Card>
         </>
       ) : null}
     </div>

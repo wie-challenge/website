@@ -9,5 +9,13 @@ export default async function WellnessPage() {
   if (!me) {
     redirect('/auth/login');
   }
-  return <WellnessDashboard />;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Tunis',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  const initialDate = `${part('year')}-${part('month')}-${part('day')}`;
+  return <WellnessDashboard initialDate={initialDate} />;
 }
