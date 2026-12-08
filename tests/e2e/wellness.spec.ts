@@ -253,7 +253,7 @@ test('authenticated wellness dashboard displays connected synthetic events and s
 
   await page.locator('.language-trigger').click();
   await page.getByRole('button', { name: 'العربية', exact: true }).click();
-  await expect(page.locator('div[dir="rtl"][lang="ar"]')).toBeVisible();
+  await expect(page.locator('main.workspace div[dir="rtl"][lang="ar"]')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'مساحة العافية الشخصية' })).toBeVisible();
   await expect(page.getByText('وضع المحاكاة التجريبي (SIMULATED)')).toBeVisible();
   await page.screenshot({
@@ -264,7 +264,7 @@ test('authenticated wellness dashboard displays connected synthetic events and s
 
   await page.locator('.language-trigger').click();
   await page.getByRole('button', { name: 'English', exact: true }).click();
-  await expect(page.locator('div[dir="ltr"][lang="en"]')).toBeVisible();
+  await expect(page.locator('main.workspace div[dir="ltr"][lang="en"]')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Personal wellness space' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '7-day overview' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Device status' })).toBeVisible();

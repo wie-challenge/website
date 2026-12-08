@@ -238,7 +238,7 @@ for (const profile of [
       );
       await keyboardButton(artisan, 'Save cumulative progress');
       await expect(
-        artisan.getByRole('status').filter({ hasText: 'Saved successfully.' }),
+        artisan.getByRole('status').filter({ hasText: 'Saved successfully.' }).last(),
       ).toBeVisible();
       expect(keys).toHaveLength(2);
       expect(keys[0]).toBe(keys[1]);
