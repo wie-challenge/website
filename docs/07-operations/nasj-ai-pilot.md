@@ -64,6 +64,13 @@ live replies and unattended AI deployment each require separate approval.
    model hosts sit behind changing cloud addresses. The worker's
    `approved_api_hosts` list still limits which AI servers it calls.
    Production switched to the real provider on 8 December 2026.
+   For tools, the worker calls `http://127.0.0.1:3001/internal/mcp`. That is a
+   loopback-only nginx entry, `/etc/nginx/conf.d/nasj-internal.conf`, copied from
+   [nginx-internal-tools.conf](../../infrastructure/production/blue-green/nginx-internal-tools.conf),
+   which follows the active blue-green slot. The API's `/etc/nasj/runtime.env`
+   holds `ASSISTANT_LIVE_ENABLED`, `ASSISTANT_AMQP_URL` (the `website_api`
+   broker login), `ASSISTANT_TOOLS_ENABLED` and `ASSISTANT_TOOL_TOKEN_SECRET`.
+   When the `website_api` password changes, update its hash in the Vault too.
 4. Run a synthetic fake-provider HTTP round trip in a private
    qualification context. Keep live public replies off. Review any
    provider architecture, credentials, spend and prompt-data policy

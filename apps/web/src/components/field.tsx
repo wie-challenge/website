@@ -45,7 +45,11 @@ export function Field({
           <button
             type="button"
             className="reveal"
-            aria-label={visible ? t('Hide {label}', { label }) : t('Show {label}', { label })}
+            aria-label={
+              visible
+                ? t('Hide {label}', { label: label.toLowerCase() })
+                : t('Show {label}', { label: label.toLowerCase() })
+            }
             onClick={() => setVisible((value) => !value)}
           >
             {visible ? t('Hide') : t('Show')}

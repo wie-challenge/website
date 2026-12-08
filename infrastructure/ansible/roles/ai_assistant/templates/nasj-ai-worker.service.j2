@@ -21,6 +21,7 @@ LoadCredential=NASJ_CHAT_ELEVENLABS_API_KEY:/etc/nasj-ai/worker.elevenlabs-key
 Environment=NASJ_CHAT_API_BASE_URL={{ ai_assistant_api_base_url }}
 Environment=NASJ_CHAT_MODEL={{ ai_assistant_model }}
 Environment=NASJ_CHAT_FALLBACK_MODEL={{ ai_assistant_fallback_model }}
+Environment=NASJ_CHAT_TOOLS_URL={{ ai_assistant_tools_url }}
 {% endif %}
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/srv/nasj-ai/current/venv/bin/python -m nasj_ai.assistant_v1.worker

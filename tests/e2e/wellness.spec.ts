@@ -91,6 +91,8 @@ test('authenticated wellness dashboard displays connected synthetic events and s
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/welcome$/);
+  // The dashboard follows the site language, chosen in the header menu and kept in a cookie.
+  await page.context().addCookies([{ name: 'nasj_locale', value: 'fr', url: origin }]);
   await page.goto('/wellness');
   await expect(page).toHaveURL(/\/wellness$/);
 
@@ -249,6 +251,7 @@ test('authenticated wellness dashboard displays connected synthetic events and s
   await page.getByRole('button', { name: 'Réessayer', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Résumé de la journée' })).toBeVisible();
 
+  await page.locator('.language-trigger').click();
   await page.getByRole('button', { name: 'العربية', exact: true }).click();
   await expect(page.locator('div[dir="rtl"][lang="ar"]')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'مساحة العافية الشخصية' })).toBeVisible();
@@ -259,6 +262,7 @@ test('authenticated wellness dashboard displays connected synthetic events and s
   });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
+  await page.locator('.language-trigger').click();
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await expect(page.locator('div[dir="ltr"][lang="en"]')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Personal wellness space' })).toBeVisible();
