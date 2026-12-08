@@ -11,11 +11,18 @@ import textwrap
 import zipfile
 
 WORKFLOW = pathlib.Path(".github/workflows/ci.yml").read_text()
+INFRA_WORKFLOW = pathlib.Path(".github/workflows/infrastructure-apply.yml").read_text()
+MIGRATION_HELPER = pathlib.Path("scripts/deploy/migration-approval.sh").read_text()
+MIGRATION_SSH = pathlib.Path("scripts/deploy/migration-operator-ssh-command.sh").read_text()
 RELEASE = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  deploy:\n", 1)[0]
 DEPLOY = WORKFLOW.split("\n  deploy:\n", 1)[1]
 EXPECTED_GATE = (
-    "vars.PRODUCTION_DEPLOY_ENABLED == 'true' && "
-    "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    "always() && vars.PRODUCTION_DEPLOY_ENABLED == 'true' && "
+    "github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+    "needs.required.result == 'success' && needs.release.result == 'success' && "
+    "needs.migration-inspection.result == 'success' && "
+    "(needs.migration-inspection.outputs.requires_migration != 'true' || "
+    "needs.migration-approval.result == 'success')"
 )
 
 
@@ -39,7 +46,30 @@ def run(script, env, error=None):
 
 
 assert f"    if: {EXPECTED_GATE}\n" in DEPLOY
-assert "    needs: [required, release]\n" in DEPLOY
+assert "    needs: [required, release, migration-inspection, migration-approval]\n" in DEPLOY
+assert "environment: production-migration-inspection" in WORKFLOW
+assert "environment: production-migration-approval" in WORKFLOW
+assert "needs.migration-inspection.outputs.requires_migration == 'true'" in WORKFLOW
+assert "MIGRATION_APPROVAL_SSH_KEY" in WORKFLOW
+assert "MIGRATION_INSPECT_SSH_KEY" in WORKFLOW
+assert "MIGRATION_AUTHORIZATION_REQUIRED" not in WORKFLOW
+assert "    if: github.ref == 'refs/heads/main'\n" in INFRA_WORKFLOW
+assert "INFRA_WORKFLOW_ENABLED must be true" in INFRA_WORKFLOW
+assert "production-infrastructure secret INFRA_SSH_KEY is missing" in INFRA_WORKFLOW
+assert "nasj-migration-inspect) allowed=inspect" in MIGRATION_SSH
+assert "nasj-migration-approve) allowed=authorize" in MIGRATION_SSH
+assert "/usr/bin/sudo -n /usr/local/sbin/nasj-migration-approval inspect" in MIGRATION_SSH
+assert "/usr/bin/sudo -n /usr/local/sbin/nasj-migration-approval authorize" in MIGRATION_SSH
+for gate in (
+    '"$verifier" "$tmp/bundle.tar.gz" "$sha" "$digest"',
+    'flock -w 900 9',
+    '"$backup_hook" "$sha"',
+    '/var/lib/nasj-backup/latest-offsite',
+    'ln -- "$audit_temp" "$audit_dir/$sha.json"',
+    'ln -- "$approval_temp" "$approval_file"',
+):
+    assert gate in MIGRATION_HELPER
+assert 'nasj-deploy' not in MIGRATION_SSH
 assert "    if: always()\n" in WORKFLOW.split("\n  required:\n")[1].split("\n  release:\n")[0]
 assert "test \"$CHECKS\" = success && test \"$APPLICATION\" = success && test \"$INFRASTRUCTURE\" = success" in WORKFLOW
 assert "    environment: production\n" in DEPLOY

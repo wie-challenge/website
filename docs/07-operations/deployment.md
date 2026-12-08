@@ -22,12 +22,16 @@ template values.
 Install the following files from the reviewed revision as root-owned, mode 0755:
 
 - `scripts/deploy/deploy.sh` at `/usr/local/sbin/nasj-deploy`.
+- `scripts/deploy/migration-approval.sh` at `/usr/local/sbin/nasj-migration-approval`.
 - `scripts/deploy/extract-release.py` at `/usr/local/libexec/nasj-extract-release.py`.
 - `scripts/deploy/ssh-command.sh` at `/usr/local/libexec/nasj-ssh-command`.
+- `scripts/deploy/migration-operator-ssh-command.sh` at
+  `/usr/local/libexec/nasj-migration-operator-ssh-command`.
 
 Create root-owned `/etc/nasj` mode 0711 and put the root-owned deploy config there at mode
-0600. Create root-owned `/etc/nasj/releases`, `/etc/nasj/approvals`, `/var/lib/nasj-deploy`
-and `/var/lib/nasj-deploy/logs` at mode 0700. Create `/srv/nasj-releases` at mode 0755 on the
+0600. Create root-owned `/etc/nasj/releases`, `/etc/nasj/approvals`, `/var/lib/nasj-deploy`,
+`/var/lib/nasj-deploy/logs`, and `/var/lib/nasj-deploy/migration-approvals` at mode 0700.
+Create `/srv/nasj-releases` at mode 0755 on the
 same filesystem as `/srv`. Copy existing runtime and migration credentials privately
 to the configured paths with mode 0640 and separate runtime and migration groups. The runtime
 database role needs read access to migration history and must lack schema ownership.
@@ -94,6 +98,159 @@ when failure occurred during migration.
 
 See [infrastructure qualification](infrastructure-qualification.md) for the audit, Ansible, backup, and cutover procedures.
 
+### Sanctioned production administration
+
+The migration administration path is separate from deployment. The inspection key is restricted
+to the root helper's `inspect` operation. The approval key is restricted to `authorize` and is
+available only to the `production-migration-approval` Environment. Neither key is the deployment
+key. The root helper accepts a bounded release bundle on stdin, verifies its GitHub provenance,
+signed artifact binding, run/attempt/artifact identity, and current protected-main eligibility,
+then checks the active release and exact pending migration names under the deployment lock. It
+will not operate while D5 has a pending transaction.
+
+For a candidate with pending migrations, the workflow waits for the protected approval Environment
+before connecting with the approval key. The host helper rechecks the active release and pending
+migration list, runs the configured backup hook, and requires both root-owned local and off-site
+Neon receipts to match the candidate SHA and backup ID. Only then does it durably write the
+root-owned `0600` approval and an append-once audit record under
+`/var/lib/nasj-deploy/migration-approvals/`. The record binds the candidate SHA, bundle digest,
+release run/attempt/artifact, approval workflow run, workflow initiator, migrations, backup receipt,
+and backup log digest. GitHub's Environment deployment history records the human reviewer; the
+workflow initiator is not presented as the reviewer. The deploy job waits for successful inspection
+and, when migrations are pending, successful approval. Only the existing deploy key can activate
+the release, after these gates pass.
+
+#### Required GitHub configuration
+
+Before enabling this path, a repository administrator must configure these Environments in
+**Settings → Environments**:
+
+1. `production-migration-inspection`: limit deployments to `main`; define environment variables
+   `DEPLOY_HOST` and `DEPLOY_PORT`; set secrets `MIGRATION_INSPECT_SSH_KEY` and
+   `MIGRATION_INSPECT_KNOWN_HOSTS`.
+2. `production-migration-approval`: limit deployments to `main`; define the same `DEPLOY_HOST` and
+   `DEPLOY_PORT`; require review by the named production operators; enable **Prevent self-review**
+   and **Prevent administrators from bypassing configured protection rules**; set secrets
+   `MIGRATION_APPROVAL_SSH_KEY` and `MIGRATION_APPROVAL_KNOWN_HOSTS`.
+3. `production-infrastructure`: limit deployments to `main`, require the infrastructure reviewers,
+   prevent self-review and administrator bypass, and set secrets `INFRA_SSH_KEY`,
+   `INFRA_KNOWN_HOSTS`, and `INFRA_EXTRA_VARS`.
+
+The infrastructure workflow uses `contents:read` and `actions:read`; the migration jobs use only
+`actions:read`. The deploy job uses `actions:read`. None receives unrestricted repository write,
+administration, or attestation permissions. The separate release job retains the permissions needed
+to create attestations. `INFRA_WORKFLOW_ENABLED` must be the repository Actions variable `true` only
+after the infrastructure Environment and credentials are configured. If it is unset, plan/apply now
+fails with an explicit preflight message rather than silently skipping its job. The deploy workflow
+continues to require `PRODUCTION_DEPLOY_ENABLED=true`.
+
+#### Operator setup commands
+
+Prerequisites: an authorized GitHub repository/environment administrator, named independent
+reviewers, production SSH host keys obtained through the trusted operations channel, and a host
+configuration change reviewed through the infrastructure workflow. Do not copy private key
+material into `INFRA_EXTRA_VARS`; it contains public keys and Ansible configuration only.
+
+Generate distinct Ed25519 keypairs on a trusted operator workstation. Keep the private files there;
+publish only their public halves through the infrastructure configuration:
+
+```sh
+ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/nasj-migration-inspect"
+ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/nasj-migration-approve"
+awk '{print $1 " " $2}' "$HOME/.ssh/nasj-migration-inspect.pub"
+awk '{print $1 " " $2}' "$HOME/.ssh/nasj-migration-approve.pub"
+```
+
+Put those two comment-free public key lines in the protected `INFRA_EXTRA_VARS` YAML as
+`nasj_migration_inspect_public_key` and `nasj_migration_approve_public_key`, alongside
+`nasj_deploy_public_key`, `nasj_recovery_access_verified: true`,
+`nasj_install_deploy_ssh: true`, and `nasj_reload_ssh: true`. Preserve all existing reviewed host,
+backup, deploy-config and vault inputs in that file. The public keys are installed for separate Unix
+users; Ansible adds a forced command, disables forwarding and TTY, and grants each user sudo only
+for its single fixed helper operation. The approval identity cannot inspect via sudo or use the
+deploy helper. Upload the completed vars file without printing it:
+
+```sh
+gh secret set INFRA_EXTRA_VARS --repo wie-challenge/website \
+  --env production-infrastructure < /secure/path/infra-extra-vars.yml
+```
+
+After creating the Environments and branch/reviewer protections in GitHub Settings, add the private
+keys and trusted `known_hosts` pins to the matching Environment secrets. For example:
+
+```sh
+gh secret set MIGRATION_INSPECT_SSH_KEY --repo wie-challenge/website \
+  --env production-migration-inspection < "$HOME/.ssh/nasj-migration-inspect"
+gh secret set MIGRATION_INSPECT_KNOWN_HOSTS --repo wie-challenge/website \
+  --env production-migration-inspection < /secure/path/production-known-hosts
+gh secret set MIGRATION_APPROVAL_SSH_KEY --repo wie-challenge/website \
+  --env production-migration-approval < "$HOME/.ssh/nasj-migration-approve"
+gh secret set MIGRATION_APPROVAL_KNOWN_HOSTS --repo wie-challenge/website \
+  --env production-migration-approval < /secure/path/production-known-hosts
+gh variable set DEPLOY_HOST --repo wie-challenge/website --env production-migration-inspection --body 'HOST_FROM_TRUSTED_OPERATIONS'
+gh variable set DEPLOY_PORT --repo wie-challenge/website --env production-migration-inspection --body 'PORT_FROM_TRUSTED_OPERATIONS'
+gh variable set DEPLOY_HOST --repo wie-challenge/website --env production-migration-approval --body 'HOST_FROM_TRUSTED_OPERATIONS'
+gh variable set DEPLOY_PORT --repo wie-challenge/website --env production-migration-approval --body 'PORT_FROM_TRUSTED_OPERATIONS'
+```
+
+The placeholders must be replaced with the already verified production endpoint and port. `known_hosts`
+must contain its independently verified host key pin, not a key accepted from an unverified live scan.
+Set `INFRA_WORKFLOW_ENABLED=true` only after the environment, reviewer rules, keys, host pin, and
+public-key vars are in place:
+
+```sh
+gh variable set INFRA_WORKFLOW_ENABLED --repo wie-challenge/website --body true
+```
+
+Then run a plan on current `main`. Apply only after reviewing the successful plan for that exact
+commit; `plan_run_id` must refer to that successful plan run:
+
+```sh
+gh workflow run infrastructure-apply.yml --repo wie-challenge/website --ref main -f operation=plan
+gh run list --repo wie-challenge/website --workflow infrastructure-apply.yml --limit 5
+gh run view PLAN_RUN_ID --repo wie-challenge/website
+gh workflow run infrastructure-apply.yml --repo wie-challenge/website --ref main \
+  -f operation=apply -f plan_run_id=PLAN_RUN_ID
+```
+
+Expected plan result: audit and Ansible check mode succeed, with no production configuration
+changed. Expected apply result: GitHub records the required Environment review, Ansible installs
+the narrowly restricted keys/helpers, and final host verification succeeds. Stop if audit, check
+mode, SSH validation, or reviewer protection is absent. Do not use `sudo` interactively or broaden
+the existing deploy sudo rule.
+
+#### Per-release operator results
+
+For each main release with migrations, the `migration-inspection` job summary must show the active
+SHA and exact pending names, and the host must report `d5_pending=false` and an installed backup
+hook. If there are no migrations, the approval job is skipped and deploy can proceed after the
+inspection gate. With migrations, the `migration-approval` job waits for a reviewer and must report
+`MIGRATION_APPROVAL_RECORDED` with the fresh run, attempt, artifact, migration list, and backup ID.
+The host audit JSON is root-only; retain the GitHub Environment approval history with the run link.
+The deploy job remains blocked if any of these checks fails. Do not manually create the approval
+file or run a migration command.
+
+After the reviewed change is merged, main push CI creates the release artifact. To inspect its
+results:
+
+```sh
+gh run list --repo wie-challenge/website --workflow ci.yml --branch main --limit 5
+gh run view RUN_ID --repo wie-challenge/website
+```
+
+Expected order: `required` and `release` succeed; `migration-inspection` succeeds and shows the
+active SHA and migration names; `migration-approval` is either skipped for an empty pending list or
+approved and successful for pending migrations; only then may `deploy` run. If a run fails before
+the gates are configured, fix the missing setup and rerun the complete workflow so `release`
+repackages and attests an artifact under a new run attempt:
+
+```sh
+gh run rerun RUN_ID --repo wie-challenge/website
+```
+
+The approval helper verifies that new attempt's artifact ID and attestations; never copy the
+earlier failed deployment run's digest or artifact ID.
+
 ### Automatic delivery evidence
 
 For an attested production release, record the protected-main commit, CI run
@@ -120,17 +277,14 @@ The claim is built in a private temporary directory, its digest is synchronized,
 and the completed directory is atomically renamed into place before synchronizing
 the claims directory. A published claim is never automatically deleted.
 
-When production reports `MIGRATION_AUTHORIZATION_REQUIRED`, verify the active
-release SHA on the host and take the candidate SHA and bundle digest from the
-verified release job. Record the approval as a regular `root:root` file with mode
-`0600`. The verifier accepts an artifact only while its producing attempt is
-in progress or after that attempt succeeds. A failed deploy can mark the
-producing attempt failed even though the required CI and release jobs passed.
-If the candidate has no claim or pending transaction, rerun the full workflow
-and record approval for the newly attested digest before the deploy job runs.
-If a different bundle was staged for the same SHA, hold the deployment lock
-and retain the old bundle and approval outside the candidate path before
-recording the new approval.
+If a legacy run reports `MIGRATION_AUTHORIZATION_REQUIRED`, do not reuse its
+artifact digest and do not write the approval file by hand. A failed deploy can
+mark its producing attempt failed even though required CI and release passed.
+Merge the reviewed workflow/helper change, then use a fresh successful main
+run. The inspection and reviewer-gated approval jobs will bind the approval to
+that run's artifact and create a fresh verified backup. If a candidate already
+has a claim or D5 pending state, stop and follow the recovery table; never
+overwrite an approval or remove a provenance claim.
 
 Older helpers could publish the claim before checking migration authorization.
 If a failed candidate has a claim and no pending transaction, preserve the claim,

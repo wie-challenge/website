@@ -18,7 +18,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   configure:
-    if: github.ref == 'refs/heads/main' && vars.INFRA_WORKFLOW_ENABLED == 'true'
+    # Run on main so a missing opt-in or environment is reported as a failed
+    # preflight instead of silently producing a skipped workflow.
+    if: github.ref == 'refs/heads/main'
     environment: production-infrastructure
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -29,6 +31,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Require explicit infrastructure workflow configuration
+        env:
+          ENABLED: ${{ vars.INFRA_WORKFLOW_ENABLED }}
+          INFRA_KEY: ${{ secrets.INFRA_SSH_KEY }}
+          INFRA_KNOWN_HOSTS: ${{ secrets.INFRA_KNOWN_HOSTS }}
+          INFRA_EXTRA_VARS: ${{ secrets.INFRA_EXTRA_VARS }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true ]] || { echo 'INFRA_WORKFLOW_ENABLED must be true after the protected environment is configured.' >&2; exit 1; }
+          [[ -n "$INFRA_KEY" ]] || { echo 'production-infrastructure secret INFRA_SSH_KEY is missing.' >&2; exit 1; }
+          [[ -n "$INFRA_KNOWN_HOSTS" ]] || { echo 'production-infrastructure secret INFRA_KNOWN_HOSTS is missing.' >&2; exit 1; }
+          [[ -n "$INFRA_EXTRA_VARS" ]] || { echo 'production-infrastructure secret INFRA_EXTRA_VARS is missing.' >&2; exit 1; }
       - name: Require a successful matching reviewed plan before apply
         if: inputs.operation == 'apply'
         env:
