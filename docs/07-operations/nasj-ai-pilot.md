@@ -55,8 +55,15 @@ live replies and unattended AI deployment each require separate approval.
 3. Verify both vhosts and queue isolation, broker connection permissions,
    loopback-only listeners, memory and CPU caps, and the active monitor.
    Bring up only `nasj-ai-worker`; no legacy worker, Redis or model
-   service starts. The role enforces the fake provider and the worker
-   service restricts networking to loopback.
+   service starts. The role defaults to the fake provider, and then the
+   worker service restricts networking to loopback. With
+   `ai_assistant_provider: openai_compatible` the role installs
+   `ai_assistant_api_key` (and the optional `ai_assistant_elevenlabs_api_key`)
+   from the Vault as root-only systemd credentials, sets the Nemotron models
+   from the role defaults, and lifts the loopback-only rule, because the
+   model hosts sit behind changing cloud addresses. The worker's
+   `approved_api_hosts` list still limits which AI servers it calls.
+   Production switched to the real provider on 8 December 2026.
 4. Run a synthetic fake-provider HTTP round trip in a private
    qualification context. Keep live public replies off. Review any
    provider architecture, credentials, spend and prompt-data policy

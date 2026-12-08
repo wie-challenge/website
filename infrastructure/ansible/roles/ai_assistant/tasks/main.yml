@@ -2,7 +2,8 @@
 - name: Validate AI inputs privately
   ansible.builtin.assert:
     that:
-      - ai_assistant_provider == 'fake'
+      - ai_assistant_provider in ['fake', 'openai_compatible']
+      - ai_assistant_provider == 'fake' or (ai_assistant_api_key | default('') | length > 0)
       - ai_assistant_password_hashes.keys() | sort == ['legacy_client', 'legacy_worker', 'website_api', 'website_worker']
       - ai_assistant_password_hashes.values() | select('match', '^[a-zA-Z0-9+/]{48}$') | list | length == 4
       - ai_assistant_worker_amqp_url is match('^amqp://website_worker:[^@/?#]+@127[.]0[.]0[.]1:' ~ (ai_assistant_broker_port | string) ~ '/nasj-website$')
@@ -81,6 +82,20 @@
     owner: root
     group: root
     mode: '0600'
+  no_log: true
+  notify: Restart website assistant worker
+
+- name: Install worker model provider keys
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "/etc/nasj-ai/{{ item.file }}"
+    owner: root
+    group: root
+    mode: '0600'
+  loop:
+    - {file: worker.api-key, value: "{{ ai_assistant_api_key | default('') }}"}
+    - {file: worker.elevenlabs-key, value: "{{ ai_assistant_elevenlabs_api_key | default('') }}"}
+  when: ai_assistant_provider == 'openai_compatible' and item.value | length > 0
   no_log: true
   notify: Restart website assistant worker
 
