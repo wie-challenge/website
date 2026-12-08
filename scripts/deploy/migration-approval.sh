@@ -9,7 +9,7 @@ fail() { printf 'MIGRATION_OPERATOR_REJECTED reason=%s\n' "$1" >&2; exit 1; }
 operation=$1
 if [[ $operation == inspect && $# == 6 ]]; then
   sha=$2 digest=$3 run=$4 attempt=$5 artifact=$6
-  old_sha= expected_csv= actor= approval_run=
+  old_sha='' expected_csv='' actor='' approval_run=''
 elif [[ $operation == authorize && $# == 10 ]]; then
   sha=$2 digest=$3 run=$4 attempt=$5 artifact=$6
   old_sha=$7 expected_csv=$8 actor=$9 approval_run=${10}
@@ -42,7 +42,7 @@ fi
 
 tmp=$(mktemp -d "$state_dir/staged/migration-operator.XXXXXXXX")
 chmod 0700 "$tmp"
-audit_temp= approval_temp= inspect_dir=
+audit_temp='' approval_temp='' inspect_dir=''
 cleanup() {
   # The extracted release is large and lives under RELEASE_ROOT (see below); always remove it.
   [[ -z $inspect_dir || $inspect_dir != "${RELEASE_ROOT:-/nonexistent}"/.migration-inspect.* ]] || rm -rf -- "$inspect_dir"
