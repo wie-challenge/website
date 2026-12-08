@@ -1,8 +1,10 @@
 'use client';
+import { useT } from '@/i18n/client';
 import { useEffect, useState } from 'react';
 import { traceModules } from '@/lib/trace-qr';
 
 export function TraceQr({ value }: { value: string }) {
+  const t = useT();
   const { size, cells } = traceModules(value);
   const modules = cells
     .flatMap((filled, index) =>
@@ -14,7 +16,7 @@ export function TraceQr({ value }: { value: string }) {
       className="trace-qr"
       viewBox={`-4 -4 ${size + 8} ${size + 8}`}
       role="img"
-      aria-label="QR code for the public traceability page"
+      aria-label={t('QR code for the public traceability page')}
     >
       <rect x={-4} y={-4} width={size + 8} height={size + 8} fill="#ffffff" />
       <path d={modules} fill="#17211b" />
@@ -22,6 +24,7 @@ export function TraceQr({ value }: { value: string }) {
   );
 }
 export function PublicTraceCode({ path }: { path: string }) {
+  const t = useT();
   const [value, setValue] = useState('');
   useEffect(() => setValue(`${window.location.origin}${path}`), [path]);
   if (!value) return null;
@@ -29,8 +32,9 @@ export function PublicTraceCode({ path }: { path: string }) {
     <figure className="trace-sheet">
       <TraceQr value={value} />
       <figcaption>
-        Synthetic public QR. Scanning it opens the traceability page. It is not a carrier tracking
-        code.
+        {t(
+          'Synthetic public QR. Scanning it opens the traceability page. It is not a carrier tracking code.',
+        )}
       </figcaption>
     </figure>
   );

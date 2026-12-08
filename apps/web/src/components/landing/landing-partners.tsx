@@ -1,13 +1,9 @@
-'use client';
-
 import { ArrowUpRight } from 'lucide-react';
 import Image from 'next/image';
-import { useState } from 'react';
 import styles from '@/app/landing.module.css';
 import {
   getOrderedPartners,
   getPartnersCopy,
-  PARTNER_LOCALES,
   PARTNERS,
   type PartnerEntry,
   type PartnerLocale,
@@ -27,7 +23,8 @@ export function LandingPartners({
   initialLocale = 'en',
   partners = PARTNERS,
 }: LandingPartnersProps) {
-  const [locale, setLocale] = useState<PartnerLocale>(initialLocale);
+  // The page passes the site's language; the section has no language switch of its own.
+  const locale = initialLocale;
   const orderedPartners = getOrderedPartners(partners);
 
   if (orderedPartners.length === 0) {
@@ -53,19 +50,6 @@ export function LandingPartners({
             </h2>
             <p className={styles.lead}>{copy.subtitle}</p>
           </div>
-          <fieldset className={styles.partnersLocales} aria-label={copy.localeSwitcherLabel}>
-            {PARTNER_LOCALES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                lang={item.id}
-                aria-pressed={locale === item.id}
-                onClick={() => setLocale(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </fieldset>
         </div>
 
         <div

@@ -1,48 +1,55 @@
 'use client';
 import type { MarketMyWorkView, MarketOrderStatus } from '@nasj/contracts';
+import { useT } from '@/i18n/client';
+import { msg } from '@/i18n/config';
 import { ResourceState, Workspace, useResource } from '../workspace-ui';
+import { money } from './market-ui';
 import styles from './market.module.css';
 
-// A woman artisan's own page, in Tunisian Derja: her orders and her pay, nothing else.
-// Words checked with Tunisian speakers; keep them short and plain.
+// A woman artisan's own page: her orders and her pay, nothing else. It follows the language
+// chosen for the site (formal Arabic, French or English; user decision, 8 Dec 2026).
+// Keep the words short and plain.
 const step: Record<MarketOrderStatus, string> = {
-  SENT: 'طلب جديد',
-  AWAITING_APPROVAL: 'تستنى في الموافقة',
-  WORKING: 'الخدمة جارية',
-  AT_NASJ: 'تسلّمت لـ NASJ',
-  ON_THE_WAY: 'في الطريق للشركة',
-  DELIVERED: 'توصلت',
-  CANCELLED: 'تلغات',
+  SENT: msg('New request'),
+  AWAITING_APPROVAL: msg('Waiting for approval'),
+  WORKING: msg('Work in progress'),
+  AT_NASJ: msg('Handed to NASJ'),
+  ON_THE_WAY: msg('On its way to the company'),
+  DELIVERED: msg('Delivered'),
+  CANCELLED: msg('Cancelled'),
 };
 
 export function ArtisaneWork() {
+  const t = useT();
   const work = useResource<MarketMyWorkView>('/api/v1/market/my-work');
   const data = work.data;
   return (
-    <div dir="rtl" lang="ar" className={styles.myWork}>
-      <Workspace title="خدمتي" description="الكوموندات اللي تخدمي فيهم والفلوس متاعك.">
+    <div className={styles.myWork}>
+      <Workspace title={t('My work')} description={t('The orders you work on and your pay.')}>
         <ResourceState {...work} retry={work.reload} />
         {data && (
           <>
             <p className={styles.workHello}>
-              عسلامة {data.name}
+              {t('Hello {name}', { name: data.name })}
               {data.associationName && (
                 <span className={styles.muted}> · {data.associationName}</span>
               )}
             </p>
             <div className={styles.workTotals}>
               <div className={`panel ${styles.workTotal}`}>
-                <span>مازال ما تخلصتش</span>
-                <strong dir="ltr">{data.owed} TND</strong>
+                <span>{t('Not paid yet')}</span>
+                <strong>{money(data.owed, t)}</strong>
               </div>
               <div className={`panel ${styles.workTotal}`}>
-                <span>تخلصت</span>
-                <strong dir="ltr">{data.paid} TND</strong>
+                <span>{t('Paid')}</span>
+                <strong>{money(data.paid, t)}</strong>
               </div>
             </div>
             {data.orders.length === 0 ? (
               <div className={styles.empty}>
-                <p>ما عندك حتى خدمة توّا. الجمعية متاعك تعلمك كي يكون فما.</p>
+                <p>
+                  {t('You have no work right now. Your association will tell you when there is.')}
+                </p>
               </div>
             ) : (
               <ul className={styles.workList}>
@@ -59,27 +66,27 @@ export function ArtisaneWork() {
                               : ''
                         }`}
                       >
-                        {step[order.status]}
+                        {t(step[order.status])}
                       </span>
                     </div>
                     <dl className={styles.workFacts}>
                       <div>
-                        <dt>الكمية</dt>
+                        <dt>{t('Quantity')}</dt>
                         <dd>{order.quantity}</dd>
                       </div>
                       {order.status === 'WORKING' && order.estimatedFinish && (
                         <div>
-                          <dt>تكمل قبل</dt>
+                          <dt>{t('Finish by')}</dt>
                           <dd dir="ltr">{order.estimatedFinish}</dd>
                         </div>
                       )}
                       <div>
-                        <dt>فلوسك</dt>
-                        <dd dir="ltr">{order.pay} TND</dd>
+                        <dt>{t('Your pay')}</dt>
+                        <dd>{money(order.pay, t)}</dd>
                       </div>
                       <div>
-                        <dt>الخلاص</dt>
-                        <dd>{order.paidRecorded ? 'تخلصت' : 'مازال'}</dd>
+                        <dt>{t('Payment')}</dt>
+                        <dd>{order.paidRecorded ? t('Paid') : t('Not yet')}</dd>
                       </div>
                     </dl>
                     <p className={styles.muted} dir="ltr">

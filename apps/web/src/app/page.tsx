@@ -5,52 +5,66 @@ import { nasoujArt } from '@/components/assistant/nasouj-assets';
 import { LandingMotion } from '@/components/landing/landing-motion';
 import { LandingNasouj } from '@/components/landing/landing-nasouj';
 import { LandingPartners } from '@/components/landing/landing-partners';
+import { msg } from '@/i18n/config';
+import { getLocale, getT } from '@/i18n/server';
+import { LanguageSwitcher } from '@/i18n/client';
 import styles from './landing.module.css';
 
 const people = [
   {
-    title: 'Companies',
-    text: 'Source employee gifts, event gifts and CSR projects that mean something, and see the full quotation before you commit.',
+    title: msg('Companies'),
+    text: msg(
+      'Source employee gifts, event gifts and CSR projects that mean something, and see the full quotation before you commit.',
+    ),
   },
   {
-    title: 'NASJ, the connector',
-    text: 'Plans capacity, prepares costed offers and follows quality and delivery for every order.',
+    title: msg('NASJ, the connector'),
+    text: msg(
+      'Plans capacity, prepares costed offers and follows quality and delivery for every order.',
+    ),
   },
   {
-    title: 'Associations and cooperatives',
-    text: 'Bring each request to their artisans and support them, within consent and permissions.',
+    title: msg('Associations and cooperatives'),
+    text: msg(
+      'Bring each request to their artisans and support them, within consent and permissions.',
+    ),
   },
   {
-    title: 'Artisanes',
-    text: 'Receive requests through their association and decide for themselves which work to take on.',
+    title: msg('Artisanes'),
+    text: msg(
+      'Receive requests through their association and decide for themselves which work to take on.',
+    ),
   },
 ];
 const crafts = [
   {
-    name: 'Embroidery',
-    text: 'Our starting craft, and the first production journey NASJ is built around.',
+    name: msg('Embroidery'),
+    text: msg('Our starting craft, and the first production journey NASJ is built around.'),
   },
-  { name: 'Textile weaving', text: 'Patterned textiles, the craft our name comes from.' },
-  { name: 'Basket making', text: 'Natural fibers, shaped by hand.' },
-  { name: 'Pottery', text: 'Handmade ceramics.' },
-  { name: 'Other crafts', text: 'More crafts will join as the network grows.' },
+  { name: msg('Textile weaving'), text: msg('Patterned textiles, the craft our name comes from.') },
+  { name: msg('Basket making'), text: msg('Natural fibers, shaped by hand.') },
+  { name: msg('Pottery'), text: msg('Handmade ceramics.') },
+  { name: msg('Other crafts'), text: msg('More crafts will join as the network grows.') },
 ];
-export default function Home() {
+export default async function Home() {
+  const t = await getT();
+  const locale = await getLocale();
   return (
     <div className={styles.page} data-landing>
       <LandingMotion activeClass={styles.motionOn} />
       <header className={styles.bar}>
         <Wordmark />
-        <nav aria-label="Main">
-          <a href="#how">How it works</a>
-          <a href="#nasouj">Nasouj</a>
-          <a href="#crafts">Crafts</a>
-          <a href="#partners">Partners</a>
+        <nav aria-label={t('Main')}>
+          <a href="#how">{t('How it works')}</a>
+          <a href="#nasouj">{t('Nasouj')}</a>
+          <a href="#crafts">{t('Crafts')}</a>
+          <a href="#partners">{t('Partners')}</a>
         </nav>
         <div className={styles.barActions}>
-          <Link href="/auth/login">Sign in</Link>
+          <LanguageSwitcher />
+          <Link href="/auth/login">{t('Sign in')}</Link>
           <Link className={styles.btnSmall} href="/auth/register">
-            Get started
+            {t('Get started')}
           </Link>
         </div>
       </header>
@@ -59,28 +73,28 @@ export default function Home() {
         <section className={styles.hero}>
           <div className={styles.heroCopy}>
             <h1>
-              Meaningful gifts.
+              {t('Meaningful gifts.')}
               <br />
-              Greater impact.
+              {t('Greater impact.')}
             </h1>
             <p className={styles.lead}>
-              NASJ connects companies with rural women artisans and the associations and
-              cooperatives that support them, turning employee gifts, event gifts and CSR budgets
-              into work and visibility for handmade craft.
+              {t(
+                'NASJ connects companies with rural women artisans and the associations and cooperatives that support them, turning employee gifts, event gifts and CSR budgets into work and visibility for handmade craft.',
+              )}
             </p>
             <div className={styles.actions}>
               <Link className={styles.btn} href="/catalog">
-                Browse the catalog
+                {t('Browse the catalog')}
               </Link>
               <Link className={styles.textLink} href="/auth/register">
-                Create an account
+                {t('Create an account')}
               </Link>
             </div>
           </div>
           <div className={styles.arch}>
             <Image
               src="/brand/artisan-weaving.jpg"
-              alt="Hands weaving a patterned textile"
+              alt={t('Hands weaving a patterned textile')}
               width={685}
               height={753}
               fetchPriority="high"
@@ -92,20 +106,21 @@ export default function Home() {
 
         <section id="how" className={styles.how} aria-labelledby="how-title">
           <h2 id="how-title" className={`${styles.heading} ${styles.frame}`} data-reveal>
-            From a brief to a delivered gift.
+            {t('From a brief to a delivered gift.')}
           </h2>
           <div className={styles.weaveGrid}>
             <article className={`${styles.step} ${styles.stepDeep}`} data-reveal>
-              <h3>Share your brief</h3>
+              <h3>{t('Share your brief')}</h3>
               <p>
-                Tell NASJ the product, the quantity and the delivery date your gifts need, then
-                review a clear quotation in Tunisian dinars.
+                {t(
+                  'Tell NASJ the product, the quantity and the delivery date your gifts need, then review a clear quotation in Tunisian dinars.',
+                )}
               </p>
             </article>
             <div className={styles.stepPicture} data-reveal>
               <Image
                 src="/landing/workshop.jpg"
-                alt="A workshop with embroidered fabric on a wooden table"
+                alt={t('A workshop with embroidered fabric on a wooden table')}
                 width={1400}
                 height={1864}
                 sizes="(max-width: 750px) 100vw, 30vw"
@@ -113,16 +128,17 @@ export default function Home() {
               />
             </div>
             <article className={`${styles.step} ${styles.stepTerracotta}`} data-reveal>
-              <h3>Artisans choose</h3>
+              <h3>{t('Artisans choose')}</h3>
               <p>
-                Associations bring each request to their artisanes. Every woman hears the work, the
-                pay and the terms, then decides for herself.
+                {t(
+                  'Associations bring each request to their artisanes. Every woman hears the work, the pay and the terms, then decides for herself.',
+                )}
               </p>
             </article>
             <div className={`${styles.stepPicture} ${styles.stepPictureWide}`} data-reveal>
               <Image
                 src="/landing/embroidery.jpg"
-                alt="A hand stitching gold thread onto fabric"
+                alt={t('A hand stitching gold thread onto fabric')}
                 width={1800}
                 height={1197}
                 sizes="(max-width: 750px) 100vw, 42vw"
@@ -130,15 +146,18 @@ export default function Home() {
               />
             </div>
             <article className={`${styles.step} ${styles.stepGreen}`} data-reveal>
-              <h3>Made by hand</h3>
+              <h3>{t('Made by hand')}</h3>
               <p>
-                Production, quality checks and material handovers are recorded from the workshop to
-                the shipment.
+                {t(
+                  'Production, quality checks and material handovers are recorded from the workshop to the shipment.',
+                )}
               </p>
             </article>
             <article className={`${styles.step} ${styles.stepGold}`} data-reveal>
-              <h3>Delivered</h3>
-              <p>You confirm what arrived, and a QR page tells the story behind each piece.</p>
+              <h3>{t('Delivered')}</h3>
+              <p>
+                {t('You confirm what arrived, and a QR page tells the story behind each piece.')}
+              </p>
             </article>
           </div>
         </section>
@@ -147,18 +166,19 @@ export default function Home() {
           <div className={`${styles.frame} ${styles.peopleGrid}`}>
             <div data-reveal>
               <h2 id="people-title" className={styles.heading}>
-                One order, woven through three communities.
+                {t('One order, woven through three communities.')}
               </h2>
               <p className={styles.peopleIntro}>
-                NASJ isn’t about donating money or buying generic merchandise. It turns the
-                purchasing companies already do into practical work for women artisans.
+                {t(
+                  'NASJ isn’t about donating money or buying generic merchandise. It turns the purchasing companies already do into practical work for women artisans.',
+                )}
               </p>
             </div>
             <div className={styles.peopleList}>
               {people.map((person) => (
                 <article key={person.title} data-reveal>
-                  <h3>{person.title}</h3>
-                  <p>{person.text}</p>
+                  <h3>{t(person.title)}</h3>
+                  <p>{t(person.text)}</p>
                 </article>
               ))}
             </div>
@@ -169,14 +189,16 @@ export default function Home() {
           <div className={styles.frame}>
             <div className={styles.nasoujHead} data-reveal>
               <h2 id="nasouj-title" className={styles.heading}>
-                Meet Nasouj
+                {t('Meet Nasouj')}
               </h2>
               <p className={styles.nasoujArabic} lang="ar" dir="rtl">
                 نسوج
               </p>
             </div>
             <p className={styles.lead} data-reveal>
-              Your guide inside NASJ. Pick who you are and see how Nasouj helps with your next step.
+              {t(
+                'Your guide inside NASJ. Pick who you are and see how Nasouj helps with your next step.',
+              )}
             </p>
             <LandingNasouj />
           </div>
@@ -186,13 +208,13 @@ export default function Home() {
           <div className={`${styles.frame} ${styles.craftsGrid}`}>
             <div>
               <h2 id="crafts-title" className={styles.heading} data-reveal>
-                Crafts your team will keep.
+                {t('Crafts your team will keep.')}
               </h2>
               <div className={styles.bars}>
                 {crafts.map((craft, index) => (
                   <details key={craft.name} className={styles.barRow} open={index === 0}>
-                    <summary>{craft.name}</summary>
-                    <p>{craft.text}</p>
+                    <summary>{t(craft.name)}</summary>
+                    <p>{t(craft.text)}</p>
                   </details>
                 ))}
               </div>
@@ -200,7 +222,7 @@ export default function Home() {
             <div className={styles.craftsPicture} data-reveal>
               <Image
                 src="/landing/nasj-gifting.jpg"
-                alt="A NASJ tote bag, a woven basket and a printed NASJ card on a sunlit table"
+                alt={t('A NASJ tote bag, a woven basket and a printed NASJ card on a sunlit table')}
                 width={960}
                 height={1024}
                 sizes="(max-width: 750px) 100vw, 40vw"
@@ -210,20 +232,22 @@ export default function Home() {
           </div>
         </section>
 
-        <LandingPartners />
+        <LandingPartners initialLocale={locale} />
 
         <section className={styles.cta} aria-labelledby="cta-title">
           <div className={`${styles.frame} ${styles.ctaInner}`}>
             <div>
               <h2 id="cta-title" className={styles.heading}>
-                See how NASJ works.
+                {t('See how NASJ works.')}
               </h2>
               <p>
-                NASJ is a working prototype, shown with fictional organizations and sample data.
+                {t(
+                  'NASJ is a working prototype, shown with fictional organizations and sample data.',
+                )}
               </p>
             </div>
             <Link className={styles.btnGold} href="/catalog">
-              Browse the catalog
+              {t('Browse the catalog')}
             </Link>
           </div>
         </section>
@@ -235,17 +259,17 @@ export default function Home() {
           <div className={styles.footerBrand}>
             <Image src={nasoujArt.avatar} alt="" width={64} height={64} loading="lazy" />
             <p>
-              Weaving Connections. Creating Impact. <span lang="ar">نسج</span>
+              {t('Weaving Connections. Creating Impact.')} <span lang="ar">نسج</span>
             </p>
           </div>
-          <nav aria-label="Footer">
-            <a href="#how">How it works</a>
-            <a href="#nasouj">Nasouj</a>
-            <a href="#crafts">Crafts</a>
-            <a href="#partners">Partners</a>
-            <Link href="/catalog">Catalog</Link>
-            <Link href="/auth/login">Sign in</Link>
-            <Link href="/auth/register">Create an account</Link>
+          <nav aria-label={t('Footer')}>
+            <a href="#how">{t('How it works')}</a>
+            <a href="#nasouj">{t('Nasouj')}</a>
+            <a href="#crafts">{t('Crafts')}</a>
+            <a href="#partners">{t('Partners')}</a>
+            <Link href="/catalog">{t('Catalog')}</Link>
+            <Link href="/auth/login">{t('Sign in')}</Link>
+            <Link href="/auth/register">{t('Create an account')}</Link>
           </nav>
         </div>
       </footer>

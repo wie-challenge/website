@@ -1,8 +1,10 @@
 'use client';
+import { useI18n, useT } from '@/i18n/client';
+import { intlLocale } from '@/i18n/config';
 import { NativeSelect } from './ui/native-select';
 import { Label } from './ui/label';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Page, OrganizationView, MeView } from '@nasj/contracts';
 import { apiFetch } from '@/lib/api';
 import {
@@ -55,55 +57,67 @@ type Consent = {
   collectedAt: string;
   withdrawnAt: string | null;
 };
-type Preference = { category: string; channel: 'EMAIL'; language: string; optedIn: boolean };
+type Preference = {
+  category: string;
+  channel: 'EMAIL';
+  language: string;
+  optedIn: boolean;
+};
 export function Privacy({ admin = false }: { admin?: boolean }) {
+  const { t, locale } = useI18n();
   const [page, setPage] = useState(1);
   const resource = useResource<Page<PrivacyRequest>>(
     `/api/v1/${admin ? 'admin/privacy-requests' : 'privacy/requests/me'}?page=${page}`,
   );
   return (
     <Workspace
-      title={admin ? 'Privacy request review.' : 'Your data and privacy.'}
+      title={admin ? t('Privacy request review.') : t('Your data and privacy.')}
       description={
         admin
-          ? 'Review requests and record outcomes and any retention exceptions.'
-          : 'Request a correction, export or deletion and track its progress.'
+          ? t('Review requests and record outcomes and any retention exceptions.')
+          : t('Request a correction, export or deletion and track its progress.')
       }
     >
       {!admin && (
         <div className="settings-grid">
           <section className="panel">
-            <h2>Submit a request</h2>
+            <h2>{t('Submit a request')}</h2>
             <ActionForm
-              label="Submit privacy request"
+              label={t('Submit privacy request')}
               onSuccess={resource.reload}
               action={(data) =>
                 apiFetch('/api/v1/privacy/requests', {
                   method: 'POST',
-                  body: { type: text(data, 'type'), details: text(data, 'details') },
+                  body: {
+                    type: text(data, 'type'),
+                    details: text(data, 'details'),
+                  },
                 })
               }
             >
               <Select
                 name="type"
-                label="Request type"
+                label={t('Request type')}
                 options={['EXPORT', 'CORRECTION', 'DELETION']}
               />
-              <Input name="details" label="Request details" required />
+              <Input name="details" label={t('Request details')} required />
             </ActionForm>
           </section>
           <section className="panel">
-            <h2>Personal data export</h2>
+            <h2>{t('Personal data export')}</h2>
             <p>
-              Download your own account, membership, artisan and consent records. Required retained
-              history is reviewed separately from account deactivation.
+              {t(
+                'Download your own account, membership, artisan and consent records. Required retained history is reviewed separately from account deactivation.',
+              )}
             </p>
             <ActionForm
-              label="Download my data"
+              label={t('Download my data')}
               action={async () => {
                 const payload = await apiFetch('/api/v1/privacy/export');
                 const url = URL.createObjectURL(
-                  new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+                  new Blob([JSON.stringify(payload, null, 2)], {
+                    type: 'application/json',
+                  }),
                 );
                 const link = document.createElement('a');
                 link.href = url;
@@ -119,23 +133,29 @@ export function Privacy({ admin = false }: { admin?: boolean }) {
         </div>
       )}
       <section className="panel section-gap">
-        <h2>{admin ? 'Request queue' : 'Your requests'}</h2>
+        <h2>{admin ? t('Request queue') : t('Your requests')}</h2>
         <ResourceState {...resource} retry={resource.reload} />
         <ul className="record-list">
           {resource.data?.items.map((request) => (
             <li key={request.id}>
               <h3>
-                {humanize(request.type)} · {humanize(request.status)}
+                {t(humanize(request.type))} · {t(humanize(request.status))}
               </h3>
               <p>{request.details}</p>
-              <p>Submitted {new Date(request.submittedAt).toLocaleString()}</p>
-              {request.resolutionNotes && <p>Resolution: {request.resolutionNotes}</p>}
+              <p>
+                {t('Submitted {date}', {
+                  date: new Date(request.submittedAt).toLocaleString(intlLocale[locale]),
+                })}
+              </p>
+              {request.resolutionNotes && (
+                <p>{t('Resolution: {text}', { text: request.resolutionNotes })}</p>
+              )}
               {request.retentionExceptions && (
-                <p>Retention exceptions: {request.retentionExceptions}</p>
+                <p>{t('Retention exceptions: {text}', { text: request.retentionExceptions })}</p>
               )}
               {admin && (
                 <ActionForm
-                  label="Save request review"
+                  label={t('Save request review')}
                   onSuccess={resource.reload}
                   action={(data) =>
                     apiFetch(`/api/v1/admin/privacy-requests/${request.id}`, {
@@ -150,19 +170,19 @@ export function Privacy({ admin = false }: { admin?: boolean }) {
                 >
                   <Select
                     name="status"
-                    label="Review status"
+                    label={t('Review status')}
                     value={request.status === 'SUBMITTED' ? 'IN_REVIEW' : request.status}
                     options={['IN_REVIEW', 'RESOLVED', 'REJECTED']}
                   />
                   <Input
                     name="resolutionNotes"
-                    label="Resolution notes"
+                    label={t('Resolution notes')}
                     value={request.resolutionNotes}
                     required
                   />
                   <Input
                     name="retentionExceptions"
-                    label="Applicable retention exceptions"
+                    label={t('Applicable retention exceptions')}
                     value={request.retentionExceptions}
                   />
                 </ActionForm>
@@ -170,58 +190,68 @@ export function Privacy({ admin = false }: { admin?: boolean }) {
             </li>
           ))}
         </ul>
-        {resource.data?.items.length === 0 && <p>No privacy requests.</p>}
+        {resource.data?.items.length === 0 && <p>{t('No privacy requests.')}</p>}
         <Pagination data={resource.data} page={page} change={setPage} />
       </section>
     </Workspace>
   );
 }
 function Consents() {
+  const t = useT();
   const resource = useResource<{ items: Consent[] }>('/api/v1/consents');
   return (
     <>
-      <h2>Your consent history</h2>
+      <h2>{t('Your consent history')}</h2>
       <ResourceState {...resource} retry={resource.reload} />
       <ul className="record-list">
         {resource.data?.items.map((consent) => (
           <li key={consent.id}>
             <strong>{consent.purpose}</strong>
             <p>
-              Policy {consent.policyVersion} ·{' '}
-              {consent.withdrawnAt ? 'Withdrawn' : consent.decision ? 'Granted' : 'Declined'}
+              {t('Policy {version}', { version: consent.policyVersion })} ·{' '}
+              {consent.withdrawnAt
+                ? t('Withdrawn')
+                : consent.decision
+                  ? t('Granted')
+                  : t('Declined')}
             </p>
             {consent.decision && !consent.withdrawnAt && (
               <ActionForm
-                label="Withdraw consent"
-                confirm="Withdraw this consent? Related assistance permissions may be revoked."
+                label={t('Withdraw consent')}
+                confirm={t('Withdraw this consent? Related assistance permissions may be revoked.')}
                 onSuccess={resource.reload}
-                action={() => apiFetch(`/api/v1/consents/${consent.id}`, { method: 'DELETE' })}
+                action={() =>
+                  apiFetch(`/api/v1/consents/${consent.id}`, {
+                    method: 'DELETE',
+                  })
+                }
               />
             )}
           </li>
         ))}
       </ul>
-      {resource.data?.items.length === 0 && <p>No consent records yet.</p>}
+      {resource.data?.items.length === 0 && <p>{t('No consent records yet.')}</p>}
     </>
   );
 }
 export function Notifications({ embedded = false }: { embedded?: boolean }) {
+  const t = useT();
   const resource = useResource<{ items: Preference[] }>('/api/v1/notifications/preferences');
   const language = useResource<{ preferredLanguage: string }>('/api/v1/settings/preferences');
   const categories = ['PRODUCT_UPDATES', 'OPPORTUNITIES', 'SUPPORT_UPDATES'];
   return (
     <SectionShell
       embedded={embedded}
-      title="Language and notifications."
-      description="Choose your communication language and which optional emails you receive."
+      title={t('Language and notifications.')}
+      description={t('Choose your communication language and which optional emails you receive.')}
     >
       <div className="settings-grid">
         <section className="panel">
-          <h2>Preferred language</h2>
+          <h2>{t('Preferred language')}</h2>
           <ResourceState {...language} retry={language.reload} />
           {language.data && (
             <ActionForm
-              label="Save language preference"
+              label={t('Save language preference')}
               onSuccess={language.reload}
               action={(data) =>
                 apiFetch('/api/v1/settings/preferences', {
@@ -232,7 +262,7 @@ export function Notifications({ embedded = false }: { embedded?: boolean }) {
             >
               <Select
                 name="preferredLanguage"
-                label="Preferred communication language"
+                label={t('Preferred communication language')}
                 value={language.data.preferredLanguage}
                 options={[
                   { value: 'en', label: 'English' },
@@ -241,19 +271,18 @@ export function Notifications({ embedded = false }: { embedded?: boolean }) {
                 ]}
               />
               <p className="hint">
-                The interface currently uses English. French and Arabic interface translations are
-                pending.
+                {t('To change the language of the pages, use EN · FR · ع at the top of the page.')}
               </p>
             </ActionForm>
           )}
         </section>
         <section className="panel">
-          <h2>Optional email notifications</h2>
+          <h2>{t('Optional email notifications')}</h2>
           <ResourceState {...resource} retry={resource.reload} />
           {resource.data && (
             <ActionForm
               key={JSON.stringify(resource.data)}
-              label="Save notification preferences"
+              label={t('Save notification preferences')}
               onSuccess={resource.reload}
               action={(data) =>
                 apiFetch('/api/v1/notifications/preferences', {
@@ -283,8 +312,9 @@ export function Notifications({ embedded = false }: { embedded?: boolean }) {
                 </label>
               ))}
               <p className="hint">
-                Saving preferences does not indicate notification delivery. Security and
-                verification messages follow account policy.
+                {t(
+                  'Saving preferences does not indicate notification delivery. Security and verification messages follow account policy.',
+                )}
               </p>
             </ActionForm>
           )}
@@ -294,14 +324,17 @@ export function Notifications({ embedded = false }: { embedded?: boolean }) {
   );
 }
 export function AuditLog({ organizationId }: { organizationId?: string }) {
+  const { t, locale } = useI18n();
   const [page, setPage] = useState(1);
   const resource = useResource<Page<Audit>>(
     `/api/v1/${organizationId ? `organizations/${encodeURIComponent(organizationId)}/audit-events` : 'admin/audit-events'}?page=${page}`,
   );
   return (
     <Workspace
-      title="Audit history."
-      description="Review scoped access changes and sensitive actions. Records do not include session or invitation secrets."
+      title={t('Audit history.')}
+      description={t(
+        'Review scoped access changes and sensitive actions. Records do not include session or invitation secrets.',
+      )}
     >
       <ResourceState {...resource} retry={resource.reload} />
       <section className="panel">
@@ -310,24 +343,43 @@ export function AuditLog({ organizationId }: { organizationId?: string }) {
             <li key={event.id}>
               <strong>{event.action}</strong>
               <p>
-                {new Date(event.timestamp).toLocaleString()} · Actor {event.actorId}
+                {new Date(event.timestamp).toLocaleString(intlLocale[locale])} ·{' '}
+                {t('Actor {id}', { id: event.actorId })}
               </p>
               <p>
                 {event.targetType} {event.targetId}
-                {event.organizationId && ` · Organization ${event.organizationId}`}
+                {event.organizationId &&
+                  ` · ${t('Organization {id}', { id: event.organizationId })}`}
               </p>
               {event.reason && <p>{event.reason}</p>}
-              <small>Reference {event.correlationId}</small>
+              <small>{t('Reference {id}', { id: event.correlationId })}</small>
             </li>
           ))}
         </ul>
-        {resource.data?.items.length === 0 && <p>No audit events found.</p>}
+        {resource.data?.items.length === 0 && <p>{t('No audit events found.')}</p>}
         <Pagination data={resource.data} page={page} change={setPage} />
       </section>
     </Workspace>
   );
 }
+/** Subject and description Nasouj's "Talk to a person" button passes in the address. */
+function useCasePrefill() {
+  const [prefill, setPrefill] = useState<{
+    subject: string;
+    description: string;
+  } | null>(null);
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const subject = (query.get('subject') ?? '').slice(0, 160);
+    const description = (query.get('description') ?? '').slice(0, 5000);
+    if (subject || description) setPrefill({ subject, description });
+  }, []);
+  return prefill;
+}
+
 export function SupportCases() {
+  const t = useT();
+  const prefill = useCasePrefill();
   const [organizationId, setOrganizationId] = useState('');
   const [page, setPage] = useState(1);
   const me = useResource<MeView>('/api/v1/me');
@@ -340,14 +392,21 @@ export function SupportCases() {
   );
   return (
     <Workspace
-      title="Support cases."
-      description="Create a private support case and follow its resolution. Organization support staff can review cases within their assigned scope."
+      title={t('Support cases.')}
+      description={t(
+        'Create a private support case and follow its resolution. Organization support staff can review cases within their assigned scope.',
+      )}
     >
       <div className="settings-grid">
         <section className="panel">
-          <h2>Create a case</h2>
+          <h2>{t('Create a case')}</h2>
+          {prefill && (
+            <p>{t('Your chat with Nasouj is below. Check it, add anything, then send.')}</p>
+          )}
           <ActionForm
-            label="Create support case"
+            // Remount once the chat summary is read, so the fields show it.
+            key={prefill ? 'prefilled' : 'empty'}
+            label={t('Create support case')}
             onSuccess={resource.reload}
             action={(data) =>
               apiFetch('/api/v1/support/cases', {
@@ -360,28 +419,33 @@ export function SupportCases() {
               })
             }
           >
-            <Input name="subject" label="Subject" required />
-            <Input name="description" label="What do you need help with?" required />
+            <Input name="subject" label={t('Subject')} required value={prefill?.subject} />
+            <Input
+              name="description"
+              label={t('What do you need help with?')}
+              required
+              value={prefill?.description}
+            />
           </ActionForm>
           <p>
-            <Link href="/support/privacy">Manage personal-data requests</Link>
+            <Link href="/support/privacy">{t('Manage personal-data requests')}</Link>
           </p>
         </section>
         <section className="panel">
-          <h2>Case scope</h2>
+          <h2>{t('Case scope')}</h2>
           <label className="field">
-            <span className="label">View cases for</span>
+            <span className="label">{t('View cases for')}</span>
             <select
-              aria-label="View cases for"
+              aria-label={t('View cases for')}
               value={organizationId}
               onChange={(event) => {
                 setOrganizationId(event.target.value);
                 setPage(1);
               }}
             >
-              <option value="">My personal cases</option>
+              <option value="">{t('My personal cases')}</option>
               {me.data?.user.role === 'ADMIN' && (
-                <option value="__platform">Platform account support</option>
+                <option value="__platform">{t('Platform account support')}</option>
               )}
               {memberships.data?.items.map((org) => (
                 <option key={org.id} value={org.id}>
@@ -390,21 +454,23 @@ export function SupportCases() {
               ))}
             </select>
           </label>
-          <p>The server checks your organization support permissions before returning cases.</p>
+          <p>
+            {t('The server checks your organization support permissions before returning cases.')}
+          </p>
         </section>
         <section className="panel wide">
-          <h2>Cases</h2>
+          <h2>{t('Cases')}</h2>
           <ResourceState {...resource} retry={resource.reload} />
           <ul className="record-list">
             {resource.data?.items.map((item) => (
               <li key={item.id}>
                 <h3>{item.subject}</h3>
                 <p>{item.description}</p>
-                <p>{humanize(item.status)}</p>
-                {item.resolution && <p>Resolution: {item.resolution}</p>}
+                <p>{t(humanize(item.status))}</p>
+                {item.resolution && <p>{t('Resolution: {text}', { text: item.resolution })}</p>}
                 {item.canManage && (
                   <ActionForm
-                    label="Update support case"
+                    label={t('Update support case')}
                     onSuccess={resource.reload}
                     action={(data) =>
                       apiFetch(`/api/v1/support/cases/${item.id}`, {
@@ -414,7 +480,9 @@ export function SupportCases() {
                           resolution: text(data, 'resolution'),
                           ...(data.has('assignSelf') ? { assignedToUserId: me.data?.user.id } : {}),
                           ...(text(data, 'dueAt')
-                            ? { dueAt: new Date(text(data, 'dueAt')).toISOString() }
+                            ? {
+                                dueAt: new Date(text(data, 'dueAt')).toISOString(),
+                              }
                             : {}),
                         },
                       })
@@ -422,27 +490,35 @@ export function SupportCases() {
                   >
                     <Select
                       name="status"
-                      label="Case status"
+                      label={t('Case status')}
                       value={item.status}
                       options={['OPEN', 'IN_PROGRESS', 'RESOLVED']}
                     />
-                    <Input name="resolution" label="Resolution notes" value={item.resolution} />
-                    <Input name="dueAt" label="Response due" type="datetime-local" />
+                    <Input
+                      name="resolution"
+                      label={t('Resolution notes')}
+                      value={item.resolution}
+                    />
+                    <Input name="dueAt" label={t('Response due')} type="datetime-local" />
                     <label className="check-label">
                       <input type="checkbox" name="assignSelf" />
-                      Assign this case to me
+                      {t('Assign this case to me')}
                     </label>
                   </ActionForm>
                 )}
                 {item.canManage && (
                   <ActionForm
-                    label="Send case update email"
-                    successMessage="Email accepted by the mail service. Delivery is not confirmed."
+                    label={t('Send case update email')}
+                    successMessage={t(
+                      'Email accepted by the mail service. Delivery is not confirmed.',
+                    )}
                     action={async () => {
-                      const response = await apiFetch<{ status: string; delivered: boolean }>(
-                        `/api/v1/support/cases/${item.id}/notify`,
-                        { method: 'POST' },
-                      );
+                      const response = await apiFetch<{
+                        status: string;
+                        delivered: boolean;
+                      }>(`/api/v1/support/cases/${item.id}/notify`, {
+                        method: 'POST',
+                      });
                       if (response.status !== 'ACCEPTED_BY_SMTP')
                         throw new Error(
                           'Notification was not accepted for sending. Check recipient preferences and email service configuration.',
@@ -453,7 +529,7 @@ export function SupportCases() {
               </li>
             ))}
           </ul>
-          {resource.data?.items.length === 0 && <p>No support cases found.</p>}
+          {resource.data?.items.length === 0 && <p>{t('No support cases found.')}</p>}
           <Pagination data={resource.data} page={page} change={setPage} />
         </section>
       </div>
@@ -461,6 +537,7 @@ export function SupportCases() {
   );
 }
 export function AdminOrganizations({ pending = false, id }: { pending?: boolean; id?: string }) {
+  const t = useT();
   const [page, setPage] = useState(1);
   const [type, setType] = useState('');
   const resource = useResource<Page<OrganizationView> | OrganizationView>(
@@ -476,18 +553,18 @@ export function AdminOrganizations({ pending = false, id }: { pending?: boolean;
   return (
     <Workspace
       title={pending ? 'Organization approvals.' : 'Organization administration.'}
-      description="Review organization profiles and record approval decisions with a reason."
+      description={t('Review organization profiles and record approval decisions with a reason.')}
     >
       <nav className="workspace-tabs">
-        <Link href="/admin/organizations">All organizations</Link>
-        <Link href="/admin/approvals">Pending approval</Link>
-        <Link href="/admin/users">User accounts</Link>
-        <Link href="/admin/audit">Audit history</Link>
-        <Link href="/admin/privacy-requests">Privacy requests</Link>
+        <Link href="/admin/organizations">{t('All organizations')}</Link>
+        <Link href="/admin/approvals">{t('Pending approval')}</Link>
+        <Link href="/admin/users">{t('User accounts')}</Link>
+        <Link href="/admin/audit">{t('Audit history')}</Link>
+        <Link href="/admin/privacy-requests">{t('Privacy requests')}</Link>
       </nav>
       {!id && !pending && (
         <div className="field">
-          <Label htmlFor="organization-type-filter">Organization type</Label>
+          <Label htmlFor="organization-type-filter">{t('Organization type')}</Label>
           <NativeSelect
             id="organization-type-filter"
             value={type}
@@ -496,7 +573,7 @@ export function AdminOrganizations({ pending = false, id }: { pending?: boolean;
               setPage(1);
             }}
           >
-            <option value="">All organization types</option>
+            <option value="">{t('All organization types')}</option>
             {['BUYER_BUSINESS', 'ASSOCIATION', 'PARTNER_COOPERATIVE', 'INTERNAL'].map((t) => (
               <option key={t} value={t}>
                 {humanize(t)}
@@ -517,11 +594,15 @@ export function AdminOrganizations({ pending = false, id }: { pending?: boolean;
             <p>
               {org.representativeName} · {org.contactEmail} · {org.region}
             </p>
-            {org.approvalReason && <p>Latest review: {org.approvalReason}</p>}
+            {org.approvalReason && (
+              <p>
+                {t('Latest review:')} {org.approvalReason}
+              </p>
+            )}
             {['PENDING_REVIEW', 'APPROVED', 'SUSPENDED'].includes(org.approvalStatus) && (
               <ActionForm
-                label="Record approval decision"
-                confirm="Apply this organization approval decision?"
+                label={t('Record approval decision')}
+                confirm={t('Apply this organization approval decision?')}
                 onSuccess={resource.reload}
                 action={(data) =>
                   apiFetch(`/api/v1/admin/organizations/${org.id}/${text(data, 'decision')}`, {
@@ -541,13 +622,13 @@ export function AdminOrganizations({ pending = false, id }: { pending?: boolean;
                         : ['approve']
                   }
                 />
-                <Input name="reason" label="Review reason" required />
+                <Input name="reason" label={t('Review reason')} required />
               </ActionForm>
             )}
           </li>
         ))}
       </ul>
-      {items?.length === 0 && <p>No organizations found.</p>}
+      {items?.length === 0 && <p>{t('No organizations found.')}</p>}
       <Pagination
         data={resource.data && 'items' in resource.data ? resource.data : null}
         page={page}
@@ -565,27 +646,26 @@ export function Pagination({
   page: number;
   change: (page: number) => void;
 }) {
+  const t = useT();
   if (!data || data.total <= data.pageSize) return null;
   return (
-    <nav className="pagination" aria-label="Results pages">
+    <nav className="pagination" aria-label={t('Results pages')}>
       <button
         type="button"
         className="button secondary"
         disabled={page === 1}
         onClick={() => change(page - 1)}
       >
-        Previous
+        {t('Previous')}
       </button>
-      <span>
-        Page {page} · {data.total} results
-      </span>
+      <span>{t('Page {page} · {count} results', { page, count: data.total })}</span>
       <button
         type="button"
         className="button secondary"
         disabled={page * data.pageSize >= data.total}
         onClick={() => change(page + 1)}
       >
-        Next
+        {t('Next')}
       </button>
     </nav>
   );

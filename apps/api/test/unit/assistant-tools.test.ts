@@ -276,6 +276,43 @@ test('order tools return small projections without personal or internal data', a
   );
 });
 
+test('orders say in plain words who acts next and whether it is the person asking', async () => {
+  const pricing = {
+    ...order('NSJ-3', 'AWAITING_APPROVAL'),
+    priceStatus: 'COMPANY_REVIEW' as const,
+  };
+  const shop = { ...market, listOrders: async () => [pricing, order('NSJ-1', 'WORKING')] };
+  type Listed = { waitingForYou: number; orders: { nextStep: string; waitingForYou: boolean }[] };
+  const asBuyer = await runTool(
+    shop as unknown as MarketService,
+    actor,
+    'list_my_orders',
+    {
+      status: 'open',
+    },
+    ['BUYER_REPRESENTATIVE'],
+  );
+  assert.ok(asBuyer.ok);
+  const listed = asBuyer.data as Listed;
+  assert.equal(listed.waitingForYou, 1);
+  assert.match(listed.orders[0]!.nextStep, /accepts or refuses the proposed price/);
+  assert.equal(listed.orders[1]!.waitingForYou, false);
+  const asAssociation = await runTool(
+    shop as unknown as MarketService,
+    actor,
+    'list_my_orders',
+    {
+      status: 'open',
+    },
+    ['ASSOCIATION_COORDINATOR'],
+  );
+  assert.ok(asAssociation.ok);
+  assert.deepEqual(
+    (asAssociation.data as Listed).orders.map((o) => o.waitingForYou),
+    [false, true],
+  );
+});
+
 test('service errors become short codes and bad input never reaches the service', async () => {
   assert.deepEqual(await runTool(market, actor, 'get_order', { order: 'id-missing' }), {
     ok: false,
@@ -560,12 +597,31 @@ const shop = {
   cart: async () => ({ lines: [{ product: { id: 'prod-cups' }, quantity: 10 }] }),
 } as unknown as MarketService;
 
-test('proposal tools exist only for buyers, and only with agent mode on', () => {
-  const proposals = ['propose_cart_quantity', 'propose_cancel_order', 'propose_custom_request'];
+test('proposal tools exist for companies and associations, and only with agent mode on', () => {
+  const proposals = [
+    'propose_cart_quantity',
+    'propose_cancel_order',
+    'propose_custom_request',
+    'propose_checkout',
+    'propose_order_step',
+    'propose_open_page',
+  ];
   const off = toolsFor(['BUYER_REPRESENTATIVE']);
   const on = toolsFor(['BUYER_REPRESENTATIVE'], true);
   assert.ok(proposals.every((t) => !off.includes(t as never) && on.includes(t as never)));
-  assert.ok(proposals.every((t) => !toolsFor(['NASJ_FINANCE'], true).includes(t as never)));
+  const association = toolsFor(['ASSOCIATION_COORDINATOR'], true);
+  assert.ok(
+    association.includes('propose_order_step') && association.includes('propose_open_page'),
+  );
+  assert.equal(association.includes('propose_checkout'), false);
+  assert.equal(toolsFor(['ASSOCIATION_COORDINATOR']).includes('propose_order_step'), false);
+  // NASJ staff and women artisans never get proposals.
+  for (const persona of ['NASJ_FINANCE', 'NASJ_OPERATOR', 'NASJ_COORDINATOR', 'PLATFORM_ADMIN'])
+    assert.ok(
+      proposals.every((t) => !toolsFor([persona], true).includes(t as never)),
+      persona,
+    );
+  assert.deepEqual(toolsFor(['ARTISAN'], true), ['get_my_artisane_work']);
   assert.throws(
     () => config({ ASSISTANT_TOOLS_ENABLED: 'false', ASSISTANT_AGENT_ENABLED: 'true' }),
     /ASSISTANT_AGENT_ENABLED needs ASSISTANT_TOOLS_ENABLED/,
@@ -935,4 +991,228 @@ test('her work tool gives plain steps and her pay, no internal codes', async () 
     ],
     moreOrders: 0,
   });
+});
+
+// --- Agent mode: checkout, order steps and pages ----------------------------------------------
+
+const BUYER = ['BUYER_REPRESENTATIVE'];
+const ASSOCIATION = ['ASSOCIATION_COORDINATOR'];
+// The association's view of an order carries acceptedAt (null or a date); the company's never.
+const forAssociation = (o: MarketOrderView, extra: Partial<MarketOrderView> = {}) => ({
+  ...o,
+  acceptedAt: null,
+  assignedAt: null,
+  almostReadyAt: null,
+  associationDelivery: null,
+  ...extra,
+});
+const forCompany = (o: MarketOrderView, extra: Partial<MarketOrderView> = {}) => {
+  const { artisanPay: _pay, women: _women, ...rest } = { ...o, ...extra };
+  return rest as MarketOrderView;
+};
+const withOrder = (view: MarketOrderView) =>
+  ({
+    ...market,
+    listOrders: async () => [view],
+    getOrder: async () => view,
+  }) as unknown as MarketService;
+const step = (view: MarketOrderView, input: object, personas: string[]) =>
+  runTool(withOrder(view), actor, 'propose_order_step', { order: view.code, ...input }, personas);
+
+test('removing a cart line is proposed with quantity 0, only when it is in the cart', async () => {
+  const outcome = await runTool(shop, actor, 'propose_cart_quantity', {
+    product: 'prod-cups',
+    quantity: 0,
+  });
+  assert.ok(outcome.ok && outcome.action?.kind === 'set_cart_quantity');
+  assert.equal(outcome.action.quantity, 0);
+  assert.ok(assistantActionSchema.safeParse(outcome.action).success);
+  const empty = { ...shop, cart: async () => ({ lines: [] }) } as unknown as MarketService;
+  assert.deepEqual(
+    await runTool(empty, actor, 'propose_cart_quantity', { product: 'prod-cups', quantity: 0 }),
+    { ok: true, data: { proposed: false, reason: 'NOT_IN_CART' } },
+  );
+});
+
+test('checkout is proposed with every line and the total, and needs billing details', async () => {
+  const lines = [{ product: { id: 'p', name: 'Nabeul cups' }, quantity: 30, lineTotal: '375' }];
+  const totals = { subtotal: '375.000', tva: '71.250', stamp: '1.000', total: '447.250' };
+  const cart = (billing: object | null, rows = lines) =>
+    ({
+      ...market,
+      cart: async () => ({ lines: rows, totals, deliveries: 1, billing }),
+    }) as unknown as MarketService;
+  const outcome = await runTool(cart({ legalName: 'x' }), actor, 'propose_checkout', {
+    neededBy: '2027-01-20',
+  });
+  assert.ok(outcome.ok);
+  assert.deepEqual(outcome.action, {
+    kind: 'checkout',
+    lines: [{ product: 'Nabeul cups', quantity: 30 }],
+    lineCount: 1,
+    totalTnd: '447.250',
+    neededBy: '2027-01-20',
+  });
+  assert.ok(assistantActionSchema.safeParse(outcome.action).success);
+  assert.deepEqual(await runTool(cart(null), actor, 'propose_checkout', {}), {
+    ok: true,
+    data: { proposed: false, reason: 'BILLING_REQUIRED' },
+  });
+  assert.deepEqual(await runTool(cart({}, []), actor, 'propose_checkout', {}), {
+    ok: true,
+    data: { proposed: false, reason: 'CART_EMPTY' },
+  });
+});
+
+test('a company answers a price only when one is waiting for it', async () => {
+  const waiting = forCompany(order('NSJ-7', 'AWAITING_APPROVAL'), {
+    kind: 'CUSTOM',
+    priceStatus: 'COMPANY_REVIEW',
+  });
+  const outcome = await step(waiting, { step: 'accept_price' }, BUYER);
+  assert.ok(outcome.ok);
+  assert.deepEqual(outcome.action, {
+    kind: 'order_step',
+    step: 'accept_price',
+    orderId: 'id-NSJ-7',
+    code: 'NSJ-7',
+    title: 'Hand-painted mug',
+  });
+  assert.ok(assistantActionSchema.safeParse(outcome.action).success);
+  const finance = forCompany(order('NSJ-7', 'AWAITING_APPROVAL'), {
+    priceStatus: 'FINANCE_REVIEW',
+  });
+  assert.deepEqual(await step(finance, { step: 'accept_price' }, BUYER), {
+    ok: true,
+    data: {
+      proposed: false,
+      reason: 'NOT_POSSIBLE_NOW',
+      code: 'NSJ-7',
+      status: 'AWAITING_APPROVAL',
+    },
+  });
+  // An association cannot answer the company's price, even on its own order.
+  const theirs = forAssociation(waiting);
+  assert.deepEqual(
+    ((await step(theirs, { step: 'accept_price' }, ASSOCIATION)) as { data: unknown }).data,
+    { proposed: false, reason: 'NOT_POSSIBLE_NOW', code: 'NSJ-7', status: 'AWAITING_APPROVAL' },
+  );
+});
+
+test('delivery and rating follow the order step', async () => {
+  const onTheWay = forCompany(order('NSJ-2', 'ON_THE_WAY'));
+  assert.ok((await step(onTheWay, { step: 'confirm_delivery' }, BUYER)).ok);
+  const delivered = forCompany(order('NSJ-2', 'DELIVERED'), { canRate: true });
+  assert.deepEqual(await step(delivered, { step: 'rate' }, BUYER), {
+    ok: true,
+    data: { proposed: false, reason: 'STARS_NEEDED' },
+  });
+  const rated = await step(delivered, { step: 'rate', stars: 4, comment: 'Lovely' }, BUYER);
+  assert.ok(rated.ok && rated.action?.kind === 'order_step');
+  assert.equal(rated.action.stars, 4);
+  assert.ok(assistantActionSchema.safeParse(rated.action).success);
+  // Rated already, or not delivered: nothing to propose.
+  assert.equal(
+    (
+      (await step(forCompany(order('NSJ-2', 'DELIVERED')), { step: 'rate', stars: 4 }, BUYER)) as {
+        data: { proposed: boolean };
+      }
+    ).data.proposed,
+    false,
+  );
+});
+
+test('an association accepts, declines and prices requests at the right step', async () => {
+  const fresh = forAssociation(order('NSJ-8', 'AWAITING_APPROVAL'));
+  assert.ok((await step(fresh, { step: 'accept_request' }, ASSOCIATION)).ok);
+  // A company cannot accept a request meant for the association.
+  assert.deepEqual(
+    ((await step(forCompany(fresh), { step: 'accept_request' }, BUYER)) as { data: unknown }).data,
+    { proposed: false, reason: 'NOT_POSSIBLE_NOW', code: 'NSJ-8', status: 'AWAITING_APPROVAL' },
+  );
+  assert.deepEqual(await step(fresh, { step: 'decline_request' }, ASSOCIATION), {
+    ok: true,
+    data: { proposed: false, reason: 'REASON_NEEDED' },
+  });
+  const declined = await step(
+    fresh,
+    { step: 'decline_request', reason: 'No weaver free this month' },
+    ASSOCIATION,
+  );
+  assert.ok(declined.ok && declined.action?.kind === 'order_step');
+  assert.equal(declined.action.reason, 'No weaver free this month');
+  const custom = forAssociation(order('NSJ-9', 'AWAITING_APPROVAL'), {
+    kind: 'CUSTOM',
+    acceptedAt: '2026-12-01T00:00:00.000Z',
+    priceStatus: 'WAITING_FOR_ASSOCIATION',
+  });
+  assert.deepEqual(await step(custom, { step: 'propose_price', totalTnd: '900' }, ASSOCIATION), {
+    ok: true,
+    data: { proposed: false, reason: 'AMOUNTS_NEEDED' },
+  });
+  assert.deepEqual(
+    await step(
+      custom,
+      { step: 'propose_price', totalTnd: '90', artisanPayTnd: '90.500' },
+      ASSOCIATION,
+    ),
+    { ok: true, data: { proposed: false, reason: 'PAY_ABOVE_PRICE' } },
+  );
+  const priced = await step(
+    custom,
+    { step: 'propose_price', totalTnd: '900', artisanPayTnd: '540.500', note: 'With boxes' },
+    ASSOCIATION,
+  );
+  assert.ok(priced.ok && priced.action?.kind === 'order_step');
+  assert.deepEqual(
+    { total: priced.action.totalTnd, pay: priced.action.artisanPayTnd, note: priced.action.note },
+    { total: '900', pay: '540.500', note: 'With boxes' },
+  );
+  assert.ok(assistantActionSchema.safeParse(priced.action).success);
+  // A catalog order already has a price.
+  assert.equal(
+    (
+      (await step(
+        forAssociation(order('NSJ-8', 'AWAITING_APPROVAL'), { acceptedAt: '2026-12-01' }),
+        { step: 'propose_price', totalTnd: '9', artisanPayTnd: '1' },
+        ASSOCIATION,
+      )) as { data: { proposed: boolean } }
+    ).data.proposed,
+    false,
+  );
+});
+
+test('steps that need names, files or delivery details only open the order page', async () => {
+  const working = forAssociation(order('NSJ-1', 'WORKING'));
+  const assign = await step(working, { step: 'assign_artisanes' }, ASSOCIATION);
+  assert.ok(assign.ok);
+  assert.equal((assign.data as { opensOrderPage: boolean }).opensOrderPage, true);
+  // No artisane name, id or pay reaches the model or the card.
+  assert.equal(JSON.stringify(assign).includes('Fatma'), false);
+  const assigned = forAssociation(order('NSJ-1', 'WORKING'), { assignedAt: '2026-12-02' });
+  assert.ok((await step(assigned, { step: 'almost_ready' }, ASSOCIATION)).ok);
+  assert.ok((await step(assigned, { step: 'send_to_nasj' }, ASSOCIATION)).ok);
+  assert.ok((await step(assigned, { step: 'record_artisane_pay' }, ASSOCIATION)).ok);
+  assert.equal(
+    (
+      (await step(assigned, { step: 'assign_artisanes' }, ASSOCIATION)) as {
+        data: { proposed: boolean };
+      }
+    ).data.proposed,
+    false,
+  );
+});
+
+test('page links depend on the role', async () => {
+  const open = (page: string, personas: string[]) =>
+    runTool(market, actor, 'propose_open_page', { page }, personas);
+  assert.deepEqual((await open('billing_details', BUYER)) as unknown, {
+    ok: true,
+    data: { proposed: true, waitingForUser: true, page: 'billing_details' },
+    action: { kind: 'open_page', page: 'billing_details' },
+  });
+  assert.deepEqual(await open('add_product', BUYER), { ok: false, code: 'FORBIDDEN' });
+  assert.ok((await open('add_artisane', ASSOCIATION)).ok);
+  assert.deepEqual(await open('billing_details', ASSOCIATION), { ok: false, code: 'FORBIDDEN' });
+  assert.deepEqual(await open('admin', BUYER), { ok: false, code: 'INVALID_INPUT' });
 });

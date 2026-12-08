@@ -44,8 +44,10 @@ PostgreSQL/mail/authentication setup from [local development](local-development.
 
 5. Sign in with an active, verified NASJ user. Open Nasouj from the existing app shell and
    submit a question. The fake response identifies itself as a test and acknowledges missing
-   verified knowledge. Language selection supports English, French and Arabic. Context and
-   feedback remain in component memory; feedback is not submitted or persisted.
+   verified knowledge. Nasouj follows the site language (EN · FR · ع at the top of the page); it
+   has no language buttons of its own. The header shows "Connected" or
+   "Offline" (`GET /api/v1/assistant/status`). Conversations are saved in the browser only
+   (see "Widget" below); nothing about them is stored on the server.
 
 Local Ollama: run your own private runtime and install a model appropriate to your actual RAM
 and CPU/GPU budget. No model is selected or downloaded automatically. Set `NASJ_CHAT_PROVIDER=ollama`,
@@ -178,7 +180,10 @@ answer never delays a transcript. It tries:
 
 On 6 Dec, with the owner's own recordings, Scribe v2 wrote Tunisian Derja as spoken, with French
 words in Latin script. Omni was perfect in English but unusable in Derja. Scribe v3 rewrote
-Derja into formal Arabic, so v2 is used, with the language left on auto-detect. A cleanup step
+Derja into formal Arabic, so v2 is used, with the language left on auto-detect by default. In
+full screen, a "Speech language" setting (Automatic, English, French, Arabic) lets the user
+choose. English or French is sent to Scribe as `force: true` (`language_code` `eng` or `fra`).
+Arabic is never forced, because the `ara` hint turned Derja into formal Arabic. A cleanup step
 turns "NSG 1008" into "NSJ-1008". A daily cap (`NASJ_CHAT_MAX_DAILY_VOICE_SECONDS`, default
 1 hour) bounds spend.
 
@@ -199,15 +204,54 @@ That form pre-fills the photo, which is then uploaded as a normal `ORDER_PHOTO`.
 
 ## Agent mode (December 2026)
 
-With `ASSISTANT_AGENT_ENABLED=true` (needs `ASSISTANT_TOOLS_ENABLED`), buyers also get three
-proposal tools: `propose_cart_quantity`, `propose_cancel_order` and `propose_custom_request`.
-They only read and check (approved product and minimum quantity; order still `SENT` or
-`AWAITING_APPROVAL`). The result carries an `action`, which the worker turns into an `action`
-event validated by `assistantActionSchema` (at most 3 per answer). The widget shows a card;
-Confirm calls `PUT /api/v1/market/cart/:productId` or `POST /api/v1/market/orders/:id/cancel`
-with the user's own session and CSRF token, so every rule of those endpoints still applies. The
-custom request card opens `/custom-request` filled in; the buyer adds the photo and sends it.
-The model never writes anything.
+With `ASSISTANT_AGENT_ENABLED=true` (needs `ASSISTANT_TOOLS_ENABLED`), companies and
+associations get proposal tools. NASJ staff and women artisans get none.
+
+| Tool | Who | Card's Confirm calls |
+|---|---|---|
+| `propose_cart_quantity` (0 removes) | company | `PUT /market/cart/:productId` |
+| `propose_checkout` | company | `POST /market/cart/checkout` (card lists the lines and total) |
+| `propose_cancel_order` | company | `POST /market/orders/:id/cancel` |
+| `propose_custom_request` | company | `POST /market/orders/custom` with the drawn picture, or opens the form |
+| `propose_order_step` | company: `accept_price`, `refuse_price`, `confirm_delivery`, `rate` | `company-price`, `confirm`, `rate` |
+| `propose_order_step` | association: `accept_request`, `decline_request`, `propose_price`, `almost_ready`, `rate` | `accept`, `decline`, `price`, `almost-ready`, `rate` |
+| `propose_order_step` | association: `assign_artisanes`, `send_to_nasj`, `record_artisane_pay` | opens `/orders/:id` (needs names, delivery details or a file) |
+| `propose_open_page` | company: `billing_details`; association: `add_product`, `add_artisane` | opens the page |
+
+The tools only read and check, with the same rules as `MarketService` (for example a price must
+be waiting for the company; a request must be new for the association; the artisanes' pay
+cannot exceed the total). A step that does not apply returns `NOT_POSSIBLE_NOW` with the
+order's step. Which side the user is on comes from the order view: the association's view
+carries `acceptedAt`, the company's never does. The result carries an `action`, which the
+worker turns into an `action` event validated by `assistantActionSchema` (at most 3 different
+cards per answer; a repeat, for example after a fallback to the second model, is shown once).
+Confirm calls the endpoint with the user's own session and CSRF token, so every rule still
+applies. A checkout or custom request that fails is not retried from the card, because a
+timeout may hide a success. No artisane name, id or pay reaches the model. The model never
+writes anything.
+
+## Widget (December 2026)
+
+- Full screen: a button in the header; the side panel lists saved conversations, "New
+  conversation", delete, and "Keep my conversations on this device".
+- Saved conversations live in the browser's `localStorage`, per user id (at most 30, 60
+  messages each). Switching the setting off deletes them. Cards are never saved, so an old
+  proposal cannot be confirmed later. Gift idea images expire after 24 hours and are hidden.
+- Answers render a small Markdown subset (bold, lists, small tables) as React elements, never
+  HTML (`nasouj-text.tsx`).
+- Suggested questions are three picked at random per role and disappear after the first message.
+- There is no answer rating.
+- In the small window, a click or tap outside hides it, but not while Nasouj answers, a
+  recording runs, or something is typed or attached. Escape leaves full screen, or hides the
+  small window. The conversation stays, and a card that was already answered is not offered
+  again when the panel reopens.
+- When the site is in Arabic, all of Nasouj's own text (suggested questions, cards, buttons,
+  status) is Tunisian Derja; the rest of the site is formal Arabic. Answers follow the language
+  the user writes in.
+- Order tools return `nextStep` (who acts next, in plain words) and `waitingForYou` for each
+  order, so Nasouj can answer "what is waiting for me?".
+- "Talk to a person" opens `/support/cases` with the subject and the last three questions filled
+  in, as a personal case (seen by NASJ admins).
 
 ## Women artisans (December 2026)
 
@@ -225,11 +269,11 @@ links Rosa Bell to `rosa@green-hands.example`.
 
 ## Limits
 
-Citations, durable history, submitted feedback, a per-organization agent switch and reading
-answers aloud are **NOT BUILT**. Gift idea images are concepts, not product photos or promises. Models can misread a digit, and safety instructions cannot
+Citations, history on the server (conversations are kept in the browser only), answer ratings,
+a per-organization agent switch and reading answers aloud are **NOT BUILT**. Gift idea images are concepts, not product photos or promises. Models can misread a digit, and safety instructions cannot
 guarantee factual accuracy or injection resistance. File content and tool results are labelled
 as data, never instructions. No model can perform payments, change records or grant
-permissions.
+permissions: it only prepares cards that the user confirms.
 
 When no broker is configured, the workspace continues to offer its built-in
 guide and labels those replies. Guide replies are excluded from live chat

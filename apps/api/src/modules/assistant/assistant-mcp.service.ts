@@ -16,7 +16,13 @@ import { verifyToolToken, type ToolGrant } from './tool-token.js';
 // At most this many MCP requests (list + calls) per chat request, whatever the worker does.
 export const MAX_MCP_CALLS_PER_REQUEST = 10;
 
-type Caller = { actor: Actor; tools: AssistantToolName[]; files: string[]; requestId: string };
+type Caller = {
+  actor: Actor;
+  personas: string[];
+  tools: AssistantToolName[];
+  files: string[];
+  requestId: string;
+};
 
 @Injectable()
 export class AssistantMcpService implements OnModuleDestroy {
@@ -53,7 +59,7 @@ export class AssistantMcpService implements OnModuleDestroy {
           annotations: { readOnlyHint: true, openWorldHint: false },
         },
         async (input: unknown) => {
-          const outcome = await runTool(this.market, caller!.actor, name, input);
+          const outcome = await runTool(this.market, caller!.actor, name, input, caller!.personas);
           logger.info(
             { requestId: caller!.requestId, tool: name, outcome: outcome.ok ? 'ok' : outcome.code },
             'Nasouj tool call',
@@ -113,6 +119,7 @@ export class AssistantMcpService implements OnModuleDestroy {
     const allowed = new Set(toolsFor(personas, this.config.ASSISTANT_AGENT_ENABLED));
     return {
       actor,
+      personas,
       requestId: grant.requestId,
       tools: grant.tools.filter((t) => allowed.has(t)),
       files: grant.files,

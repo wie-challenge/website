@@ -108,6 +108,7 @@ export class AssistantVoiceService {
               requestId,
               deadline: Date.now() + VOICE_TIMEOUT_MS,
               language: input.language,
+              ...(input.force ? { force: true } : {}),
               audio: input.audio,
             }),
             resolve,

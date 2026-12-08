@@ -1,3 +1,4 @@
+import { FooterTagline } from './footer-tagline';
 import Image from 'next/image';
 import Link from 'next/link';
 export function Wordmark({ href = '/', light = false }: { href?: string; light?: boolean }) {
@@ -19,7 +20,9 @@ export function Weave({ className = '' }: { className?: string }) {
 export function SiteFooter() {
   return (
     <footer className="app-footer">
-      <span>NASJ · Weaving Connections. Creating Impact.</span>
+      <span>
+        NASJ · <FooterTagline />
+      </span>
       <span lang="ar" dir="rtl">
         نسج
       </span>

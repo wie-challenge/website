@@ -1,4 +1,5 @@
 'use client';
+import { useT } from '@/i18n/client';
 import { useHydrated } from '@/lib/use-hydrated';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
@@ -9,6 +10,7 @@ import { NativeSelect } from './ui/native-select';
 import type { AccountUpdate, Page, UserView } from '@nasj/contracts';
 import { apiFetch, ApiError } from '@/lib/api';
 export function AdminUsers({ initial }: { initial: Page<UserView> }) {
+  const t = useT();
   const router = useRouter();
   const ready = useHydrated();
   const [data, setData] = useState(initial);
@@ -26,7 +28,7 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
           ),
         );
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : 'Unable to load users.');
+        setError(failure instanceof Error ? failure.message : t('Unable to load users.'));
       }
     });
   }
@@ -43,11 +45,11 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
           ...previous,
           items: previous.items.map((item) => (item.id === user.id ? updated : item)),
         }));
-        setMessage('Account access updated. Existing sessions were revoked.');
+        setMessage(t('Account access updated. Existing sessions were revoked.'));
         router.refresh();
       } catch (failure) {
         if (failure instanceof ApiError && failure.status === 401) router.replace('/auth/login');
-        setError(failure instanceof Error ? failure.message : 'Unable to update account.');
+        setError(failure instanceof Error ? failure.message : t('Unable to update account.'));
       }
     });
   }
@@ -55,13 +57,13 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">ADMINISTRATION</p>
-          <h1>User accounts</h1>
+          <p className="eyebrow">{t('ADMINISTRATION')}</p>
+          <h1>{t('User accounts')}</h1>
           <p className="lead">
-            Find people and manage platform access, account status and sessions.
+            {t('Find people and manage platform access, account status and sessions.')}
           </p>
         </div>
-        <span className="badge">{data.total} accounts</span>
+        <span className="badge">{t('{count} accounts', { count: data.total })}</span>
       </div>
       {error && (
         <p className="notice" role="alert">
@@ -81,7 +83,7 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
             load(1);
           }}
         >
-          <label htmlFor="search">Search by name or email</label>
+          <label htmlFor="search">{t('Search by name or email')}</label>
           <div>
             <Input
               id="search"
@@ -90,25 +92,25 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
               maxLength={120}
             />
             <Button type="submit" className="button secondary" disabled={pending || !ready}>
-              Search
+              {t('Search')}
             </Button>
           </div>
         </form>
         <p className="hint" id="platform-access-note">
-          Platform access controls administration.{' '}
-          <Link href="/admin/operators">Manage operators</Link> and{' '}
-          <Link href="/admin/coordinators">manage coordinators</Link> separately. Buyer
-          representatives belong to their company’s membership settings.
+          {t('Platform access controls administration.')}{' '}
+          <Link href="/admin/operators">{t('Manage operators')}</Link> {t('and')}{' '}
+          <Link href="/admin/coordinators">{t('manage coordinators')}</Link>{' '}
+          {t('separately. Buyer representatives belong to their company’s membership settings.')}
         </p>
         <div className="table-scroll">
           <table>
-            <caption className="sr-only">User administration</caption>
+            <caption className="sr-only">{t('User administration')}</caption>
             <thead>
               <tr>
-                <th scope="col">Person</th>
-                <th scope="col">Verification</th>
-                <th scope="col">Platform access</th>
-                <th scope="col">Status</th>
+                <th scope="col">{t('Person')}</th>
+                <th scope="col">{t('Verification')}</th>
+                <th scope="col">{t('Platform access')}</th>
+                <th scope="col">{t('Status')}</th>
               </tr>
             </thead>
             <tbody>
@@ -118,10 +120,10 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
                     <strong>{user.name}</strong>
                     <span>{user.email}</span>
                   </td>
-                  <td>{user.emailVerified ? 'Verified' : 'Pending'}</td>
+                  <td>{user.emailVerified ? t('Verified') : t('Pending')}</td>
                   <td>
                     <NativeSelect
-                      aria-label={`Platform access for ${user.name}`}
+                      aria-label={t('Platform access for {name}', { name: user.name })}
                       aria-describedby="platform-access-note"
                       value={user.role}
                       disabled={pending || !ready || !user.emailVerified}
@@ -129,22 +131,22 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
                         update(user, { role: event.target.value as UserView['role'] })
                       }
                     >
-                      <option value="USER">Member</option>
-                      <option value="ADMIN">Platform admin</option>
+                      <option value="USER">{t('Member')}</option>
+                      <option value="ADMIN">{t('Platform admin')}</option>
                     </NativeSelect>
                   </td>
                   <td>
                     <NativeSelect
-                      aria-label={`Status for ${user.name}`}
+                      aria-label={t('Status for {name}', { name: user.name })}
                       value={user.status}
                       disabled={pending || !ready}
                       onChange={(event) =>
                         update(user, { status: event.target.value as UserView['status'] })
                       }
                     >
-                      <option value="ACTIVE">Active</option>
-                      <option value="SUSPENDED">Suspended</option>
-                      <option value="DISABLED">Disabled</option>
+                      <option value="ACTIVE">{t('Active')}</option>
+                      <option value="SUSPENDED">{t('Suspended')}</option>
+                      <option value="DISABLED">{t('Disabled')}</option>
                     </NativeSelect>
                   </td>
                 </tr>
@@ -152,7 +154,7 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
             </tbody>
           </table>
         </div>
-        {data.items.length === 0 && <p>No matching accounts.</p>}
+        {data.items.length === 0 && <p>{t('No matching accounts.')}</p>}
         <div className="pagination">
           <Button
             type="button"
@@ -160,18 +162,16 @@ export function AdminUsers({ initial }: { initial: Page<UserView> }) {
             disabled={pending || data.page === 1}
             onClick={() => load(data.page - 1)}
           >
-            Previous
+            {t('Previous')}
           </Button>
-          <span>
-            Page {data.page} · {data.total} accounts
-          </span>
+          <span>{t('Page {page} · {count} accounts', { page: data.page, count: data.total })}</span>
           <Button
             type="button"
             className="text-button"
             disabled={pending || data.page * data.pageSize >= data.total}
             onClick={() => load(data.page + 1)}
           >
-            Next
+            {t('Next')}
           </Button>
         </div>
       </section>

@@ -1,8 +1,12 @@
 import { HttpException } from '@nestjs/common';
 import { z } from 'zod';
-import type {
-  AssistantAction,
-  AssistantToolName,
+import {
+  assistantOrderSteps,
+  assistantPages,
+  assistantPageSteps,
+  type AssistantAction,
+  type AssistantOrderStep,
+  type AssistantToolName,
   MarketOrderView,
   MarketProductView,
   MarketTotalsView,
@@ -61,21 +65,61 @@ const artisaneStep: Record<MarketOrderView['status'], string> = {
   CANCELLED: 'Cancelled',
 };
 
-const orderLine = (o: MarketOrderView) => ({
-  id: o.id,
-  code: o.code,
-  kind: o.kind,
-  title: cut(o.title, 80),
-  status: o.status,
-  priceStatus: o.priceStatus,
-  // The date the buyer asked for, not an estimate.
-  dateRequestedByBuyer: day(o.neededBy),
-  createdAt: day(o.createdAt),
-  total: o.totals?.total ?? null,
-});
+type Party = 'company' | 'association' | 'NASJ';
 
-const orderDetail = (o: MarketOrderView) => ({
-  ...orderLine(o),
+/** Who must act next on an order, and what they must do. Mirrors MarketService.counts(). */
+function nextStep(o: MarketOrderView): { by: Party; what: string } | null {
+  switch (o.status) {
+    case 'SENT':
+      return { by: 'NASJ', what: 'NASJ reviews the request and sends it to an association' };
+    case 'AWAITING_APPROVAL':
+      if (o.priceStatus === 'COMPANY_REVIEW')
+        return { by: 'company', what: 'The company accepts or refuses the proposed price' };
+      if (o.priceStatus === 'FINANCE_REVIEW')
+        return { by: 'NASJ', what: 'NASJ finance checks the proposed price' };
+      if (o.priceStatus === 'WAITING_FOR_ASSOCIATION' && o.acceptedAt)
+        return { by: 'association', what: 'The association proposes a price' };
+      return { by: 'association', what: 'The association accepts or declines the request' };
+    case 'WORKING':
+      return o.associationDelivery
+        ? { by: 'NASJ', what: 'NASJ receives the order and checks its quality' }
+        : { by: 'association', what: 'The association makes the order and sends it to NASJ' };
+    case 'AT_NASJ':
+      return { by: 'NASJ', what: 'NASJ packs the order and sends it to the company' };
+    case 'ON_THE_WAY':
+      return { by: 'company', what: 'The company confirms it received the order' };
+    case 'DELIVERED':
+      return o.canRate ? { by: 'company', what: 'The company can rate the order' } : null;
+    case 'CANCELLED':
+      return null;
+  }
+}
+
+const orderLine = (o: MarketOrderView, personas: readonly string[] = []) => {
+  const next = nextStep(o);
+  const mine =
+    next !== null &&
+    ((next.by === 'company' && personas.includes('BUYER_REPRESENTATIVE')) ||
+      (next.by === 'association' && personas.includes('ASSOCIATION_COORDINATOR')));
+  return {
+    id: o.id,
+    code: o.code,
+    kind: o.kind,
+    title: cut(o.title, 80),
+    status: o.status,
+    // In plain words, so a question like "is anything waiting for me?" needs no status codes.
+    nextStep: next?.what ?? 'Nothing left to do',
+    waitingForYou: mine,
+    priceStatus: o.priceStatus,
+    // The date the buyer asked for, not an estimate.
+    dateRequestedByBuyer: day(o.neededBy),
+    createdAt: day(o.createdAt),
+    total: o.totals?.total ?? null,
+  };
+};
+
+const orderDetail = (o: MarketOrderView, personas: readonly string[] = []) => ({
+  ...orderLine(o, personas),
   quantity: o.quantity,
   buyer: o.buyerName,
   association: o.associationName ?? null,
@@ -146,9 +190,9 @@ export const toolInputs = {
       quantity: z
         .number()
         .int()
-        .min(1)
+        .min(0)
         .max(100000)
-        .describe('How many pieces the cart line should hold after confirming'),
+        .describe('How many pieces the cart line should hold after confirming; 0 removes it'),
     })
     .strict(),
   propose_cancel_order: z
@@ -176,6 +220,48 @@ export const toolInputs = {
         ),
     })
     .strict(),
+  propose_checkout: z
+    .object({
+      neededBy: z
+        .string()
+        .date()
+        .optional()
+        .describe('Date the buyer needs the order (YYYY-MM-DD), only if they gave one'),
+      note: z.string().trim().max(500).optional().describe("The buyer's note, in their words"),
+    })
+    .strict(),
+  propose_order_step: z
+    .object({
+      order: orderRef.describe('Order code such as NSJ-12, or the order id'),
+      step: z.enum(assistantOrderSteps),
+      reason: z
+        .string()
+        .trim()
+        .min(3)
+        .max(500)
+        .optional()
+        .describe("decline_request: why, in the user's words"),
+      note: z
+        .string()
+        .trim()
+        .max(500)
+        .optional()
+        .describe('refuse_price, accept_price, confirm_delivery, propose_price: optional note'),
+      totalTnd: z
+        .string()
+        .regex(/^(0|[1-9]\d{0,8})(\.\d{1,3})?$/)
+        .optional()
+        .describe('propose_price: total price in TND, like 450 or 450.500'),
+      artisanPayTnd: z
+        .string()
+        .regex(/^(0|[1-9]\d{0,8})(\.\d{1,3})?$/)
+        .optional()
+        .describe("propose_price: the artisanes' pay in TND, not above the total"),
+      stars: z.number().int().min(1).max(5).optional().describe('rate: 1 to 5'),
+      comment: z.string().trim().max(500).optional().describe('rate: optional comment'),
+    })
+    .strict(),
+  propose_open_page: z.object({ page: z.enum(assistantPages) }).strict(),
   get_my_work: z.object({}).strict(),
   list_my_products: z.object({}).strict(),
   get_artisanes_summary: z.object({}).strict(),
@@ -205,7 +291,7 @@ export const toolDescriptions: Record<AssistantToolName, string> = {
   get_my_cart:
     "Read the signed-in buyer's current cart: lines, totals (subtotal, TVA, stamp, total) and whether billing details are complete.",
   list_my_orders:
-    'List the 10 most recent orders this user can see, with code, status and price status.',
+    'List the 10 most recent orders this user can see. Each has nextStep (who acts next, in plain words) and waitingForYou; the list also counts the orders waiting for this user. Use it for "is anything waiting for me?".',
   get_order:
     'Read one order this user can see: status, price status, items, totals, invoice availability and the latest timeline steps.',
   list_my_notifications: "Read the user's 10 most recent NASJ notifications and the unread count.",
@@ -215,6 +301,12 @@ export const toolDescriptions: Record<AssistantToolName, string> = {
     "Propose setting how many pieces of one catalog product are in the buyer's cart. Changes nothing: the buyer sees a card and confirms it. Only when the buyer asks to add or change a cart quantity.",
   propose_cancel_order:
     'Propose cancelling one of the buyer\'s orders. Changes nothing: the buyer sees a card and confirms it. Only orders still at "Request sent" or "Awaiting approval" can be cancelled.',
+  propose_checkout:
+    "Propose sending the buyer's whole cart as an order. Changes nothing: the buyer sees a card with every line and the total and confirms it. Returns proposed:false with BILLING_REQUIRED (billing details missing) or CART_EMPTY.",
+  propose_order_step:
+    "Propose the next step on one order. Changes nothing: the user sees a card and confirms it. Company steps: accept_price or refuse_price (a price waiting for the company), confirm_delivery (order on its way), rate (delivered order, stars 1-5). Association steps: accept_request or decline_request (a new request, reason needed to decline), propose_price (a custom request already accepted, totalTnd and artisanPayTnd needed), almost_ready, assign_artisanes, send_to_nasj, record_artisane_pay (the last three open the order page, where the user picks names or adds details). Returns proposed:false with NOT_POSSIBLE_NOW and the order's current step when the step does not apply.",
+  propose_open_page:
+    'Propose opening a website form that needs files or personal details: add_product (association: a new catalog product), add_artisane (association: a new artisane), billing_details (company: billing and delivery details, needed before sending the cart).',
   propose_custom_request:
     'Propose a custom request. Changes nothing: the buyer sees a card. With ideaId (a gift idea image drawn in this chat), confirming the card sends the request with that image as its photo. Without ideaId, the card opens the filled-in form and the buyer adds a photo.',
 };
@@ -237,20 +329,30 @@ const byPersona: Record<string, AssistantToolName[]> = {
     'list_organizations_to_review',
   ],
 };
-const proposals: AssistantToolName[] = [
+const buyerProposals: AssistantToolName[] = [
   'propose_cart_quantity',
   'propose_cancel_order',
   'propose_custom_request',
+  'propose_checkout',
+  'propose_order_step',
+  'propose_open_page',
 ];
-/** Agent mode (ASSISTANT_AGENT_ENABLED) adds the buyer's proposal tools. */
+const associationProposals: AssistantToolName[] = ['propose_order_step', 'propose_open_page'];
+/** Agent mode (ASSISTANT_AGENT_ENABLED) adds the proposal tools of companies and associations. */
 export function toolsFor(personas: readonly Persona[], agent = false): AssistantToolName[] {
   // A woman artisan reads only her own work: no catalog, company orders or notifications.
   if (personas.length === 1 && personas[0] === 'ARTISAN') return ['get_my_artisane_work'];
   const tools = new Set<AssistantToolName>([...everyone, 'get_my_work']);
   for (const persona of personas) for (const tool of byPersona[persona] ?? []) tools.add(tool);
   if (personas.includes('BUYER_REPRESENTATIVE'))
-    for (const tool of ['get_my_cart', 'draw_gift_idea', ...(agent ? proposals : [])] as const)
+    for (const tool of [
+      'get_my_cart',
+      'draw_gift_idea',
+      ...(agent ? buyerProposals : []),
+    ] satisfies AssistantToolName[])
       tools.add(tool);
+  if (agent && personas.includes('ASSOCIATION_COORDINATOR'))
+    for (const tool of associationProposals) tools.add(tool);
   return [...tools];
 }
 
@@ -268,6 +370,107 @@ const productStatus: Record<string, string> = {
 const OPEN = new Set(['SENT', 'AWAITING_APPROVAL', 'WORKING', 'AT_NASJ', 'ON_THE_WAY']);
 // The statuses MarketService.cancel accepts.
 const CANCELLABLE = new Set(['SENT', 'AWAITING_APPROVAL']);
+const COMPANY_STEPS = new Set<AssistantOrderStep>([
+  'accept_price',
+  'refuse_price',
+  'confirm_delivery',
+  'rate',
+]);
+const millimes = (tnd: string) => {
+  const [whole = '0', part = ''] = tnd.split('.');
+  return Number(whole) * 1000 + Number(part.padEnd(3, '0'));
+};
+
+/** Whether `step` can happen on this order now, for this side. Mirrors MarketService; the
+ *  endpoint checks again when the user confirms. */
+function stepApplies(o: MarketOrderView, step: AssistantOrderStep, association: boolean) {
+  if (COMPANY_STEPS.has(step) && association && step !== 'rate') return false;
+  if (!COMPANY_STEPS.has(step) && !association) return false;
+  const pending = o.status === 'AWAITING_APPROVAL';
+  switch (step) {
+    case 'accept_price':
+    case 'refuse_price':
+      return pending && o.priceStatus === 'COMPANY_REVIEW';
+    case 'confirm_delivery':
+      return o.status === 'ON_THE_WAY';
+    case 'rate':
+      return o.canRate;
+    case 'accept_request':
+      return pending && !o.acceptedAt;
+    case 'decline_request':
+      return pending;
+    case 'propose_price':
+      return (
+        pending &&
+        o.kind === 'CUSTOM' &&
+        Boolean(o.acceptedAt) &&
+        o.priceStatus === 'WAITING_FOR_ASSOCIATION'
+      );
+    case 'assign_artisanes':
+      return o.status === 'WORKING' && !o.assignedAt;
+    case 'almost_ready':
+      return o.status === 'WORKING' && Boolean(o.assignedAt) && !o.almostReadyAt;
+    case 'send_to_nasj':
+      return o.status === 'WORKING' && Boolean(o.assignedAt) && !o.associationDelivery;
+    case 'record_artisane_pay':
+      return (o.women ?? []).some((w) => !w.paidRecorded);
+  }
+}
+
+/** Builds the card for one order step, or says why there is none. */
+function orderStep(
+  o: MarketOrderView,
+  input: z.infer<typeof toolInputs.propose_order_step>,
+  personas: readonly string[],
+): ToolOutcome {
+  // The association's view of an order carries acceptedAt; the company's never does.
+  const association = 'acceptedAt' in o && personas.includes('ASSOCIATION_COORDINATOR');
+  const { step } = input;
+  if (!stepApplies(o, step, association))
+    return {
+      ok: true,
+      data: { proposed: false, reason: 'NOT_POSSIBLE_NOW', code: o.code, status: o.status },
+    };
+  const missing = (reason: string) => ({
+    ok: true as const,
+    data: { proposed: false, reason },
+  });
+  if (step === 'decline_request' && !input.reason) return missing('REASON_NEEDED');
+  if (step === 'rate' && !input.stars) return missing('STARS_NEEDED');
+  if (step === 'propose_price') {
+    if (!input.totalTnd || !input.artisanPayTnd) return missing('AMOUNTS_NEEDED');
+    if (millimes(input.artisanPayTnd) > millimes(input.totalTnd)) return missing('PAY_ABOVE_PRICE');
+  }
+  const fields = {
+    ...(step === 'decline_request' ? { reason: input.reason } : {}),
+    ...(['accept_price', 'refuse_price', 'confirm_delivery', 'propose_price'].includes(step) &&
+    input.note
+      ? { note: input.note }
+      : {}),
+    ...(step === 'propose_price'
+      ? { totalTnd: input.totalTnd, artisanPayTnd: input.artisanPayTnd }
+      : {}),
+    ...(step === 'rate' ? { stars: input.stars, comment: input.comment ?? '' } : {}),
+  };
+  return {
+    ok: true,
+    data: {
+      proposed: true,
+      waitingForUser: true,
+      code: o.code,
+      step,
+      opensOrderPage: assistantPageSteps.includes(step),
+    },
+    action: {
+      kind: 'order_step',
+      step,
+      orderId: o.id,
+      code: o.code,
+      title: cut(o.title, 120) ?? o.code,
+      ...fields,
+    },
+  };
+}
 
 async function findOrder(market: Market, actor: Actor, order: string) {
   const code = /^nsj-\d+$/i.test(order) ? order.toUpperCase() : null;
@@ -281,6 +484,7 @@ export async function runTool(
   actor: Actor,
   name: AssistantToolName,
   rawInput: unknown,
+  personas: readonly string[] = [],
 ): Promise<ToolOutcome> {
   const parsed = toolInputs[name].safeParse(rawInput ?? {});
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
@@ -319,13 +523,20 @@ export async function runTool(
             (status === 'delivered' && o.status === 'DELIVERED') ||
             (status === 'cancelled' && o.status === 'CANCELLED'),
         );
-        return { ok: true, data: { count: rows.length, orders: rows.slice(0, 10).map(orderLine) } };
+        return {
+          ok: true,
+          data: {
+            count: rows.length,
+            waitingForYou: rows.filter((o) => orderLine(o, personas).waitingForYou).length,
+            orders: rows.slice(0, 10).map((o) => orderLine(o, personas)),
+          },
+        };
       }
       case 'get_order': {
         const { order } = parsed.data as z.infer<typeof toolInputs.get_order>;
         const found = await findOrder(market, actor, order);
         if (!found) return { ok: false, code: 'NOT_FOUND' };
-        return { ok: true, data: orderDetail(found) };
+        return { ok: true, data: orderDetail(found, personas) };
       }
       case 'get_my_work': {
         const c = await market.counts(actor);
@@ -453,13 +664,16 @@ export async function runTool(
         const input = parsed.data as z.infer<typeof toolInputs.propose_cart_quantity>;
         const found = (await market.listProducts(actor, {})).find((p) => p.id === input.product);
         if (!found) return { ok: false, code: 'NOT_FOUND' };
-        if (input.quantity < found.minQuantity)
+        // 0 removes the line; any other quantity must reach the product's minimum.
+        if (input.quantity > 0 && input.quantity < found.minQuantity)
           return {
             ok: true,
             data: { proposed: false, reason: 'BELOW_MINIMUM', minQuantity: found.minQuantity },
           };
         const cart = await market.cart(actor);
         const inCart = cart.lines.find((l) => l.product.id === found.id)?.quantity ?? 0;
+        if (input.quantity === 0 && inCart === 0)
+          return { ok: true, data: { proposed: false, reason: 'NOT_IN_CART' } };
         return {
           ok: true,
           data: {
@@ -505,6 +719,52 @@ export async function runTool(
           ok: true,
           data: { proposed: true, waitingForBuyer: true, title: input.title },
           action: { kind: 'custom_request', ...input },
+        };
+      }
+      case 'propose_checkout': {
+        const input = parsed.data as z.infer<typeof toolInputs.propose_checkout>;
+        const cart = await market.cart(actor);
+        if (!cart.lines.length)
+          return { ok: true, data: { proposed: false, reason: 'CART_EMPTY' } };
+        if (!cart.billing)
+          return { ok: true, data: { proposed: false, reason: 'BILLING_REQUIRED' } };
+        return {
+          ok: true,
+          data: {
+            proposed: true,
+            waitingForBuyer: true,
+            lineCount: cart.lines.length,
+            totalTnd: cart.totals.total,
+          },
+          action: {
+            kind: 'checkout',
+            lines: cart.lines.slice(0, 10).map((l) => ({
+              product: cut(l.product.name, 120) ?? l.product.name.slice(0, 120),
+              quantity: l.quantity,
+            })),
+            lineCount: cart.lines.length,
+            totalTnd: cart.totals.total,
+            ...(input.neededBy ? { neededBy: input.neededBy } : {}),
+            ...(input.note ? { note: input.note } : {}),
+          },
+        };
+      }
+      case 'propose_order_step': {
+        const input = parsed.data as z.infer<typeof toolInputs.propose_order_step>;
+        const found = await findOrder(market, actor, input.order);
+        if (!found) return { ok: false, code: 'NOT_FOUND' };
+        return orderStep(found, input, personas);
+      }
+      case 'propose_open_page': {
+        const { page } = parsed.data as z.infer<typeof toolInputs.propose_open_page>;
+        const association = personas.includes('ASSOCIATION_COORDINATOR');
+        const buyer = personas.includes('BUYER_REPRESENTATIVE');
+        if (page === 'billing_details' ? !buyer : !association)
+          return { ok: false, code: 'FORBIDDEN' };
+        return {
+          ok: true,
+          data: { proposed: true, waitingForUser: true, page },
+          action: { kind: 'open_page', page },
         };
       }
       case 'list_my_notifications': {

@@ -104,11 +104,13 @@ export async function startRecording() {
 export async function transcribeVoice(
   wav: ArrayBuffer,
   language: 'en' | 'fr' | 'ar',
+  // Only when the user chose the language: speech recognition then stops guessing it.
+  force = false,
 ): Promise<{ text: string } | { problem: VoiceProblem }> {
   try {
     const { text } = await apiFetch<AssistantTranscriptView>('/api/v1/assistant/transcribe', {
       method: 'POST',
-      body: { language, audio: toBase64(wav) },
+      body: { language, ...(force ? { force: true } : {}), audio: toBase64(wav) },
       timeoutMs: 30000,
     });
     return text.trim() ? { text: text.trim() } : { problem: 'NOT_HEARD' };

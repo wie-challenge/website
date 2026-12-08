@@ -21,6 +21,10 @@ export class AssistantController {
     @Inject(AssistantUploadService) private readonly uploads: AssistantUploadService,
     @Inject(AssistantVoiceService) private readonly voice: AssistantVoiceService,
   ) {}
+  @Get('status')
+  status() {
+    return this.assistant.status();
+  }
   @Post('chat')
   chat(
     @CurrentUser() actor: Actor,

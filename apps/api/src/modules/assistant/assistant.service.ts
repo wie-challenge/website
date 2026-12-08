@@ -7,7 +7,7 @@ import { fail } from '../../common/errors.js';
 import type { Actor } from '../../common/identity.js';
 import { logger } from '../../common/logging.js';
 import { AccessService } from '../foundation/access.service.js';
-import { openAssistantTransport } from './assistant.transport.js';
+import { assistantOnline, openAssistantTransport } from './assistant.transport.js';
 import { toolsFor } from './assistant-tools.js';
 import { AssistantUploadService } from './assistant-upload.service.js';
 import { mintToolToken } from './tool-token.js';
@@ -15,6 +15,8 @@ import { mintToolToken } from './tool-token.js';
 @Injectable()
 export class AssistantService {
   private readonly active = new Set<string>();
+  // The widget asks whether Nasouj is connected; one broker check serves everyone for 15 s.
+  private online: { value: Promise<boolean>; at: number } | null = null;
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(AccessService) private readonly access: AccessService,
@@ -25,6 +27,15 @@ export class AssistantService {
     @Inject(AssistantUploadService)
     private readonly uploads?: AssistantUploadService,
   ) {}
+
+  /** Whether live answers are on and a worker is listening. Shown as "Connected" or "Offline". */
+  async status(): Promise<{ online: boolean }> {
+    const broker = this.config.ASSISTANT_AMQP_URL;
+    if (!this.config.ASSISTANT_LIVE_ENABLED || !broker) return { online: false };
+    if (!this.online || Date.now() - this.online.at > 15_000)
+      this.online = { value: assistantOnline(broker), at: Date.now() };
+    return { online: await this.online.value };
+  }
 
   private async attachments(actor: Actor, chat: AssistantChat) {
     const ids = chat.attachments?.map((a) => a.id) ?? [];

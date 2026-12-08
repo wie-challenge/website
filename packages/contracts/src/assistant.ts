@@ -95,8 +95,9 @@ export const assistantRequestSchema = z
 // Tool names the worker may report in a status event. Must equal the MCP tool names.
 // draw_gift_idea (buyers only) is run by the worker, which holds the image model key; the
 // website lists it, signs it into the token and stores the result (POST /internal/gift-ideas).
-// propose_* (agent mode, buyers only, ASSISTANT_AGENT_ENABLED) never change anything: they
-// check the request and return an action the widget shows as a card for the user to confirm.
+// propose_* (agent mode, companies and associations, ASSISTANT_AGENT_ENABLED) never change
+// anything: they check the request and return an action the widget shows as a card for the
+// user to confirm.
 // get_my_work and the list_* work views serve associations and NASJ staff: small summaries,
 // no personal data. get_my_artisane_work is the only tool of a woman artisan: her own orders
 // and her own pay.
@@ -110,6 +111,9 @@ export const assistantToolNames = [
   'propose_cart_quantity',
   'propose_cancel_order',
   'propose_custom_request',
+  'propose_checkout',
+  'propose_order_step',
+  'propose_open_page',
   'get_my_work',
   'list_my_products',
   'get_artisanes_summary',
@@ -124,14 +128,39 @@ export type AssistantToolName = (typeof assistantToolNames)[number];
 // click calls the normal REST endpoint, with their own session and CSRF token, so every
 // permission and state check of that endpoint still applies. The AI never writes.
 const recordId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const orderCode = z.string().min(1).max(32);
+const orderTitle = z.string().min(1).max(120);
+const amount = z.string().regex(/^(0|[1-9]\d{0,8})(\.\d{1,3})?$/);
+/** Order steps Nasouj can prepare. Page steps open the order page (they need names or files). */
+export const assistantOrderSteps = [
+  'accept_price',
+  'refuse_price',
+  'confirm_delivery',
+  'rate',
+  'accept_request',
+  'decline_request',
+  'propose_price',
+  'almost_ready',
+  'assign_artisanes',
+  'send_to_nasj',
+  'record_artisane_pay',
+] as const;
+export type AssistantOrderStep = (typeof assistantOrderSteps)[number];
+export const assistantPageSteps: readonly AssistantOrderStep[] = [
+  'assign_artisanes',
+  'send_to_nasj',
+  'record_artisane_pay',
+];
+export const assistantPages = ['add_product', 'add_artisane', 'billing_details'] as const;
 export const assistantActionSchema = z.discriminatedUnion('kind', [
-  // PUT /api/v1/market/cart/:productId {quantity}: the cart line becomes this quantity.
+  // PUT /api/v1/market/cart/:productId {quantity}: the cart line becomes this quantity
+  // (0 removes it).
   z
     .object({
       kind: z.literal('set_cart_quantity'),
       productId: recordId,
       product: z.string().min(1).max(120),
-      quantity: z.number().int().min(1).max(100000),
+      quantity: z.number().int().min(0).max(100000),
       inCart: z.number().int().min(0).max(100000),
       pricePerPieceTnd: z.string().max(32),
     })
@@ -141,12 +170,13 @@ export const assistantActionSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('cancel_order'),
       orderId: recordId,
-      code: z.string().min(1).max(32),
-      title: z.string().min(1).max(120),
+      code: orderCode,
+      title: orderTitle,
       reason: z.string().trim().min(3).max(1000),
     })
     .strict(),
-  // Opens /custom-request filled in; the buyer still adds the photo and sends the form.
+  // With ideaId, Confirm sends the request with the drawn picture; without, it opens the
+  // filled-in form and the buyer adds the photo.
   z
     .object({
       kind: z.literal('custom_request'),
@@ -156,6 +186,43 @@ export const assistantActionSchema = z.discriminatedUnion('kind', [
       ideaId: uploadId.optional(),
     })
     .strict(),
+  // POST /api/v1/market/cart/checkout {note, neededBy}: sends the whole cart. The card shows
+  // every line and the total; the server reads the cart again when the buyer confirms.
+  z
+    .object({
+      kind: z.literal('checkout'),
+      lines: z
+        .array(
+          z
+            .object({ product: z.string().min(1).max(120), quantity: z.number().int().min(1) })
+            .strict(),
+        )
+        .min(1)
+        .max(10),
+      lineCount: z.number().int().min(1).max(1000),
+      totalTnd: z.string().max(32),
+      neededBy: z.string().date().optional(),
+      note: z.string().trim().max(1000).optional(),
+    })
+    .strict(),
+  // One step on one order, sent to that step's own endpoint (see nasouj-action-card.tsx).
+  z
+    .object({
+      kind: z.literal('order_step'),
+      step: z.enum(assistantOrderSteps),
+      orderId: recordId,
+      code: orderCode,
+      title: orderTitle,
+      reason: z.string().trim().min(3).max(1000).optional(),
+      note: z.string().trim().max(1000).optional(),
+      totalTnd: amount.optional(),
+      artisanPayTnd: amount.optional(),
+      stars: z.number().int().min(1).max(5).optional(),
+      comment: z.string().trim().max(1000).optional(),
+    })
+    .strict(),
+  // A link to a form that needs files or personal details the AI must not handle.
+  z.object({ kind: z.literal('open_page'), page: z.enum(assistantPages) }).strict(),
 ]);
 export type AssistantAction = z.infer<typeof assistantActionSchema>;
 export const ASSISTANT_MAX_ACTIONS_PER_ANSWER = 3;
@@ -212,8 +279,14 @@ const base64Of = (bytes: number) =>
     .min(64)
     .max(4 * Math.ceil(bytes / 3))
     .regex(/^[A-Za-z0-9+/]+={0,2}$/);
+// `language` is a hint; `force` (the user chose English or French in Nasouj's settings) makes
+// speech recognition use it instead of detecting the language.
 export const assistantTranscribeSchema = z
-  .object({ language: z.enum(['en', 'fr', 'ar']), audio: base64Of(ASSISTANT_MAX_VOICE_BYTES) })
+  .object({
+    language: z.enum(['en', 'fr', 'ar']),
+    force: z.boolean().optional(),
+    audio: base64Of(ASSISTANT_MAX_VOICE_BYTES),
+  })
   .strict();
 export type AssistantTranscribeInput = z.infer<typeof assistantTranscribeSchema>;
 export type AssistantTranscriptView = { text: string };
@@ -224,6 +297,7 @@ export const assistantTranscribeRequestSchema = z
     requestId: z.uuid(),
     deadline: z.number().int().positive(),
     language: z.enum(['en', 'fr', 'ar']),
+    force: z.boolean().optional(),
     audio: base64Of(ASSISTANT_MAX_VOICE_BYTES),
   })
   .strict();

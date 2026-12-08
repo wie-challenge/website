@@ -1,5 +1,4 @@
-// Scripted answers for the front-end preview. Replace with the streaming hook once the NestJS
-// assistant module exists (see ai-backend/docs/nasouj-assistant-plan.md).
+// Scripted answers, used when live Nasouj is offline, and the suggested questions.
 
 export type NasoujRole =
   | 'welcome'
@@ -12,27 +11,37 @@ export type NasoujRole =
 export type NasoujLocale = 'en' | 'fr' | 'ar';
 
 type Localized = Record<NasoujLocale, string>;
-export type NasoujTopic = { question: Localized; answer: Localized; keywords: string[] };
+export type NasoujTopic = {
+  question: Localized;
+  answer: Localized;
+  keywords: string[];
+};
 
 export const nasoujCopy = {
   greeting: {
     en: 'Hello, I am Nasouj! How can I help you today?',
     fr: 'Bonjour, je suis Nasouj ! Comment puis-je vous aider ?',
-    ar: 'مرحبا، أنا نسوج! كيف يمكنني مساعدتك اليوم؟',
+    ar: 'عسلامة، أنا نسوج! كيفاش نجم نعاونك اليوم؟',
   },
   placeholder: {
     en: 'Ask Nasouj a question',
     fr: 'Posez votre question à Nasouj',
-    ar: 'اطرح سؤالك على نسوج',
+    ar: 'اسأل نسوج',
   },
-  send: { en: 'Send', fr: 'Envoyer', ar: 'إرسال' },
+  send: { en: 'Send', fr: 'Envoyer', ar: 'ابعث' },
   fallback: {
     en: 'I am in preview, so I can only answer the suggested questions for now.',
     fr: 'Je suis en aperçu : pour l’instant, je réponds seulement aux questions suggérées.',
     ar: 'أنا في مرحلة المعاينة، لذلك أجيب الآن عن الأسئلة المقترحة فقط.',
   },
-  preview: { en: 'Preview', fr: 'Aperçu', ar: 'معاينة' },
-  close: { en: 'Close Nasouj', fr: 'Fermer Nasouj', ar: 'إغلاق نسوج' },
+  connected: { en: 'Connected', fr: 'Connecté', ar: 'متّصل' },
+  offline: {
+    en: 'Offline: built-in guide only',
+    fr: 'Hors ligne : guide intégré seulement',
+    ar: 'موش متّصل: الدليل اللي فيه برك',
+  },
+  open: { en: 'Open Nasouj assistant', fr: 'Ouvrir l’assistant Nasouj', ar: 'حلّ نسوج' },
+  close: { en: 'Close Nasouj', fr: 'Fermer Nasouj', ar: 'سكّر نسوج' },
 } satisfies Record<string, Localized>;
 
 export const nasoujTopics: Record<NasoujRole, NasoujTopic[]> = {
@@ -117,7 +126,7 @@ export const nasoujTopics: Record<NasoujRole, NasoujTopic[]> = {
       answer: {
         en: 'Open My work: each order you work on is there, with its step, the quantity and the date.',
         fr: 'Ouvrez Mon travail : chaque commande sur laquelle vous travaillez y est, avec son étape, la quantité et la date.',
-        ar: 'افتحي "My work": تلقاي فيها كل كوموند تخدمي فيها، المرحلة متاعها، الكمية والتاريخ.',
+        ar: 'حلّي "عملي": تلقاي فيها كل كوموند تخدمي فيها، المرحلة متاعها، الكمية والتاريخ.',
       },
     },
     {
@@ -130,7 +139,7 @@ export const nasoujTopics: Record<NasoujRole, NasoujTopic[]> = {
       answer: {
         en: 'My work shows your pay for each order and whether your association recorded it as paid.',
         fr: 'Mon travail montre votre paie pour chaque commande et si votre association l’a enregistrée comme payée.',
-        ar: '"My work" توريك الفلوس متاعك في كل كوموند، وإذا الجمعية سجلت اللي خلصتك ولا لا.',
+        ar: '"عملي" توريك الفلوس متاعك في كل كوموند، وإذا الجمعية سجّلت اللي خلصتك ولا لا.',
       },
     },
   ],
@@ -247,6 +256,136 @@ export const nasoujTopics: Record<NasoujRole, NasoujTopic[]> = {
     },
   ],
 };
+
+// More questions for the suggestions, which only live Nasouj answers (they read the user's own
+// data). The widget shows a few at random from these and the topics above, until the first
+// message. Arabic is Tunisian Derja.
+export const nasoujStarters: Record<NasoujRole, Localized[]> = {
+  welcome: [
+    {
+      en: 'What does NASJ do?',
+      fr: 'Que fait NASJ ?',
+      ar: 'شنوّة تعمل NASJ؟',
+    },
+    {
+      en: 'How long does approval take?',
+      fr: 'Combien de temps prend la validation ?',
+      ar: 'قدّاش تاخو الموافقة؟',
+    },
+  ],
+  buyer: [
+    {
+      en: 'Where are my orders?',
+      fr: 'Où en sont mes commandes ?',
+      ar: 'وين وصلت الطلبيات متاعي؟',
+    },
+    {
+      en: 'What is in my cart?',
+      fr: 'Qu’y a-t-il dans mon panier ?',
+      ar: 'شنوّة فما في السلة؟',
+    },
+    {
+      en: 'Show me a gift idea for a team event',
+      fr: 'Montre-moi une idée de cadeau pour un événement d’équipe',
+      ar: 'ورّيني فكرة هدية لحفلة الفريق',
+    },
+    {
+      en: 'Does any price wait for my answer?',
+      fr: 'Un prix attend-il ma réponse ?',
+      ar: 'فما سوم لازمني نجاوب عليه؟',
+    },
+    {
+      en: 'Find handmade baskets for 50 guests',
+      fr: 'Trouve des paniers faits main pour 50 invités',
+      ar: 'لوّجلي قفف مصنوعة باليد لـ 50 ضيف',
+    },
+    {
+      en: 'Send my cart as an order',
+      fr: 'Envoie mon panier en commande',
+      ar: 'ابعث السلة كطلبية',
+    },
+  ],
+  artisane: [
+    {
+      en: 'How much do I still have to be paid?',
+      fr: 'Combien on me doit encore ?',
+      ar: 'قدّاش باقيلي ما خلصتش؟',
+    },
+    {
+      en: 'When is my next order due?',
+      fr: 'Quand dois-je finir ma prochaine commande ?',
+      ar: 'وقتاش لازم نكمّل الكوموند الجاية؟',
+    },
+  ],
+  association: [
+    {
+      en: 'What is waiting for me?',
+      fr: 'Qu’est-ce qui m’attend ?',
+      ar: 'شنوّة الخدمة اللي تستنى فيّا؟',
+    },
+    {
+      en: 'Are there new requests to accept?',
+      fr: 'Y a-t-il de nouvelles demandes à accepter ?',
+      ar: 'فما طلبات جديدة لازم نقبلها؟',
+    },
+    {
+      en: 'How much do we owe our artisanes?',
+      fr: 'Combien devons-nous à nos artisanes ?',
+      ar: 'قدّاش لازم نخلّصو الحرفيات؟',
+    },
+    {
+      en: 'Which of my products were refused?',
+      fr: 'Lesquels de mes produits ont été refusés ?',
+      ar: 'أما منتوجات متاعي ترفضت؟',
+    },
+  ],
+  operator: [
+    {
+      en: 'Who is waiting for approval?',
+      fr: 'Qui attend une validation ?',
+      ar: 'شكون يستنى في الموافقة؟',
+    },
+    {
+      en: 'What do I have to do today?',
+      fr: 'Que dois-je faire aujourd’hui ?',
+      ar: 'شنوّة عندي نعمل اليوم؟',
+    },
+  ],
+  coordinator: [
+    {
+      en: 'Which requests are waiting for me?',
+      fr: 'Quelles demandes m’attendent ?',
+      ar: 'أما طلبات تستنى فيّا؟',
+    },
+    {
+      en: 'Which orders are on their way?',
+      fr: 'Quelles commandes sont en route ?',
+      ar: 'أما طلبيات في الثنية؟',
+    },
+  ],
+  finance: [
+    {
+      en: 'Which payments do I have to check?',
+      fr: 'Quels paiements dois-je vérifier ?',
+      ar: 'أما خلاصات لازم نثبّت فيها؟',
+    },
+    {
+      en: 'Which products wait for a price check?',
+      fr: 'Quels produits attendent une vérification de prix ?',
+      ar: 'أما منتوجات تستنى مراجعة السوم؟',
+    },
+  ],
+};
+
+/** A few different suggestions each time: shuffled from the topics and the starters. */
+export function nasoujSuggestions(role: NasoujRole, count = 3): Localized[] {
+  const pool = [...nasoujTopics[role].map((topic) => topic.question), ...nasoujStarters[role]];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j] as Localized, pool[i] as Localized];
+  }
+  return pool.slice(0, count);
+}
 
 export function nasoujReply(role: NasoujRole, locale: NasoujLocale, message: string) {
   const text = message.trim().toLowerCase();

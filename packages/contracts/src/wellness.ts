@@ -143,7 +143,10 @@ export function validateWellnessEvent(ev: WellnessEvent): void {
   if (!ISO_TZ_RE.test(ev.occurredAt) || Number.isNaN(Date.parse(ev.occurredAt))) {
     throw new Error(`occurredAt must be timezone-aware ISO-8601: ${ev.occurredAt}`);
   }
-  if (ev.receivedAt != null && (!ISO_TZ_RE.test(ev.receivedAt) || Number.isNaN(Date.parse(ev.receivedAt)))) {
+  if (
+    ev.receivedAt != null &&
+    (!ISO_TZ_RE.test(ev.receivedAt) || Number.isNaN(Date.parse(ev.receivedAt)))
+  ) {
     throw new Error(`receivedAt must be timezone-aware ISO-8601: ${ev.receivedAt}`);
   }
   if (!Number.isInteger(ev.deviceSeq) || ev.deviceSeq < 0) {
@@ -355,7 +358,9 @@ export function aggregateDailyWellnessSummary(params: {
     totalExp > 0 ? Math.round((totalCov / totalExp) * 1_000_000) / 1_000_000 : null;
 
   const syncStates = new Set(
-    dayEvents.map((e) => e.syncStatus).filter((s): s is Exclude<WellnessSyncStatus, 'unknown'> => s != null),
+    dayEvents
+      .map((e) => e.syncStatus)
+      .filter((s): s is Exclude<WellnessSyncStatus, 'unknown'> => s != null),
   );
   let syncStatus: WellnessSyncStatus = 'unknown';
   if (syncStates.size === 1 && syncStates.has('offline')) syncStatus = 'offline';

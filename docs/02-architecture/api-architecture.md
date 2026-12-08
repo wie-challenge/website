@@ -229,6 +229,10 @@ streams bounded NDJSON `status` (`stage: tool|reading`), `image`, `action` (agen
 through a private RabbitMQ worker. Missing configuration returns 503. An attachment that is not
 the caller's own unexpired upload returns 400 before the stream starts.
 
+`GET /api/v1/assistant/status` (signed-in users) returns `{online}`: live answers are configured
+and a worker is listening on `nasouj.chat.v1`. One broker check serves all users for 15 seconds.
+The widget shows "Connected" or "Offline" from it; it never blocks a chat request.
+
 `POST /api/v1/assistant/uploads` (same protections, 6 MB JSON body) takes
 `{filename, mime: image/png|image/jpeg|image/webp|application/pdf, base64}` up to 4 MB. The first
 bytes must match the declared type. Files belong to the user, are deleted after 24 hours and

@@ -1,4 +1,6 @@
 'use client';
+import { useT } from '@/i18n/client';
+import { msg } from '@/i18n/config';
 import { useState } from 'react';
 import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
@@ -19,6 +21,7 @@ const mfaRequest = <T,>(
 ) => apiFetch<T>(`/api/auth/two-factor/${action}`, { method: 'POST', body, timeoutMs: 35000 });
 
 function AuthenticatorQr({ uri }: { uri: string }) {
+  const t = useT();
   const { size, cells } = traceModules(uri);
   const blocks = cells
     .map((dark, i) => (dark ? `M${i % size} ${Math.floor(i / size)}h1v1h-1z` : ''))
@@ -26,7 +29,7 @@ function AuthenticatorQr({ uri }: { uri: string }) {
   return (
     <svg
       role="img"
-      aria-label="Authenticator setup QR code"
+      aria-label={t('Authenticator setup QR code')}
       width={208}
       height={208}
       viewBox={`-4 -4 ${size + 8} ${size + 8}`}
@@ -48,6 +51,7 @@ export function MfaSettings({
   returnTo?: '/settings/profile' | '/welcome';
   onVerified?: () => void;
 }) {
+  const t = useT();
   const resource = useResource<Security>(securityPath);
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
@@ -60,7 +64,7 @@ export function MfaSettings({
       if (!setup?.totpURI || !Array.isArray(setup.backupCodes))
         throw new ApiError(503, {
           code: 'MFA_SETUP_INCOMPLETE',
-          message: 'Setup details were incomplete.',
+          message: msg('Setup details were incomplete.'),
         });
       setEnrollment(setup);
     } catch (error) {
@@ -98,29 +102,30 @@ export function MfaSettings({
   return (
     <SectionShell
       embedded={embedded}
-      title="Account security."
-      description="Protect your account with an authenticator app and recovery codes."
+      title={t('Account security.')}
+      description={t('Protect your account with an authenticator app and recovery codes.')}
     >
       <ResourceState {...resource} retry={resource.reload} />
       {resource.data && (
         <section className="panel">
-          <h2>Two-factor authentication</h2>
+          <h2>{t('Two-factor authentication')}</h2>
           <p>
             {resource.data.twoFactorEnabled
-              ? 'Two-factor authentication is enabled.'
-              : 'Two-factor authentication is not enabled.'}
+              ? t('Two-factor authentication is enabled.')
+              : t('Two-factor authentication is not enabled.')}
           </p>
           {resource.data.privilegedMfaRequired && !onVerified && (
             <p className="notice">
-              Two-factor authentication is required for privileged actions. Complete enrollment
-              before managing organization access or administration.
+              {t(
+                'Two-factor authentication is required for privileged actions. Complete enrollment before managing organization access or administration.',
+              )}
             </p>
           )}
           {!resource.data.twoFactorEnabled && !enrollment && (
-            <ActionForm label="Set up authenticator" action={startEnrollment}>
+            <ActionForm label={t('Set up authenticator')} action={startEnrollment}>
               <Input
                 name="password"
-                label="Password for authenticator setup"
+                label={t('Password for authenticator setup')}
                 type="password"
                 autoComplete="current-password"
                 required
@@ -129,44 +134,50 @@ export function MfaSettings({
           )}
           {enrollment && (
             <>
-              <h3>Add to your authenticator</h3>
+              <h3>{t('Add to your authenticator')}</h3>
               <p>
-                Scan this code with your authenticator app, or import the setup URI. Keep both
-                private.
+                {t(
+                  'Scan this code with your authenticator app, or import the setup URI. Keep both private.',
+                )}
               </p>
               <AuthenticatorQr uri={enrollment.totpURI} />
               <label className="field">
-                <span className="label">Authenticator setup URI</span>
+                <span className="label">{t('Authenticator setup URI')}</span>
                 <input readOnly value={enrollment.totpURI} autoComplete="off" />
               </label>
-              <h3>Save your recovery codes</h3>
+              <h3>{t('Save your recovery codes')}</h3>
               <p>
-                Store these codes somewhere private. Each code can be used once if you lose access
-                to the authenticator.
+                {t(
+                  'Store these codes somewhere private. Each code can be used once if you lose access to the authenticator.',
+                )}
               </p>
               <pre className="recovery-codes">{enrollment.backupCodes.join('\n')}</pre>
-              <ActionForm label="Confirm authenticator code" action={verifyCode}>
-                <Input name="code" label="Six-digit authenticator code" required />
+              <ActionForm label={t('Confirm authenticator code')} action={verifyCode}>
+                <Input name="code" label={t('Six-digit authenticator code')} required />
               </ActionForm>
             </>
           )}
           {resource.data.twoFactorEnabled && !resource.data.sessionVerified && (
-            <ActionForm label="Verify this session" action={verifyCode}>
-              <Input name="code" label="Authenticator code for this session" required />
+            <ActionForm label={t('Verify this session')} action={verifyCode}>
+              <Input name="code" label={t('Authenticator code for this session')} required />
             </ActionForm>
           )}
           {!onVerified &&
             resource.data.twoFactorEnabled &&
             resource.data.hasPrivilegedAccess &&
             resource.data.privilegedMfaRequired && (
-              <p>Your privileged access requires two-factor authentication to remain enabled.</p>
+              <p>
+                {t('Your privileged access requires two-factor authentication to remain enabled.')}
+              </p>
             )}
           {!onVerified &&
             resource.data.twoFactorEnabled &&
             !(resource.data.hasPrivilegedAccess && resource.data.privilegedMfaRequired) && (
               <ActionForm
-                label="Disable two-factor authentication"
-                confirm="Disable two-factor authentication? Privileged operations will require re-enrollment."
+                label={t('Disable two-factor authentication')}
+                confirm={t(
+                  'Disable two-factor authentication? Privileged operations will require re-enrollment.',
+                )}
                 onSuccess={resource.reload}
                 action={(data) =>
                   mfaRequest('disable', { password: String(data.get('password') ?? '') })
@@ -174,7 +185,7 @@ export function MfaSettings({
               >
                 <Input
                   name="password"
-                  label="Password to disable two-factor authentication"
+                  label={t('Password to disable two-factor authentication')}
                   type="password"
                   required
                 />
@@ -182,13 +193,15 @@ export function MfaSettings({
             )}
           {onVerified && resource.data.twoFactorEnabled && resource.data.sessionVerified && (
             <Button type="button" onClick={onVerified}>
-              Continue application
+              {t('Continue application')}
             </Button>
           )}
           {needsSignIn && (
             <p>
-              <Link href={`/auth/login?next=${encodeURIComponent(returnTo)}`}>Sign in again</Link>{' '}
-              to continue setting up two-factor authentication.
+              <Link href={`/auth/login?next=${encodeURIComponent(returnTo)}`}>
+                {t('Sign in again')}
+              </Link>{' '}
+              {t('to continue setting up two-factor authentication.')}
             </p>
           )}
         </section>

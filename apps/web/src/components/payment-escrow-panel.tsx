@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { useI18n } from '@/i18n/client';
 import { apiFetch } from '@/lib/api';
 import { type OfferLanguage, offerDirection, offerLanguage } from '@/lib/offer-language';
 import {
@@ -172,21 +173,17 @@ export function OrderEscrowPanel({
   orderId: string;
   isFinance: boolean;
 }) {
+  // Follows the language chosen for the whole site.
+  const { t, locale } = useI18n();
   const obligations = useResource<ObligationView[]>(
     `${payRoot}/orders/${channel}/${orderId}/obligations`,
   );
   const [redirectReturnPath] = useState(channel === 'B2C' ? `/orders/${orderId}` : '/procurement');
-  const [language, setLanguage] = useState<OfferLanguage>('en');
-  const copy = paymentCopy[language];
+  const copy = paymentCopy[locale];
+  const yes = (value: boolean) => (value ? t('Yes') : t('No'));
 
   return (
-    <section
-      className="panel"
-      aria-label="Escrow and payment"
-      lang={language}
-      dir={offerDirection(language)}
-    >
-      <PaymentLocaleSelect language={language} onChange={setLanguage} />
+    <section className="panel" aria-label={t('Escrow and payment')}>
       <h3>{copy.escrowHeading}</h3>
       <p>
         <strong>{copy.escrowNotice.split(':')[0]}:</strong>
@@ -196,26 +193,32 @@ export function OrderEscrowPanel({
       {obligations.data?.map((ob) => (
         <article key={ob.id} className="section-gap">
           <p>
-            Obligation {ob.id} · {ob.amountTnd} {ob.currency} (Buyer funding {ob.buyerFundingTnd}{' '}
-            TND, fee bearer: {humanize(ob.feeBearer)}) · <strong>{humanize(ob.status)}</strong> ·
-            Reconciliation: {humanize(ob.reconciliationStatus)}
+            {t('Obligation {id}', { id: ob.id })} · {ob.amountTnd} {ob.currency} (
+            {t('Buyer funding {amount} TND, fee bearer: {bearer}', {
+              amount: ob.buyerFundingTnd,
+              bearer: t(humanize(ob.feeBearer)),
+            })}
+            ) · <strong>{t(humanize(ob.status))}</strong> ·{' '}
+            {t('Reconciliation: {status}', { status: t(humanize(ob.reconciliationStatus)) })}
           </p>
           {ob.escrow && (
             <>
               <p>
-                Provider: {ob.escrow.provider} ({ob.escrow.environment} ·{' '}
-                {humanize(ob.escrow.provenance)}) · Mode: {ob.escrow.mode} · Provider status:{' '}
-                {ob.escrow.providerStatus} · Review window: {ob.escrow.reviewHours}h
+                {t('Provider: {provider}', { provider: ob.escrow.provider })} (
+                {ob.escrow.environment} · {t(humanize(ob.escrow.provenance))}) ·{' '}
+                {t('Mode: {mode}', { mode: ob.escrow.mode })} ·{' '}
+                {t('Provider status: {status}', { status: ob.escrow.providerStatus })} ·{' '}
+                {t('Review window: {hours} h', { hours: ob.escrow.reviewHours })}
               </p>
               {ob.escrow.mode === 'standard' && (
                 <p>
-                  B2B Contract signatures — Seller signed: {ob.escrow.sellerSigned ? 'Yes' : 'No'} ·
-                  Buyer signed: {ob.escrow.buyerSigned ? 'Yes' : 'No'} · Fully signed:{' '}
-                  {ob.escrow.isFullySigned ? 'Yes' : 'No'}
+                  {t('B2B contract signatures')} — {t('Seller signed:')}{' '}
+                  {yes(ob.escrow.sellerSigned)} · {t('Buyer signed:')} {yes(ob.escrow.buyerSigned)}{' '}
+                  · {t('Fully signed:')} {yes(ob.escrow.isFullySigned)}
                 </p>
               )}
               <ActionForm
-                label="Create hosted checkout session"
+                label={t('Create hosted checkout session')}
                 onSuccess={obligations.reload}
                 action={(form) =>
                   post(`${payRoot}/obligations/${ob.id}/checkout-sessions`, {
@@ -226,7 +229,7 @@ export function OrderEscrowPanel({
               >
                 <Select
                   name="action"
-                  label="Checkout action"
+                  label={t('Checkout action')}
                   options={
                     channel === 'B2B'
                       ? [
@@ -250,18 +253,21 @@ export function OrderEscrowPanel({
               {ob.escrow.sessions?.map((session) => (
                 <div key={session.id}>
                   <p>
-                    Session {session.action} · {humanize(session.status)}
+                    {t('Session {action}', { action: t(humanize(session.action)) })} ·{' '}
+                    {t(humanize(session.status))}
                     {session.checkoutUrl ? (
                       <>
                         {' · '}
                         <a href={session.checkoutUrl} target="_blank" rel="noreferrer">
-                          Open hosted checkout
+                          {t('Open hosted checkout')}
                         </a>
                       </>
                     ) : null}
                   </p>
                   <ActionForm
-                    label={`Verify session ${session.action} with provider`}
+                    label={t('Verify session {action} with provider', {
+                      action: t(humanize(session.action)),
+                    })}
                     onSuccess={obligations.reload}
                     action={() => post(`${payRoot}/checkout-sessions/${session.id}/sync`)}
                   />
@@ -269,7 +275,7 @@ export function OrderEscrowPanel({
               ))}
               {isFinance && ob.status === 'FUNDS_SECURED' && (
                 <ActionForm
-                  label="Declare physical delivery to provider"
+                  label={t('Declare physical delivery to provider')}
                   onSuccess={obligations.reload}
                   action={(form) =>
                     post(`${payRoot}/obligations/${ob.id}/deliver`, {
@@ -277,12 +283,12 @@ export function OrderEscrowPanel({
                     })
                   }
                 >
-                  <Input name="reason" label="Physical delivery evidence reference" required />
+                  <Input name="reason" label={t('Physical delivery evidence reference')} required />
                 </ActionForm>
               )}
               {isFinance && ob.status === 'AWAITING_PAYMENT' && (
                 <ActionForm
-                  label="Cancel pending unfunded escrow"
+                  label={t('Cancel pending unfunded escrow')}
                   onSuccess={obligations.reload}
                   action={(form) =>
                     post(`${payRoot}/obligations/${ob.id}/cancel`, {
@@ -290,7 +296,7 @@ export function OrderEscrowPanel({
                     })
                   }
                 >
-                  <Input name="reason" label="Cancellation reason" required />
+                  <Input name="reason" label={t('Cancellation reason')} required />
                 </ActionForm>
               )}
             </>
@@ -299,7 +305,7 @@ export function OrderEscrowPanel({
       ))}
       {(!obligations.data || obligations.data.length === 0) && (
         <ActionForm
-          label="Create payment obligation and escrow"
+          label={t('Create payment obligation and escrow')}
           onSuccess={obligations.reload}
           action={(form) =>
             post(`${payRoot}/obligations`, {
@@ -311,9 +317,14 @@ export function OrderEscrowPanel({
             })
           }
         >
-          <Input name="buyerEmail" label="Buyer email for DHMAD checkout" type="email" required />
-          <Select name="feeBearer" label="Fee bearer" options={['SELLER', 'BUYER']} />
-          <Input name="reason" label="Initiation note" required />
+          <Input
+            name="buyerEmail"
+            label={t('Buyer email for DHMAD checkout')}
+            type="email"
+            required
+          />
+          <Select name="feeBearer" label={t('Fee bearer')} options={['SELLER', 'BUYER']} />
+          <Input name="reason" label={t('Initiation note')} required />
         </ActionForm>
       )}
     </section>

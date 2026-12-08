@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { AuthForm, type AuthMode } from '@/components/auth-form';
 import { Weave, Wordmark } from '@/components/brand';
+import { getT } from '@/i18n/server';
 import { safeNext } from '@/lib/navigation';
 export default async function AuthPage({
   params,
@@ -15,6 +16,7 @@ export default async function AuthPage({
   if (!['login', 'register', 'forgot-password', 'reset-password', 'verify-email'].includes(mode))
     notFound();
   const query = await searchParams;
+  const t = await getT();
   return (
     <main className="auth-layout" id="main-content">
       <aside className="auth-aside">
@@ -24,21 +26,26 @@ export default async function AuthPage({
             <Image src="/brand/artisan-weaving.jpg" alt="" width={685} height={753} sizes="420px" />
           </div>
           <h2>
-            Every thread
+            {t('Every thread')}
             <br />
-            tells a story.
+            {t('tells a story.')}
           </h2>
           <p>
             {mode === 'register'
-              ? 'Create your account, verify your email, then register a company or association, and accept your team invitation.'
-              : 'Sign in to manage your organization, your team and your assigned work.'}
+              ? t(
+                  'Create your account, verify your email, then register a company or association, and accept your team invitation.',
+                )
+              : t('Sign in to manage your organization, your team and your assigned work.')}
           </p>
         </div>
         <Weave />
       </aside>
       <div className="auth-main">
         <Link className="back-link" href="/">
-          <span aria-hidden="true">←</span> Back to home
+          <span aria-hidden="true" className="flip-rtl">
+            ←
+          </span>{' '}
+          {t('Back to home')}
         </Link>
         <AuthForm mode={mode as AuthMode} next={safeNext(query.next)} />
       </div>

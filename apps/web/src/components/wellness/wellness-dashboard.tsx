@@ -1,4 +1,5 @@
 'use client';
+import { useI18n } from '@/i18n/client';
 
 import type {
   DailyWellnessSummary,
@@ -20,7 +21,8 @@ import {
 const DEFAULT_DEMO_DATE = '2026-11-30';
 
 export function WellnessDashboard() {
-  const [locale, setLocale] = useState<WellnessLocale>('fr');
+  // Follows the language chosen for the whole site (EN · FR · ع in the header).
+  const locale: WellnessLocale = useI18n().locale;
   const [selectedDate, setSelectedDate] = useState<string>(DEFAULT_DEMO_DATE);
   const [daily, setDaily] = useState<DailyWellnessSummary | null>(null);
   const [weekly, setWeekly] = useState<WeeklyWellnessSummary | null>(null);
@@ -118,23 +120,6 @@ export function WellnessDashboard() {
           <p className="text-sm text-black/70">{copy.pageSubtitle}</p>
           <p className="text-xs font-medium text-emerald-800">{copy.privacyNotice}</p>
         </div>
-
-        <fieldset className="flex flex-wrap items-center gap-2 border-0 p-0" aria-label="Language">
-          {(['fr', 'ar', 'en'] as const).map((loc) => (
-            <button
-              key={loc}
-              type="button"
-              onClick={() => setLocale(loc)}
-              className={`rounded-md border px-3 py-1.5 text-xs font-medium transition ${
-                locale === loc
-                  ? 'border-black bg-black text-white'
-                  : 'border-black/20 bg-white text-black hover:bg-black/5'
-              }`}
-            >
-              {getWellnessCopy(loc).langLabel}
-            </button>
-          ))}
-        </fieldset>
       </header>
 
       <div
@@ -199,9 +184,7 @@ export function WellnessDashboard() {
         </div>
       </section>
 
-      {loading ? (
-        <Card className="p-6 text-sm text-black/70">{copy.loadingLabel}</Card>
-      ) : null}
+      {loading ? <Card className="p-6 text-sm text-black/70">{copy.loadingLabel}</Card> : null}
 
       {!loading && !unauthorized && daily ? (
         <>

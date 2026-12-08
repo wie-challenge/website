@@ -36,6 +36,7 @@ operate or audit it.
 |---|---|
 | [Local development](03-engineering/local-development.md) | Reproducing the stack |
 | [Database and migrations](03-engineering/database-and-migrations.md) | Migration policy and workflow |
+| [Translations](03-engineering/translations.md) | English, French and Arabic pages |
 | [Testing guide](09-verification-and-quality/testing-guide.md) | Test categories and commands |
 | [Concurrency limitations](09-verification-and-quality/concurrency-limitations.md) | What cannot be proven here |
 

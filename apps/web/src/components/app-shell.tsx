@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import type { IdentityContext } from '@nasj/contracts';
+import { LanguageSwitcher, useI18n } from '@/i18n/client';
 import { initials, workspaceNavigation, workspaceRoleLabel } from '@/lib/app-navigation';
 import { Wordmark, SiteFooter } from './brand';
 import { Icon } from './icons';
@@ -41,12 +42,13 @@ export function AppShell({
   children: ReactNode;
   context?: IdentityContext | null;
 }) {
+  const { t, dir } = useI18n();
   const pathname = usePathname(),
     [open, setOpen] = useState(false);
   const sections = workspaceNavigation(context, capabilities);
   const bare = !context?.personas.length;
   const counts = useMarketCounts(!bare);
-  const roleLabel = workspaceRoleLabel(context);
+  const roleLabel = workspaceRoleLabel(context, t);
   const activeHref = sections
     .flatMap((s) => s.items)
     .filter((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
@@ -57,10 +59,10 @@ export function AppShell({
         <div className="sidebar-brand">
           <Wordmark href={context?.landingPath ?? '/dashboard'} />
         </div>
-        <nav aria-label={mobile ? 'Mobile account navigation' : 'Account navigation'}>
+        <nav aria-label={mobile ? t('Mobile account navigation') : t('Account navigation')}>
           {sections.map((section) => (
             <div className="sidebar-section" key={section.label}>
-              <p className="sidebar-label">{section.label}</p>
+              <p className="sidebar-label">{t(section.label)}</p>
               <ul>
                 {section.items.map((item) => (
                   <li key={item.href}>
@@ -71,11 +73,11 @@ export function AppShell({
                       onClick={() => setOpen(false)}
                     >
                       <Icon name={item.icon} />
-                      <span className="sidebar-link-label">{item.label}</span>
+                      <span className="sidebar-link-label">{t(item.label)}</span>
                       {item.count && counts?.[item.count] ? (
                         <span className="sidebar-count">
                           {counts[item.count]}
-                          <span className="sr-only"> waiting</span>
+                          <span className="sr-only"> {t('waiting')}</span>
                         </span>
                       ) : null}
                     </Link>
@@ -111,15 +113,20 @@ export function AppShell({
                 variant="ghost"
                 size="icon"
                 className="sidebar-toggle mobile-menu-button hidden max-[900px]:inline-flex"
-                aria-label="Open navigation"
+                aria-label={t('Open navigation')}
               >
                 <Icon name="menu" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="mobile-sidebar w-[min(85vw,300px)] gap-0 p-0">
+            <SheetContent
+              side={dir === 'rtl' ? 'right' : 'left'}
+              className="mobile-sidebar w-[min(85vw,300px)] gap-0 p-0"
+            >
               <SheetHeader className="sr-only">
-                <SheetTitle>NASJ navigation</SheetTitle>
-                <SheetDescription>Navigate your workspaces and account settings.</SheetDescription>
+                <SheetTitle>{t('NASJ navigation')}</SheetTitle>
+                <SheetDescription>
+                  {t('Navigate your workspaces and account settings.')}
+                </SheetDescription>
               </SheetHeader>
               {navigation(true)}
             </SheetContent>
@@ -132,11 +139,12 @@ export function AppShell({
             </div>
           )}
           <div className="shell-profile">
+            <LanguageSwitcher />
             {bare ? <LogoutButton iconOnly /> : <NotificationBell />}
             <Link
               className="profile-trigger"
               href="/settings/profile"
-              aria-label="Your profile"
+              aria-label={t('Your profile')}
               aria-current={pathname === '/settings/profile' ? 'page' : undefined}
             >
               <span className="avatar" aria-hidden="true">

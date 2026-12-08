@@ -10,6 +10,8 @@ import {
   useId,
 } from 'react';
 import type { ReactNode, FormEvent } from 'react';
+import { useT } from '@/i18n/client';
+import { msg } from '@/i18n/config';
 import { apiFetch, ApiError } from '@/lib/api';
 import Link from 'next/link';
 import { useHydrated } from '@/lib/use-hydrated';
@@ -48,7 +50,9 @@ export function useResource<T>(path: string) {
       if (requestVersion === version.current) {
         setResult(null);
         setNeedsMfa(failure instanceof ApiError && failure.detail.code === 'MFA_REQUIRED');
-        setError(failure instanceof Error ? failure.message : 'Unable to load this workspace.');
+        setError(
+          failure instanceof Error ? failure.message : msg('Unable to load this workspace.'),
+        );
       }
     } finally {
       if (requestVersion === version.current) {
@@ -167,21 +171,22 @@ export function ResourceState({
   retry: () => unknown;
   needsMfa?: boolean;
 }) {
+  const t = useT();
   return loading ? (
     <p className="resource-loading" role="status">
       <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-      Loading workspace…
+      {t('Loading workspace…')}
     </p>
   ) : error ? (
     <div className="notice" role="alert">
-      <p>{error}</p>
+      <p>{t(error)}</p>
       {needsMfa && (
         <p>
-          <Link href="/settings/security">Set up or verify two-factor authentication</Link>
+          <Link href="/settings/security">{t('Set up or verify two-factor authentication')}</Link>
         </p>
       )}
       <Button variant="outline" type="button" onClick={retry}>
-        Try again
+        {t('Try again')}
       </Button>
     </div>
   ) : null;
@@ -203,6 +208,8 @@ export function ActionForm({
   className?: string;
   successMessage?: string;
 }) {
+  // Labels and messages arrive in English or already translated; t() leaves the latter as they are.
+  const t = useT();
   const ready = useHydrated();
   const feedback = useContext(FeedbackContext);
   const [pending, start] = useTransition();
@@ -227,12 +234,14 @@ export function ActionForm({
       try {
         await action(data);
         await onSuccess?.();
-        if (feedback) feedback(successMessage);
-        else setMessage(successMessage);
+        if (feedback) feedback(t(successMessage));
+        else setMessage(t(successMessage));
       } catch (failure) {
         setNeedsMfa(failure instanceof ApiError && failure.detail.code === 'MFA_REQUIRED');
         setFieldErrors(failure instanceof ApiError ? (failure.detail.fieldErrors ?? {}) : {});
-        setError(failure instanceof Error ? failure.message : 'Unable to save. Please try again.');
+        setError(
+          failure instanceof Error ? t(failure.message) : t('Unable to save. Please try again.'),
+        );
       }
     });
   }
@@ -242,11 +251,11 @@ export function ActionForm({
         <Modal
           open={awaitingConfirm !== null}
           onOpenChange={(open) => !open && setAwaitingConfirm(null)}
-          title={confirm}
+          title={t(confirm)}
         >
           <div className="modal-actions">
             <Button type="button" variant="outline" onClick={() => setAwaitingConfirm(null)}>
-              Go back
+              {t('Go back')}
             </Button>
             <Button
               type="button"
@@ -255,7 +264,7 @@ export function ActionForm({
                 setAwaitingConfirm(null);
               }}
             >
-              {label}
+              {t(label)}
             </Button>
           </div>
         </Modal>
@@ -264,7 +273,7 @@ export function ActionForm({
         <fieldset disabled={pending || !ready} aria-busy={pending}>
           {children}
           <Button type="submit" className="action-submit">
-            {pending ? 'Saving…' : label}
+            {pending ? t('Saving…') : t(label)}
           </Button>
         </fieldset>
       </FieldErrors.Provider>
@@ -279,7 +288,7 @@ export function ActionForm({
           {needsMfa && (
             <>
               {' '}
-              <Link href="/settings/security">Set up two-factor authentication</Link>.
+              <Link href="/settings/security">{t('Set up two-factor authentication')}</Link>.
             </>
           )}
         </p>
@@ -312,6 +321,7 @@ export function Input({
   maxLength?: number;
   autoComplete?: string;
 }) {
+  const t = useT();
   const id = useId();
   const errors = useFieldError(name);
   return (
@@ -334,7 +344,7 @@ export function Input({
       />
       {errors.length > 0 && (
         <p id={`${id}-error`} className="field-error">
-          {errors.join(' ')}
+          {errors.map((error) => t(error)).join(' ')}
         </p>
       )}
     </div>
@@ -353,6 +363,7 @@ export function Select({
   options: readonly string[] | readonly { value: string; label: string }[];
   required?: boolean;
 }) {
+  const t = useT();
   const id = useId();
   const errors = useFieldError(name);
   return (
@@ -370,7 +381,7 @@ export function Select({
         {options.map((item) =>
           typeof item === 'string' ? (
             <option key={item} value={item}>
-              {humanize(item)}
+              {t(humanize(item))}
             </option>
           ) : (
             <option key={item.value} value={item.value}>
@@ -381,7 +392,7 @@ export function Select({
       </NativeSelect>
       {errors.length > 0 && (
         <p id={`${id}-error`} className="field-error">
-          {errors.join(' ')}
+          {errors.map((error) => t(error)).join(' ')}
         </p>
       )}
     </div>

@@ -27,6 +27,24 @@ export const decodeAssistantEvent = (body: Buffer, correlationId: unknown, reque
 export type Route<E> = { queue: string; schema: z.ZodType<E> };
 const chatRoute: Route<AssistantEvent> = { queue: ASSISTANT_QUEUE, schema: assistantEventSchema };
 
+/** Whether a worker is listening on the chat queue right now. Never throws. */
+export async function assistantOnline(url: string): Promise<boolean> {
+  try {
+    const connection = await connect(url, { timeout: 3000 });
+    connection.on('error', () => {}); // Never log broker URLs/credentials.
+    try {
+      const channel = await connection.createChannel();
+      channel.on('error', () => {});
+      const queue = await channel.assertQueue(ASSISTANT_QUEUE, queueOptions);
+      return queue.consumerCount > 0;
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  } catch {
+    return false;
+  }
+}
+
 // A reply queue belongs to one HTTP request. No browser-supplied routing or identity is accepted.
 /** The chat stream (queue nasouj.chat.v1). */
 export const openAssistantTransport = (url: string, signal: AbortSignal) =>

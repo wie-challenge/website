@@ -586,7 +586,7 @@
   }
   .capacity-warning {
     font-weight: 600;
-    border-left-width: 4px;
+    border-inline-start-width: 4px;
   }
   .resource-loading {
     display: flex;
@@ -1412,7 +1412,7 @@
   }
   .story-card {
     position: absolute;
-    left: 0;
+    inset-inline-start: 0;
     bottom: 2rem;
     max-width: 290px;
     margin: 0;
@@ -1513,7 +1513,7 @@
   .steps li::before {
     content: counter(step, decimal-leading-zero);
     position: absolute;
-    left: 0;
+    inset-inline-start: 0;
     top: 1.15rem;
     font-family: var(--font-display-stack);
     font-weight: 700;
@@ -1672,7 +1672,7 @@
   .back-link {
     position: absolute;
     top: 1.75rem;
-    left: 2.5rem;
+    inset-inline-start: 2.5rem;
     min-height: 44px;
     display: inline-flex;
     align-items: center;
@@ -1929,7 +1929,7 @@
   }
   .profile-panel {
     position: absolute;
-    right: 0;
+    inset-inline-end: 0;
     top: calc(100% + 0.5rem);
     width: min(300px, calc(100vw - 2rem));
     background: var(--card);
@@ -2847,32 +2847,272 @@
   flex-direction: column;
   gap: 0.3rem;
 }
-.nasouj-clear {
-  align-self: flex-end;
-  margin: 0.4rem 0.75rem 0;
-  padding: 0.3rem 0.6rem;
-  color: var(--green-deep);
+/* Arrows that point "back" or "forward" turn around in right-to-left pages. */
+[dir="rtl"] .flip-rtl {
+  display: inline-block;
+  transform: scaleX(-1);
+}
+.language-switcher {
+  display: inline-flex;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0.15rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.language-switcher button {
+  min-width: 2.25rem;
+  min-height: 2rem;
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.language-switcher button[aria-pressed="true"] {
+  background: var(--green);
+  color: var(--white);
+}
+.language-switcher button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.nasouj-panel[hidden] {
+  display: none;
+}
+.nasouj-voice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
   font-size: 0.8rem;
 }
-.nasouj-feedback {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  color: var(--ink);
-  font-size: 0.7rem;
-}
-.nasouj-feedback-choice {
-  min-height: 30px;
-  padding: 0.2rem 0.5rem;
-  margin-inline-end: 0.3rem;
+.nasouj-voice select {
+  min-height: 34px;
+  padding: 0.2rem 0.4rem;
   border: 1px solid var(--line-strong);
   border-radius: 0.4rem;
   background: var(--white);
+  color: var(--ink);
+}
+.nasouj-voice small {
+  opacity: 0.75;
+}
+.nasouj-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+/* Full screen: the chat fills the window, with the saved conversations on the side. */
+.nasouj-panel.nasouj-expanded {
+  inset: 1rem;
+  flex-direction: row;
+  width: auto;
+  height: auto;
+}
+.nasouj-expanded .nasouj-log {
+  padding-inline: max(1rem, calc((100% - 52rem) / 2));
+}
+.nasouj-expanded .nasouj-bubble {
+  max-width: min(85%, 46rem);
+}
+.nasouj-expanded .nasouj-form,
+.nasouj-expanded .nasouj-suggestions {
+  width: min(100% - 1.5rem, 52rem);
+  margin-inline: auto;
+}
+.nasouj-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: 260px;
+  flex-shrink: 0;
+  padding: 0.85rem;
+  border-inline-end: 1px solid var(--line);
+  background: var(--white);
+  overflow-y: auto;
+}
+.nasouj-sidebar h2 {
+  margin: 0.4rem 0 0;
   color: var(--green-deep);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.nasouj-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 38px;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.6rem;
+  background: var(--paper);
+  color: var(--green-deep);
+  font-weight: 700;
   cursor: pointer;
 }
-.nasouj-feedback-choice[aria-pressed="true"] {
+.nasouj-new:hover {
   background: var(--gold);
+}
+.nasouj-muted {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+.nasouj-conversations {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nasouj-sidebar .nasouj-conversations li {
+  display: flex;
+  align-items: center;
+  border-radius: 0.5rem;
+}
+.nasouj-conversations li:hover,
+.nasouj-conversations li:has([aria-current="true"]) {
+  background: var(--paper);
+}
+.nasouj-conversations li > button:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0.3rem 0.5rem;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.85rem;
+  text-align: start;
+  cursor: pointer;
+}
+.nasouj-conversations li > button:first-child span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nasouj-conversations [aria-current="true"] {
+  font-weight: 700;
+}
+.nasouj-forget {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  opacity: 0.6;
+}
+.nasouj-forget:hover {
+  opacity: 1;
+  color: var(--terracotta);
+}
+.nasouj-keep {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+.nasouj-keep input {
+  margin-top: 0.15rem;
+  accent-color: var(--green);
+}
+.nasouj-keep small {
+  display: block;
+  margin-top: 0.15rem;
+  opacity: 0.75;
+}
+@media (max-width: 720px) {
+  .nasouj-panel.nasouj-expanded {
+    inset: 0;
+    flex-direction: column;
+    border-radius: 0;
+  }
+  .nasouj-sidebar {
+    width: auto;
+    max-height: 30%;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--line);
+  }
+}
+/* "Connected" or "Offline" under the name. */
+.nasouj-panel-title .nasouj-online,
+.nasouj-panel-title .nasouj-offline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.nasouj-online::before,
+.nasouj-offline::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #6fcf97;
+}
+.nasouj-offline::before {
+  background: var(--gold);
+}
+/* Nasouj's formatted answers: short paragraphs, lists and small tables. */
+.nasouj-rich {
+  white-space: normal;
+}
+.nasouj-rich p,
+.nasouj-rich ul,
+.nasouj-rich ol {
+  margin: 0;
+}
+.nasouj-panel .nasouj-rich > * + * {
+  margin-top: 0.45rem;
+}
+.nasouj-rich ul,
+.nasouj-rich ol {
+  padding-inline-start: 1.2rem;
+}
+.nasouj-panel .nasouj-rich li + li {
+  margin-top: 0.15rem;
+}
+.nasouj-rich strong {
+  color: var(--green-deep);
+}
+.nasouj-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.nasouj-table table {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.nasouj-table th,
+.nasouj-table td {
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+.nasouj-table th {
+  color: var(--green-deep);
+  font-weight: 700;
 }
 .nasouj-error {
   margin: 0.3rem 0.8rem;

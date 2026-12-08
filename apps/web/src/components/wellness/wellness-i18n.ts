@@ -155,20 +155,16 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     syncNoteText:
       'Ces préférences restent locales à votre espace web et ne sont pas encore synchronisées vers un bracelet physique.',
     consentSectionTitle: 'Consentements distincts',
-    consentSectionHint:
-      'Chaque autorisation est indépendante et peut être modifiée à tout moment.',
+    consentSectionHint: 'Chaque autorisation est indépendante et peut être modifiée à tout moment.',
     consentSummaryAccessLabel: 'Afficher mes résumés quotidiens simulés',
-    consentSummaryAccessHint:
-      'Actif pour votre compte personnel ; n’ouvre aucun accès aux tiers.',
+    consentSummaryAccessHint: 'Actif pour votre compte personnel ; n’ouvre aucun accès aux tiers.',
     consentCollectionLabel: 'Collecte future d’appareil physique (désactivée)',
     consentCollectionHint:
       'Préférence anticipée uniquement ; aucune collecte matérielle n’est active.',
     consentSyncLabel: 'Synchronisation future des préférences vers le bracelet',
-    consentSyncHint:
-      'Reste inactive tant qu’aucun bracelet physique n’est appairé.',
+    consentSyncHint: 'Reste inactive tant qu’aucun bracelet physique n’est appairé.',
     consentResearchLabel: 'Participation volontaire à la recherche (opt-in séparé)',
-    consentResearchHint:
-      'Optionnel et indépendant de l’utilisation de votre espace personnel.',
+    consentResearchHint: 'Optionnel et indépendant de l’utilisation de votre espace personnel.',
     physicalTelemetryBlockedTitle: 'Ingestion physique désactivée (503)',
     physicalTelemetryBlockedBody:
       'L’envoi de données depuis un bracelet physique est bloqué tant que la politique de rétention et le matériel qualifié ne sont pas validés.',
@@ -177,8 +173,7 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     dir: 'rtl',
     langLabel: 'العربية',
     pageTitle: 'مساحة العافية الشخصية',
-    pageSubtitle:
-      'نظرة خاصة على فترات الراحة وتأكيدات الاستراحة والتنبيهات — مرئية لك وحدك.',
+    pageSubtitle: 'نظرة خاصة على فترات الراحة وتأكيدات الاستراحة والتنبيهات — مرئية لك وحدك.',
     privacyNotice:
       'بيانات شخصية بالكامل: لا تتم مشاركة أي بيانات حيوية أو متعلقة بالعافية مع المشترين أو المنسقين أو المشرفين.',
     simulatedBannerTitle: 'وضع المحاكاة التجريبي (SIMULATED)',
@@ -251,8 +246,7 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     cooldownLabel: 'فترة التهدئة بعد التنبيه',
     minutesUnit: 'د',
     secondsUnit: 'ث',
-    syncNoteText:
-      'تبقى هذه التفضيلات محلية في مساحة الويب ولا تتم مزامنتها بعد مع سوار فعلي.',
+    syncNoteText: 'تبقى هذه التفضيلات محلية في مساحة الويب ولا تتم مزامنتها بعد مع سوار فعلي.',
     consentSectionTitle: 'موافقات منفصلة',
     consentSectionHint: 'كل إذن مستقل ويمكن تعديله في أي وقت.',
     consentSummaryAccessLabel: 'عرض ملخصاتي اليومية المحاكاة',
@@ -353,20 +347,21 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     consentSummaryAccessHint:
       'Active for your personal account only; grants no access to third parties.',
     consentCollectionLabel: 'Future physical device collection (disabled)',
-    consentCollectionHint:
-      'Advance preference only; no hardware collection is active.',
+    consentCollectionHint: 'Advance preference only; no hardware collection is active.',
     consentSyncLabel: 'Future preference sync to wristband',
     consentSyncHint: 'Remains inactive until a physical wristband is paired.',
     consentResearchLabel: 'Voluntary research opt-in (separate consent)',
-    consentResearchHint:
-      'Optional and independent from using your personal wellness space.',
+    consentResearchHint: 'Optional and independent from using your personal wellness space.',
     physicalTelemetryBlockedTitle: 'Physical device ingestion disabled (503)',
     physicalTelemetryBlockedBody:
       'Physical wristband telemetry remains blocked until data retention governance and qualified hardware are approved.',
   },
 };
 
-export function formatCoveragePercent(coverage: number | null | undefined, copy: WellnessCopy): string {
+export function formatCoveragePercent(
+  coverage: number | null | undefined,
+  copy: WellnessCopy,
+): string {
   if (coverage === null || coverage === undefined || Number.isNaN(coverage)) {
     return copy.coverageUnavailableLabel;
   }
