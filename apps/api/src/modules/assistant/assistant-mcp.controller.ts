@@ -9,6 +9,7 @@ import { AssistantMcpService } from './assistant-mcp.service.js';
 @Controller('internal/mcp')
 export class AssistantMcpController {
   constructor(@Inject(AssistantMcpService) private readonly mcp: AssistantMcpService) {}
+  // nosemgrep: nasj-public-route -- internal route authorizes each request with a signed tool token.
   @Public()
   @All()
   handle(@Req() req: Request, @Res() res: Response) {

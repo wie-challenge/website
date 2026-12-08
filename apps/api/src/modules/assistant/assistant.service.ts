@@ -46,6 +46,8 @@ export class AssistantService {
     if (!ids.length) return [];
     if (!this.uploads) fail(503, 'ASSISTANT_FILES_OFF', 'Nasouj cannot read files right now.');
     return this.uploads.resolve(actor, ids);
+  }
+
   private async acquireActiveChat(userId: string, requestId: string): Promise<void> {
     const ttlMs = this.config.ASSISTANT_TIMEOUT_MS + ACTIVE_CHAT_GRACE_MS;
     const rows = await this.db.$transaction(async (tx) => {

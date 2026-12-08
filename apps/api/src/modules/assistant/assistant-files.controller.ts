@@ -9,6 +9,7 @@ import { AssistantMcpService } from './assistant-mcp.service.js';
 @Controller('internal/files')
 export class AssistantFilesController {
   constructor(@Inject(AssistantMcpService) private readonly mcp: AssistantMcpService) {}
+  // nosemgrep: nasj-public-route -- internal route authorizes each request with a signed tool token.
   @Public()
   @Get(':id')
   read(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
@@ -20,6 +21,7 @@ export class AssistantFilesController {
 @Controller('internal/gift-ideas')
 export class AssistantGiftIdeasController {
   constructor(@Inject(AssistantMcpService) private readonly mcp: AssistantMcpService) {}
+  // nosemgrep: nasj-public-route -- internal route authorizes each request with a signed tool token.
   @Public()
   @Post()
   save(@Req() req: Request, @Res() res: Response) {

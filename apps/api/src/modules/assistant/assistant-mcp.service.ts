@@ -229,6 +229,7 @@ export class AssistantMcpService implements OnModuleDestroy {
     });
     res.status(response.status);
     for (const [name, value] of response.headers) res.setHeader(name, value);
+    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write -- MCP returns structured JSON/text, never HTML.
     res.send(Buffer.from(await response.arrayBuffer()));
   }
 }

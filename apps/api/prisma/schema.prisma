@@ -3324,6 +3324,8 @@ model AssistantUpload {
   expiresAt DateTime
 
   @@index([userId, createdAt])
+}
+
 model WellnessSettings {
   wearerRef              String   @id
   wearer                 User     @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
