@@ -9,7 +9,7 @@ fail() { printf 'MIGRATION_OPERATOR_REJECTED reason=%s\n' "$1" >&2; exit 1; }
 operation=$1
 if [[ $operation == inspect && $# == 6 ]]; then
   sha=$2 digest=$3 run=$4 attempt=$5 artifact=$6
-  old_sha= expected_csv= actor= approval_run=
+  old_sha='' expected_csv='' actor='' approval_run=''
 elif [[ $operation == authorize && $# == 10 ]]; then
   sha=$2 digest=$3 run=$4 attempt=$5 artifact=$6
   old_sha=$7 expected_csv=$8 actor=$9 approval_run=${10}
@@ -42,7 +42,7 @@ fi
 
 tmp=$(mktemp -d "$state_dir/staged/migration-operator.XXXXXXXX")
 chmod 0700 "$tmp"
-audit_temp= approval_temp=
+audit_temp='' approval_temp=''
 trap 'rm -f -- "$tmp/bundle.tar.gz" "$tmp/schema.log" "$tmp/backup.log" "${approval_temp:-}" "${audit_temp:-}"; rmdir -- "$tmp" 2>/dev/null || true' EXIT
 head -c 1073741825 >"$tmp/bundle.tar.gz"
 bundle_size=$(stat -c %s "$tmp/bundle.tar.gz")
