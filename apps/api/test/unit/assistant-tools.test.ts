@@ -159,6 +159,14 @@ test('the request carries a token for this user and request only when tools are 
     const service = new AssistantService(
       config({ ASSISTANT_TOOLS_ENABLED: String(enabled) }),
       access(['BUYER_REPRESENTATIVE']),
+      {
+        $transaction: async (operation: (tx: unknown) => Promise<unknown>) =>
+          operation({
+            $executeRaw: async () => 0,
+            $queryRaw: async () => [{ requestId: 'reserved' }],
+          }),
+        $executeRaw: async () => 0,
+      } as unknown as PrismaService,
       transport,
     );
     const out = new Output();

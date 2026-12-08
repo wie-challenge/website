@@ -86,7 +86,12 @@ export class AssistantService {
     const attachments = await this.attachments(actor, chat);
     this.active.add(actor.id);
     const requestId = randomUUID();
-    await this.acquireActiveChat(actor.id, requestId);
+    try {
+      await this.acquireActiveChat(actor.id, requestId);
+    } catch (error) {
+      this.active.delete(actor.id);
+      throw error;
+    }
     const abort = new AbortController();
     let transport: Awaited<ReturnType<typeof openAssistantTransport>> | undefined;
     const disconnected = () => abort.abort();
@@ -220,6 +225,7 @@ export class AssistantService {
     } finally {
       clearTimeout(timeout);
       res.removeListener('close', disconnected);
+      this.active.delete(actor.id);
       await this.releaseActiveChat(actor.id, requestId);
       logger.info({ requestId, outcome }, 'Nasouj request finished');
       if (res.headersSent && !res.destroyed && !res.writableEnded) res.end();

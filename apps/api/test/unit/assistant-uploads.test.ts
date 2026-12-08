@@ -56,6 +56,12 @@ function fakeDb(rows: Row[] = []) {
     (!where.userId || r.userId === where.userId) &&
     (!where.expiresAt || r.expiresAt > where.expiresAt.gt);
   const db = {
+    $transaction: async (operation: (tx: unknown) => Promise<unknown>) =>
+      operation({
+        $executeRaw: async () => 0,
+        $queryRaw: async () => [{ requestId: 'reserved' }],
+      }),
+    $executeRaw: async () => 0,
     assistantUpload: {
       deleteMany: async ({ where }: { where: { expiresAt: { lte: Date } } }) => {
         const before = rows.length;
@@ -195,7 +201,7 @@ test("a chat can attach only the user's own files, checked before the stream sta
   const access = {
     context: async () => ({ personas: ['BUYER_REPRESENTATIVE'] }),
   } as unknown as AccessService;
-  const service = new AssistantService(config(), access, transport, uploads);
+  const service = new AssistantService(config(), access, db, transport, uploads);
   const res = {
     headersSent: false,
     destroyed: false,
