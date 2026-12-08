@@ -30,6 +30,9 @@ jobs:
       - run: bash scripts/deploy/test-deploy.sh
       - run: python3 scripts/deploy/test-release-provenance.py
       - run: python3 scripts/deploy/test-delivery-workflow.py
+      - run: python3 scripts/deploy/test-migration-approval.py
+      - name: Blue-green, rollback, recovery and package tests (simulated services)
+        run: python3 -m unittest discover -s scripts/deploy -p 'test_*.py'
       - run: pnpm typecheck
       - name: Wellness contract drift and cross-language fixture parity
         run: pnpm --filter @nasj/contracts test

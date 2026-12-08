@@ -42,14 +42,19 @@ fi
 
 tmp=$(mktemp -d "$state_dir/staged/migration-operator.XXXXXXXX")
 chmod 0700 "$tmp"
-audit_temp= approval_temp=
-trap 'rm -f -- "$tmp/bundle.tar.gz" "$tmp/schema.log" "$tmp/backup.log" "${approval_temp:-}" "${audit_temp:-}"; rmdir -- "$tmp" 2>/dev/null || true' EXIT
+audit_temp= approval_temp= inspect_dir=
+cleanup() {
+  # The extracted release is large and lives under RELEASE_ROOT (see below); always remove it.
+  [[ -z $inspect_dir || $inspect_dir != "${RELEASE_ROOT:-/nonexistent}"/.migration-inspect.* ]] || rm -rf -- "$inspect_dir"
+  rm -f -- "$tmp/bundle.tar.gz" "$tmp/schema.log" "$tmp/backup.log" "${approval_temp:-}" "${audit_temp:-}"
+  rmdir -- "$tmp" 2>/dev/null || true
+}
+trap cleanup EXIT
 head -c 1073741825 >"$tmp/bundle.tar.gz"
 bundle_size=$(stat -c %s "$tmp/bundle.tar.gz")
 (( bundle_size > 0 && bundle_size <= 1073741824 )) || fail invalid_bundle_size
 verified=$("$verifier" "$tmp/bundle.tar.gz" "$sha" "$digest") || fail artifact_verification_failed
 grep -Fq "for $sha (run $run, attempt $attempt, artifact $artifact)" <<<"$verified" || fail artifact_binding_mismatch
-python3 "$extractor" "$tmp/bundle.tar.gz" "$tmp/release" "$sha" >/dev/null || fail invalid_bundle
 
 # deploy.conf is root-owned mode 0600 and is also used by nasj-deploy.
 # shellcheck source=/dev/null
@@ -63,9 +68,17 @@ active_target=$(readlink -f -- "$CURRENT_LINK") || fail active_release_unavailab
 active_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$active_target/.release.json") || fail active_release_unavailable
 [[ $active_sha =~ ^[0-9a-f]{40}$ ]] || fail active_release_unavailable
 
+# The runtime user runs the schema check, so the extracted release must be reachable by it. The
+# protected state directory is root-only; RELEASE_ROOT is the world-traversable home of every
+# release (deploy.sh stages there too) and the extractor makes the tree itself world-readable.
+[[ -d $RELEASE_ROOT && ! -L $RELEASE_ROOT && $(stat -c '%u:%a' "$RELEASE_ROOT") == 0:755 ]] || fail deploy_configuration
+inspect_dir=$(mktemp -d "$RELEASE_ROOT/.migration-inspect.XXXXXXXX") || fail extraction_staging_failed
+chmod 0755 "$inspect_dir"
+python3 "$extractor" "$tmp/bundle.tar.gz" "$inspect_dir/release" "$sha" >/dev/null || fail invalid_bundle
+
 schema_status=0
 runuser -u "$RUNTIME_USER" -- "$NODE_BIN" --env-file="$RUNTIME_ENV" \
-  "$tmp/release/apps/api/scripts/deploy-check-schema.mjs" >"$tmp/schema.log" 2>&1 || schema_status=$?
+  "$inspect_dir/release/apps/api/scripts/deploy-check-schema.mjs" >"$tmp/schema.log" 2>&1 || schema_status=$?
 mapfile -t pending_migrations < <(sed -n 's/^SCHEMA_PENDING name=//p' "$tmp/schema.log" | sort)
 for migration in "${pending_migrations[@]}"; do
   [[ $migration =~ ^[A-Za-z0-9_-]{1,120}$ ]] || fail schema_preflight_invalid

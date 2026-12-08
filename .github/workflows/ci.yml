@@ -134,7 +134,10 @@ jobs:
           predicate-path: ${{ runner.temp }}/nasj-artifact-binding.json
   migration-inspection:
     needs: [required, release]
-    if: vars.PRODUCTION_DEPLOY_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Opt-in: enable MIGRATION_APPROVAL_FLOW_ENABLED only after the Environments, keys and host
+    # helpers exist. Until then deploy keeps its original path and the host still refuses
+    # a migration that has no approval, so ordinary releases are never blocked by the rollout.
+    if: vars.PRODUCTION_DEPLOY_ENABLED == 'true' && vars.MIGRATION_APPROVAL_FLOW_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: production-migration-inspection
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -212,7 +215,8 @@ jobs:
             --argjson attempt "$ATTEMPT" --argjson artifact "$ARTIFACT" \
             '.candidate_sha==$sha and .bundle_sha256==$digest and .run_id==$run and
              .run_attempt==$attempt and .artifact_id==$artifact and .d5_pending==false and
-             .backup_hook_ready==true and (.pending_migrations|type=="array")' <<<"$result" >/dev/null
+             (.requires_migration==false or .backup_hook_ready==true) and
+             (.pending_migrations|type=="array")' <<<"$result" >/dev/null
           active=$(jq -r .active_release_sha <<<"$result")
           needs_migration=$(jq -r .requires_migration <<<"$result")
           pending=$(jq -r '.pending_migrations|join(",")' <<<"$result")
@@ -305,7 +309,9 @@ jobs:
         run: if [[ -n "${NASJ_MIGRATION_SSH_DIR:-}" ]]; then rm -rf -- "$NASJ_MIGRATION_SSH_DIR"; fi
   deploy:
     needs: [required, release, migration-inspection, migration-approval]
-    if: always() && vars.PRODUCTION_DEPLOY_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.required.result == 'success' && needs.release.result == 'success' && needs.migration-inspection.result == 'success' && (needs.migration-inspection.outputs.requires_migration != 'true' || needs.migration-approval.result == 'success')
+    # !cancelled() lets deploy evaluate when the approval job was skipped (no migration) without
+    # running after a cancelled workflow, which always() would. Every dependency is checked by name.
+    if: ${{ !cancelled() && vars.PRODUCTION_DEPLOY_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.required.result == 'success' && needs.release.result == 'success' && (vars.MIGRATION_APPROVAL_FLOW_ENABLED != 'true' || (needs.migration-inspection.result == 'success' && (needs.migration-inspection.outputs.requires_migration != 'true' || needs.migration-approval.result == 'success'))) }}
     concurrency:
       group: nasj-production
       cancel-in-progress: false

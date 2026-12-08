@@ -106,7 +106,10 @@ available only to the `production-migration-approval` Environment. Neither key i
 key. The root helper accepts a bounded release bundle on stdin, verifies its GitHub provenance,
 signed artifact binding, run/attempt/artifact identity, and current protected-main eligibility,
 then checks the active release and exact pending migration names under the deployment lock. It
-will not operate while D5 has a pending transaction.
+will not operate while D5 has a pending transaction. The runtime user runs the schema check and
+cannot read the root-only state directory, so the helper unpacks the verified bundle into a hidden
+temporary directory under `RELEASE_ROOT` (the same world-traversable place `nasj-deploy` stages
+releases) and removes it when it exits, whatever the outcome.
 
 For a candidate with pending migrations, the workflow waits for the protected approval Environment
 before connecting with the approval key. The host helper rechecks the active release and pending
@@ -140,9 +143,27 @@ The infrastructure workflow uses `contents:read` and `actions:read`; the migrati
 `actions:read`. The deploy job uses `actions:read`. None receives unrestricted repository write,
 administration, or attestation permissions. The separate release job retains the permissions needed
 to create attestations. `INFRA_WORKFLOW_ENABLED` must be the repository Actions variable `true` only
-after the infrastructure Environment and credentials are configured. If it is unset, plan/apply now
-fails with an explicit preflight message rather than silently skipping its job. The deploy workflow
-continues to require `PRODUCTION_DEPLOY_ENABLED=true`.
+after the infrastructure Environment and credentials are configured. If it is unset, plan/apply fails
+in a `preflight` job that does not reference the Environment, so the dispatch is never silently
+skipped and never auto-creates an unprotected `production-infrastructure` Environment (a job that
+names a missing Environment creates it with no protection rules). The deploy workflow continues to
+require `PRODUCTION_DEPLOY_ENABLED=true`.
+
+The migration path itself is opt-in. Set the repository Actions variable
+`MIGRATION_APPROVAL_FLOW_ENABLED=true` only after every Environment, secret and host identity above
+exists and an infrastructure apply has installed the helpers. While it is unset,
+`migration-inspection` and `migration-approval` are skipped and `deploy` keeps its original path:
+ordinary releases still deploy automatically after CI, and the host still refuses a migration that has
+no approval. Once it is set, a failed or skipped inspection blocks the deploy (fail closed), and
+inspection requires the backup hook only when a migration is pending. The `deploy` condition uses
+`!cancelled()` rather than `always()`, so a cancelled workflow can never start a deployment.
+
+Keep `production-migration-inspection` and `production` free of required reviewers so a release
+without migrations needs no human step; only `production-migration-approval` and
+`production-infrastructure` carry reviewers. Rollout order: merge the reviewed change, configure the
+Environments and secrets, plan and apply infrastructure for that exact commit, verify the new identities
+and helpers on the host, and only then set `MIGRATION_APPROVAL_FLOW_ENABLED`. Deploys keep working
+throughout.
 
 #### Operator setup commands
 
@@ -250,6 +271,21 @@ gh run rerun RUN_ID --repo wie-challenge/website
 
 The approval helper verifies that new attempt's artifact ID and attestations; never copy the
 earlier failed deployment run's digest or artifact ID.
+
+#### Retrying after a failed attempt
+
+An approval is bound to one commit, one bundle digest and one previous active release, and the helper
+never overwrites it or its audit record. A new run always produces a new bundle digest, so after a
+failed attempt the old approval is stale and the old staged release cannot be reused: `nasj-deploy`
+extracts a release before it checks migration authorization, keys the directory by commit only, and
+refuses to reuse `RELEASE_ROOT/<sha>` for a different bundle (`DEPLOY_STEP_FAILED` at
+`attestation_verification`). With no provenance claim and no D5 pending transaction, hold the
+deployment lock (`flock` on `/var/lib/nasj-deploy/deploy.lock`, and release it before the retry) and
+move these out of the candidate paths, retaining them rather than deleting: `RELEASE_ROOT/<sha>`,
+`/etc/nasj/approvals/<sha>` and `/var/lib/nasj-deploy/migration-approvals/<sha>.json`. Then re-run all
+jobs, never only the failed ones, because a failed attempt's artifact is no longer eligible. A new
+protected-main commit needs no host change at all. If a provenance claim exists, never touch it; use a
+new commit.
 
 ### Automatic delivery evidence
 
