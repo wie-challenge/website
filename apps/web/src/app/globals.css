@@ -2925,6 +2925,16 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+  /* A smaller logo leaves room for the language menu, sign out and profile in one row. */
+  .shell-header > .wordmark {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .shell-header > .wordmark img {
+    width: 140px;
+    max-width: 100%;
+    height: auto;
+  }
 }
 .nasouj-panel[hidden] {
   display: none;
@@ -3246,9 +3256,9 @@
   outline: 2px solid var(--white);
   outline-offset: 1px;
 }
+/* Slide only: a fade would show text at low contrast while it runs. */
 @keyframes toast-in {
   from {
-    opacity: 0;
     transform: translateY(0.5rem);
   }
 }

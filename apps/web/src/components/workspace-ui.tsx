@@ -342,6 +342,8 @@ export function Input({
       <div className="input-wrap">
         <ShadcnInput
           id={id}
+          // The name without the required star, as Select below does.
+          aria-label={label}
           aria-invalid={errors.length ? true : undefined}
           aria-describedby={errors.length ? `${id}-error` : undefined}
           name={name}

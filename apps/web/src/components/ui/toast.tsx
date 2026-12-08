@@ -46,10 +46,11 @@ export function Toaster() {
     () => empty,
   );
   return (
-    // The live region is always on the page, so screen readers announce new messages.
-    <div className="toaster" role="status" aria-live="polite">
+    // The live region is always on the page, so screen readers announce new messages. Only a
+    // shown message is a status, so an empty toaster never adds a second status to the page.
+    <div className="toaster" aria-live="polite">
       {list.map((item) => (
-        <div className="toast" key={item.id}>
+        <div className="toast" role="status" key={item.id}>
           <CircleCheck className="toast-icon" size={18} aria-hidden="true" />
           <span className="toast-message">{item.message}</span>
           {item.action?.href ? (
