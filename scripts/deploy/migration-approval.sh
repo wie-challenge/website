@@ -42,7 +42,9 @@ fi
 
 tmp=$(mktemp -d "$state_dir/staged/migration-operator.XXXXXXXX")
 chmod 0700 "$tmp"
-audit_temp='' approval_temp='' inspect_dir=''
+audit_temp=''
+approval_temp=''
+inspect_dir=''
 cleanup() {
   # The extracted release is large and lives under RELEASE_ROOT (see below); always remove it.
   [[ -z $inspect_dir || $inspect_dir != "${RELEASE_ROOT:-/nonexistent}"/.migration-inspect.* ]] || rm -rf -- "$inspect_dir"
