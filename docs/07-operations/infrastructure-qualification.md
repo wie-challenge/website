@@ -1,5 +1,34 @@
 # NASJ infrastructure qualification
 
+## Current workflow investigation — 8 December 2026
+
+The infrastructure plan workflow was **skipped because its only job condition evaluated false**,
+not because Ansible or GitHub token permissions failed. The dispatch used `refs/heads/main`, so
+the branch half passed. Its condition was
+`github.ref == 'refs/heads/main' && vars.INFRA_WORKFLOW_ENABLED == 'true'`; the repository
+Actions variable `INFRA_WORKFLOW_ENABLED` was absent. Plan run `48144184006` therefore had no jobs
+and could not inspect environment secrets. The workflow job's required permissions are
+`contents:read` and `actions:read`; these were not reached and did not cause the skip.
+
+At inspection time, `PRODUCTION_DEPLOY_ENABLED=true` existed. The `production` Environment existed
+and held the deployment SSH key and host pin. The `production-infrastructure` Environment lookup
+returned HTTP 404; repository Actions secrets were empty, so its expected `INFRA_SSH_KEY`,
+`INFRA_KNOWN_HOSTS`, and `INFRA_EXTRA_VARS` were unavailable. The old condition hid both missing
+prerequisites by skipping the job. The workflow now runs for a main-branch dispatch and reports an
+explicit preflight error when the enable variable, secrets, or endpoint setup is missing. It still
+requires the repository administrator to configure a protected Environment before setting the
+enable variable.
+
+The later production run `48132976299` verified a fresh attested artifact and failed at
+`migration_authorization` with `MIGRATION_AUTHORIZATION_REQUIRED`; it recorded no D5 pending
+transaction and did not begin a migration or activation. Its bundle digest
+`e17658d45aa2ec4c41da9de6c59d3b3e7193e483d6f9a5945ccd8f9151367580` is historical and must not be
+reused. The new approval workflow accepts only the artifact published by the current successful
+`release` job and verifies the provenance again on the host.
+
+The earlier status matrix below records the state at its original qualification date. For current
+setup, use the administrator prerequisites in [deployment operations](deployment.md#sanctioned-production-administration).
+
 ## Audit and disposition
 
 - **Verified.** The merged production pipeline passed hosted CI and built its native release. The deployment job was skipped. Main has the required aggregate check. The production Environment restricts deploys to main.

@@ -41,6 +41,8 @@ try {
       throw new Error('Applied migration checksum mismatch');
   }
   if (pending.length) {
+    pending.sort();
+    for (const name of pending) console.log(`SCHEMA_PENDING name=${name}`);
     console.log(`SCHEMA_PENDING count=${pending.length}`);
     process.exitCode = 10;
   } else console.log('SCHEMA_READY');

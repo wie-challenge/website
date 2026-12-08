@@ -132,9 +132,180 @@ jobs:
           subject-path: .local/release/release.tar.gz
           predicate-type: https://github.com/wie-challenge/website/attestations/artifact-binding/v1
           predicate-path: ${{ runner.temp }}/nasj-artifact-binding.json
-  deploy:
+  migration-inspection:
     needs: [required, release]
     if: vars.PRODUCTION_DEPLOY_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production-migration-inspection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    outputs:
+      requires_migration: ${{ steps.inspect.outputs.requires_migration }}
+      active_release_sha: ${{ steps.inspect.outputs.active_release_sha }}
+      pending_migrations: ${{ steps.inspect.outputs.pending_migrations }}
+    steps:
+      - name: Validate migration inspection SSH configuration
+        env:
+          HOST: ${{ vars.DEPLOY_HOST }}
+          PORT: ${{ vars.DEPLOY_PORT }}
+          KEY: ${{ secrets.MIGRATION_INSPECT_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.MIGRATION_INSPECT_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ -n "$KEY" ]] || { echo 'MIGRATION_INSPECT_SSH_KEY is missing.' >&2; exit 1; }
+          [[ -n "$KNOWN_HOSTS" ]] || { echo 'MIGRATION_INSPECT_KNOWN_HOSTS is missing.' >&2; exit 1; }
+          [[ "$HOST" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ && ${#HOST} -le 253 ]]
+          [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( PORT <= 65535 ))
+          umask 077
+          dir=$(mktemp -d "$RUNNER_TEMP/nasj-migration-inspect.XXXXXXXX")
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh-keygen -y -P '' -f "$dir/key" </dev/null >/dev/null 2>&1
+          host_pattern=$HOST; if (( PORT != 22 )); then host_pattern="[$HOST]:$PORT"; fi
+          ssh-keygen -F "$host_pattern" -f "$dir/known_hosts" >/dev/null 2>&1
+          echo "NASJ_MIGRATION_SSH_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Fetch and verify fresh release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.release.outputs.artifact_id }}
+          ZIP_DIGEST: ${{ needs.release.outputs.zip_sha256 }}
+          BUNDLE_DIGEST: ${{ needs.release.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ && "$ZIP_DIGEST" =~ ^[a-f0-9]{64}$ && "$BUNDLE_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          mkdir "$RUNNER_TEMP/release" && cd "$RUNNER_TEMP/release"
+          timeout 600 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" | head -c 1073741825 >archive.zip
+          test "$(stat -c %s archive.zip)" -le 1073741824
+          printf '%s  archive.zip\n' "$ZIP_DIGEST" | sha256sum -c -
+          python3 - <<'PYTHON'
+          import shutil, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("archive.zip") as z:
+              if sorted(x.filename for x in z.infolist()) != ["release.sha256", "release.tar.gz"]:
+                  raise SystemExit("Invalid ZIP entries")
+              if not (z.getinfo("release.sha256").file_size == 65 and 0 < z.getinfo("release.tar.gz").file_size <= 1073741824):
+                  raise SystemExit("Invalid ZIP sizes")
+              with z.open("release.tar.gz") as src, open("release.tar.gz", "xb") as dst:
+                  shutil.copyfileobj(src, dst)
+              Path("release.sha256").write_bytes(z.read("release.sha256"))
+          PYTHON
+          test "$(cat release.sha256)" = "$BUNDLE_DIGEST"
+          printf '%s  release.tar.gz\n' "$BUNDLE_DIGEST" | sha256sum -c -
+      - name: Inspect active release, schema and backup gate
+        id: inspect
+        env:
+          HOST: ${{ vars.DEPLOY_HOST }}
+          PORT: ${{ vars.DEPLOY_PORT }}
+          SHA: ${{ github.sha }}
+          DIGEST: ${{ needs.release.outputs.sha256 }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          ARTIFACT: ${{ needs.release.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          result=$(ssh -F /dev/null -i "$NASJ_MIGRATION_SSH_DIR/key" -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$NASJ_MIGRATION_SSH_DIR/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 "nasj-migration-inspect@$HOST" \
+            "inspect $SHA $DIGEST $RUN_ID $ATTEMPT $ARTIFACT" < "$RUNNER_TEMP/release/release.tar.gz")
+          jq -e --arg sha "$SHA" --arg digest "$DIGEST" --argjson run "$RUN_ID" \
+            --argjson attempt "$ATTEMPT" --argjson artifact "$ARTIFACT" \
+            '.candidate_sha==$sha and .bundle_sha256==$digest and .run_id==$run and
+             .run_attempt==$attempt and .artifact_id==$artifact and .d5_pending==false and
+             .backup_hook_ready==true and (.pending_migrations|type=="array")' <<<"$result" >/dev/null
+          active=$(jq -r .active_release_sha <<<"$result")
+          needs_migration=$(jq -r .requires_migration <<<"$result")
+          pending=$(jq -r '.pending_migrations|join(",")' <<<"$result")
+          [[ "$active" =~ ^[0-9a-f]{40}$ && ( "$needs_migration" == true || "$needs_migration" == false ) ]]
+          printf 'active_release_sha=%s\nrequires_migration=%s\npending_migrations=%s\n' "$active" "$needs_migration" "$pending" >> "$GITHUB_OUTPUT"
+          printf 'Production migration preflight: active=%s pending=%s\n' "$active" "${pending:-none}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove migration inspection credentials
+        if: always()
+        run: if [[ -n "${NASJ_MIGRATION_SSH_DIR:-}" ]]; then rm -rf -- "$NASJ_MIGRATION_SSH_DIR"; fi
+  migration-approval:
+    needs: [required, release, migration-inspection]
+    if: needs.migration-inspection.result == 'success' && needs.migration-inspection.outputs.requires_migration == 'true'
+    environment: production-migration-approval
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    steps:
+      - name: Validate migration approval SSH configuration
+        env:
+          HOST: ${{ vars.DEPLOY_HOST }}
+          PORT: ${{ vars.DEPLOY_PORT }}
+          KEY: ${{ secrets.MIGRATION_APPROVAL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.MIGRATION_APPROVAL_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ -n "$KEY" ]] || { echo 'MIGRATION_APPROVAL_SSH_KEY is missing.' >&2; exit 1; }
+          [[ -n "$KNOWN_HOSTS" ]] || { echo 'MIGRATION_APPROVAL_KNOWN_HOSTS is missing.' >&2; exit 1; }
+          [[ "$HOST" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ && ${#HOST} -le 253 ]]
+          [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( PORT <= 65535 ))
+          umask 077
+          dir=$(mktemp -d "$RUNNER_TEMP/nasj-migration-approve.XXXXXXXX")
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh-keygen -y -P '' -f "$dir/key" </dev/null >/dev/null 2>&1
+          host_pattern=$HOST; if (( PORT != 22 )); then host_pattern="[$HOST]:$PORT"; fi
+          ssh-keygen -F "$host_pattern" -f "$dir/known_hosts" >/dev/null 2>&1
+          echo "NASJ_MIGRATION_SSH_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Fetch and verify same-run release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.release.outputs.artifact_id }}
+          ZIP_DIGEST: ${{ needs.release.outputs.zip_sha256 }}
+          BUNDLE_DIGEST: ${{ needs.release.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ && "$ZIP_DIGEST" =~ ^[a-f0-9]{64}$ && "$BUNDLE_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          mkdir "$RUNNER_TEMP/release" && cd "$RUNNER_TEMP/release"
+          timeout 600 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" | head -c 1073741825 >archive.zip
+          test "$(stat -c %s archive.zip)" -le 1073741824
+          printf '%s  archive.zip\n' "$ZIP_DIGEST" | sha256sum -c -
+          python3 - <<'PYTHON'
+          import shutil, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("archive.zip") as z:
+              if sorted(x.filename for x in z.infolist()) != ["release.sha256", "release.tar.gz"]:
+                  raise SystemExit("Invalid ZIP entries")
+              if not (z.getinfo("release.sha256").file_size == 65 and 0 < z.getinfo("release.tar.gz").file_size <= 1073741824):
+                  raise SystemExit("Invalid ZIP sizes")
+              with z.open("release.tar.gz") as src, open("release.tar.gz", "xb") as dst:
+                  shutil.copyfileobj(src, dst)
+              Path("release.sha256").write_bytes(z.read("release.sha256"))
+          PYTHON
+          test "$(cat release.sha256)" = "$BUNDLE_DIGEST"
+          printf '%s  release.tar.gz\n' "$BUNDLE_DIGEST" | sha256sum -c -
+      - name: Record reviewer-gated migration approval after fresh backup verification
+        env:
+          HOST: ${{ vars.DEPLOY_HOST }}
+          PORT: ${{ vars.DEPLOY_PORT }}
+          SHA: ${{ github.sha }}
+          DIGEST: ${{ needs.release.outputs.sha256 }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          ARTIFACT: ${{ needs.release.outputs.artifact_id }}
+          ACTIVE_SHA: ${{ needs.migration-inspection.outputs.active_release_sha }}
+          PENDING: ${{ needs.migration-inspection.outputs.pending_migrations }}
+          WORKFLOW_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$DIGEST" =~ ^[a-f0-9]{64}$ && "$ACTIVE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PENDING" =~ ^[A-Za-z0-9_-]{1,120}(,[A-Za-z0-9_-]{1,120})*$ ]]
+          [[ "$WORKFLOW_ACTOR" =~ ^[A-Za-z0-9-]{1,39}$ ]]
+          ssh -F /dev/null -i "$NASJ_MIGRATION_SSH_DIR/key" -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$NASJ_MIGRATION_SSH_DIR/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 "nasj-migration-approve@$HOST" \
+            "authorize $SHA $DIGEST $RUN_ID $ATTEMPT $ARTIFACT $ACTIVE_SHA $PENDING $WORKFLOW_ACTOR $GITHUB_RUN_ID" \
+            < "$RUNNER_TEMP/release/release.tar.gz"
+      - name: Remove migration approval credentials
+        if: always()
+        run: if [[ -n "${NASJ_MIGRATION_SSH_DIR:-}" ]]; then rm -rf -- "$NASJ_MIGRATION_SSH_DIR"; fi
+  deploy:
+    needs: [required, release, migration-inspection, migration-approval]
+    if: always() && vars.PRODUCTION_DEPLOY_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.required.result == 'success' && needs.release.result == 'success' && needs.migration-inspection.result == 'success' && (needs.migration-inspection.outputs.requires_migration != 'true' || needs.migration-approval.result == 'success')
     concurrency:
       group: nasj-production
       cancel-in-progress: false
