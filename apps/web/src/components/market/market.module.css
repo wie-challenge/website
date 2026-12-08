@@ -159,6 +159,8 @@ a.row:hover {
 }
 .tracker {
   display: grid;
+  /* --steps is set by JourneyTracker: one column per stage. */
+  grid-template-columns: repeat(var(--steps, 4), minmax(0, 1fr));
   margin: 0;
   padding: 0;
   list-style: none;
@@ -299,6 +301,16 @@ a.row:hover {
 .fileField input {
   min-height: 44px;
 }
+.giftIdea {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.giftIdeaImage {
+  border-radius: 8px;
+  object-fit: cover;
+}
 .tabs {
   display: flex;
   flex-wrap: wrap;
@@ -316,7 +328,7 @@ a.row:hover {
 }
 @media (max-width: 640px) {
   .tracker {
-    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
   .tracker li {
@@ -538,4 +550,133 @@ a.row:hover {
 .shareLow {
   color: #a4332a;
   font-weight: 700;
+}
+
+/* A woman artisan's own page (My work): big, plain and right-to-left. */
+.myWork {
+  font-size: 1.05rem;
+}
+.workHello {
+  margin: 0 0 16px;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+.workTotals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.workTotal {
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+}
+.workTotal strong {
+  font-size: 1.5rem;
+}
+.workList {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workCard {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+}
+.workHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.workHead h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.workFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.workFacts dt {
+  color: var(--muted-foreground);
+  font-size: 0.9rem;
+}
+.workFacts dd {
+  margin: 0;
+  font-weight: 600;
+}
+/* Catalog: number of products and the sort menu, above the grid. */
+.resultBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-block: 16px 12px;
+}
+.resultBar p {
+  margin: 0;
+}
+.sort {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.sort select {
+  min-height: 40px;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  font: inherit;
+}
+/* Cart: − quantity + */
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.stepper button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  cursor: pointer;
+}
+.stepper button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.stepper[aria-busy="true"] {
+  opacity: 0.7;
+}
+.stepper .qty {
+  width: 64px;
+  text-align: center;
+}
+/* Orders: how many orders sit behind each tab. */
+.tabCount {
+  display: inline-block;
+  min-width: 1.5rem;
+  margin-inline-start: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 0.8rem;
+  text-align: center;
 }

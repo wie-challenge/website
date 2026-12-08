@@ -154,6 +154,16 @@ export interface WellnessSettings {
   consent: WellnessConsentState;
 }
 
+export interface WellnessDeviceItem {
+  id: string;
+  label: string;
+  source: 'SIMULATOR' | 'PHYSICAL';
+  status: 'PAIRING' | 'ACTIVE' | 'REVOKED' | 'UNPAIRED' | 'LOST';
+  pairedAt: string | null;
+  lastSeenAt: string | null;
+  lastSequence: number;
+}
+
 export interface DeduplicationResult {
   acceptedEvents: WellnessEvent[];
   duplicateIds: string[];

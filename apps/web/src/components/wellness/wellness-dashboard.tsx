@@ -1,9 +1,11 @@
 'use client';
+import { useI18n } from '@/i18n/client';
 
 import { WELLNESS_SETTINGS_LIMITS, wellnessSettingsPatchSchema } from '@nasj/contracts';
 import type {
   DailyWellnessSummary,
   WeeklyWellnessSummary,
+  WellnessDeviceItem,
   WellnessDeviceStatus,
   WellnessSettings,
 } from '@nasj/contracts';
@@ -18,31 +20,17 @@ import {
   type WellnessLocale,
 } from './wellness-i18n';
 
-type WellnessDeviceItem = {
-  id: string;
-  label: string;
-  source: 'SIMULATOR' | 'PHYSICAL';
-  status: string;
-  pairedAt: string | null;
-  lastSeenAt: string | null;
-  lastSequence: number;
-};
-const MINUTES_PER_MILLISECOND = 1 / 60_000;
-const reminderMinutesRange = {
-  min: Math.ceil(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs.min * MINUTES_PER_MILLISECOND),
-  max: Math.floor(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs.max * MINUTES_PER_MILLISECOND),
-};
-const restResetMinutesRange = {
-  min: Math.ceil(WELLNESS_SETTINGS_LIMITS.restResetMs.min * MINUTES_PER_MILLISECOND),
-  max: Math.floor(WELLNESS_SETTINGS_LIMITS.restResetMs.max * MINUTES_PER_MILLISECOND),
-};
-const cooldownMinutesRange = {
-  min: Math.ceil(WELLNESS_SETTINGS_LIMITS.cooldownMs.min * MINUTES_PER_MILLISECOND),
-  max: Math.floor(WELLNESS_SETTINGS_LIMITS.cooldownMs.max * MINUTES_PER_MILLISECOND),
-};
+const minutesRange = (limits: { min: number; max: number }) => ({
+  min: Math.ceil(limits.min / 60_000),
+  max: Math.floor(limits.max / 60_000),
+});
+const reminderMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs);
+const restResetMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.restResetMs);
+const cooldownMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.cooldownMs);
 
 export function WellnessDashboard({ initialDate }: { initialDate: string }) {
-  const [locale, setLocale] = useState<WellnessLocale>('fr');
+  // Follows the language chosen for the whole site (EN · FR · ع in the header).
+  const locale: WellnessLocale = useI18n().locale;
   const [selectedDate, setSelectedDate] = useState<string>(initialDate);
   const [daily, setDaily] = useState<DailyWellnessSummary | null>(null);
   const [weekly, setWeekly] = useState<WeeklyWellnessSummary | null>(null);
@@ -279,23 +267,6 @@ export function WellnessDashboard({ initialDate }: { initialDate: string }) {
           <p className="text-sm text-black/70">{copy.pageSubtitle}</p>
           <p className="text-xs font-medium text-emerald-800">{copy.privacyNotice}</p>
         </div>
-
-        <fieldset className="flex flex-wrap items-center gap-2 border-0 p-0" aria-label="Language">
-          {(['fr', 'ar', 'en'] as const).map((loc) => (
-            <button
-              key={loc}
-              type="button"
-              onClick={() => setLocale(loc)}
-              className={`rounded-md border px-3 py-1.5 text-xs font-medium transition ${
-                locale === loc
-                  ? 'border-black bg-black text-white'
-                  : 'border-black/20 bg-white text-black hover:bg-black/5'
-              }`}
-            >
-              {getWellnessCopy(loc).langLabel}
-            </button>
-          ))}
-        </fieldset>
       </header>
 
       {device?.connectionState === 'connected' && device.provenance === 'simulated' ? (

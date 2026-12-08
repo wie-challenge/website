@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
+import { useT } from '@/i18n/client';
 import styles from './modal.module.css';
 
 export function Modal({
@@ -17,6 +18,7 @@ export function Modal({
   description?: string;
   children: ReactNode;
 }) {
+  const t = useT();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -26,13 +28,13 @@ export function Modal({
           {...(description ? {} : { 'aria-describedby': undefined })}
         >
           <div className={styles.head}>
-            <Dialog.Title className={styles.title}>{title}</Dialog.Title>
-            <Dialog.Close className={styles.close} aria-label="Close">
+            <Dialog.Title className={styles.title}>{t(title)}</Dialog.Title>
+            <Dialog.Close className={styles.close} aria-label={t('Close')}>
               <X size={20} aria-hidden="true" />
             </Dialog.Close>
           </div>
           {description && (
-            <Dialog.Description className={styles.description}>{description}</Dialog.Description>
+            <Dialog.Description className={styles.description}>{t(description)}</Dialog.Description>
           )}
           {children}
         </Dialog.Content>

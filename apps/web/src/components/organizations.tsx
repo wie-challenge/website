@@ -1,4 +1,5 @@
 'use client';
+import { useT } from '@/i18n/client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -488,6 +489,7 @@ function Invitations({ path, roles }: { path: string; roles: BusinessRole[] }) {
   );
 }
 export function AcceptInvitation() {
+  const t = useT();
   const [token, setToken] = useState('');
   const [done, setDone] = useState(false);
   const [session, setSession] = useState<{ user: { email: string } } | null | undefined>(undefined);
@@ -500,9 +502,9 @@ export function AcceptInvitation() {
     try {
       setSession(await apiFetch<{ user: { email: string } } | null>('/api/auth/get-session'));
     } catch (failure) {
-      setSessionError(failure instanceof Error ? failure.message : 'Unable to check sign-in.');
+      setSessionError(failure instanceof Error ? failure.message : t('Unable to check sign-in.'));
     }
-  }, []);
+  }, [t]);
   useEffect(() => {
     if (initialized.current) return;
     initialized.current = true;
@@ -516,26 +518,29 @@ export function AcceptInvitation() {
   }, [checkSession]);
   return (
     <Workspace
-      title="Join your organization."
-      description="Accept your invitation using the verified account with the invited email address."
+      title={t('Join your organization.')}
+      description={t(
+        'Accept your invitation using the verified account with the invited email address.',
+      )}
     >
       {done ? (
         <p className="notice success" role="status">
-          Invitation accepted. <Link href="/settings/organizations">Open your organizations</Link>.
+          {t('Invitation accepted.')}{' '}
+          <Link href="/settings/organizations">{t('Open your organizations')}</Link>
         </p>
       ) : !token ? (
-        <p>Open the invitation link from your email to continue.</p>
+        <p>{t('Open the invitation link from your email to continue.')}</p>
       ) : sessionError ? (
         <ResourceState loading={false} error={sessionError} retry={checkSession} />
       ) : session === undefined ? (
-        <p role="status">Checking sign-in…</p>
+        <p role="status">{t('Checking sign-in…')}</p>
       ) : session ? (
         <section className="panel">
           <p>
-            Signed in as <strong>{session.user.email}</strong>.
+            {t('Signed in as')} <strong>{session.user.email}</strong>
           </p>
           <ActionForm
-            label="Accept invitation"
+            label={t('Accept invitation')}
             successMessage=""
             action={async () => {
               await apiFetch('/api/v1/invitations/accept', { method: 'POST', body: { token } });
@@ -544,7 +549,7 @@ export function AcceptInvitation() {
             }}
           />
           <ActionForm
-            label="Use a different account"
+            label={t('Use a different account')}
             successMessage=""
             action={async () => {
               await apiFetch('/api/auth/sign-out', { method: 'POST' });
@@ -556,7 +561,9 @@ export function AcceptInvitation() {
       ) : (
         <section className="panel invitation-auth">
           <p>
-            Keep this page open while you sign in. Your invitation stays here until you accept it.
+            {t(
+              'Keep this page open while you sign in. Your invitation stays here until you accept it.',
+            )}
           </p>
           {registrationMessage && (
             <p className="notice success" role="status">
@@ -572,11 +579,13 @@ export function AcceptInvitation() {
             onRegistered={() => {
               setMode('login');
               setRegistrationMessage(
-                'If this address is eligible, a verification email has been sent. Open it in another tab, complete verification, then sign in here to accept your invitation.',
+                t(
+                  'If this address is eligible, a verification email has been sent. Open it in another tab, complete verification, then sign in here to accept your invitation.',
+                ),
               );
             }}
           />
-          <nav className="auth-links" aria-label="Invitation account options">
+          <nav className="auth-links" aria-label={t('Invitation account options')}>
             <button
               type="button"
               className="text-button"
@@ -585,13 +594,13 @@ export function AcceptInvitation() {
                 setRegistrationMessage('');
               }}
             >
-              {mode === 'login' ? 'Create an account here' : 'I already have an account'}
+              {mode === 'login' ? t('Create an account here') : t('I already have an account')}
             </button>
             <Link href="/auth/verify-email" target="_blank" rel="noopener noreferrer">
-              Verify or resend email in another tab
+              {t('Verify or resend email in another tab')}
             </Link>
             <Link href="/auth/forgot-password" target="_blank" rel="noopener noreferrer">
-              Reset your password in another tab
+              {t('Reset your password in another tab')}
             </Link>
           </nav>
         </section>

@@ -44,8 +44,10 @@ PostgreSQL/mail/authentication setup from [local development](local-development.
 
 5. Sign in with an active, verified NASJ user. Open Nasouj from the existing app shell and
    submit a question. The fake response identifies itself as a test and acknowledges missing
-   verified knowledge. Language selection supports English, French and Arabic. Context and
-   feedback remain in component memory; feedback is not submitted or persisted.
+   verified knowledge. Nasouj follows the site language (EN · FR · ع at the top of the page); it
+   has no language buttons of its own. The header shows "Connected" or
+   "Offline" (`GET /api/v1/assistant/status`). Conversations are saved in the browser only
+   (see "Widget" below); nothing about them is stored on the server.
 
 Local Ollama: run your own private runtime and install a model appropriate to your actual RAM
 and CPU/GPU budget. No model is selected or downloaded automatically. Set `NASJ_CHAT_PROVIDER=ollama`,
@@ -90,7 +92,8 @@ concurrency coordination is deferred.
 HTTP disconnects/timeouts close the broker connection and delete its reply queue. The worker
 abandons delivery when the reply queue disappears; an in-progress provider may continue until
 its next output or bounded provider deadline. There is no immediate provider cancellation RPC.
-Timeouts, malformed output, empty output, tool-call output and truncated streams fail safely.
+Timeouts, malformed output, empty output, tool calls when no tools were offered and truncated
+streams fail safely.
 Provider generation is attempted once; expired and redelivered messages are discarded, preventing
 partial-answer replay. The robust Python connection reconnects to the broker; new HTTP requests
 make fresh bounded connections. Restart the worker after a startup connection failure.
@@ -126,18 +129,151 @@ For a terminal timeout, confirm the worker consumes the correct broker/vhost and
 Ollama with the exact installed model. No error falls back to a fabricated answer. A partial
 reply followed by an error is incomplete and is excluded from subsequent context.
 
-## Next milestone and limits
+## Read tools and attached files (December 2026)
 
-RAG, citations, knowledge approval/status/provenance, role-filtered documents, durable history,
-submitted feedback and live platform tools are **NOT BUILT** by this milestone. Suggestions in
-existing UI copy are entry points, not retrieved evidence. Local-model safety instructions
-cannot guarantee factual accuracy or injection resistance. No model has authority to read
-records, perform payments or grant permissions; no tools execute at all.
+**Tools.** With `ASSISTANT_TOOLS_ENABLED=true` and `ASSISTANT_TOOL_TOKEN_SECRET`, each chat
+request carries a tool token. The token is HS256, lasts 90 seconds, and is bound to the user,
+session and request. Its claims list the user's allowed tools and attached file ids. The worker
+(`NASJ_CHAT_TOOLS_URL`) calls `POST /internal/mcp` with it. On every call the website re-checks:
 
-Milestone 2 should curate approved NASJ documents, label implemented/planned/simulated facts,
-add a testable retrieval baseline with source provenance and permission filtering, and evaluate
-uncertainty across EN/FR/AR and Tunisian Arabic. Milestone 3 can then add one NestJS-authorized,
-read-only order-status tool with resource and organization isolation tests.
+- the session, account status and MFA;
+- the user's current personas: only tools allowed for those personas are offered.
+
+The read-only tools are `search_products`, `get_my_cart`, `list_my_orders`, `get_order`,
+`list_my_notifications` and `get_my_work` (the badge counts), plus work views by persona:
+`list_my_products` and `get_artisanes_summary` (association), `list_payments_to_check` and
+`list_products_to_review` (finance, admin), `list_organizations_to_review` (operator, admin).
+Each calls the same `MarketService` method as the website, which keeps its own role check. They
+return small projections with no personal data: no artisane names, ID numbers, phones, emails
+or proof files.
+The worker makes at most 4 tool calls per answer; the website allows at most 10 internal calls
+per chat request. The widget shows a short label while a tool runs. No tool writes anything.
+
+**Attached files.** The widget's paperclip uploads one PNG, JPEG, WebP or PDF of up to 4 MB to
+`POST /api/v1/assistant/uploads`. It is stored in `AssistantUpload`, owned by the user, and
+deleted after 24 hours. When the chat references it, the website checks ownership and expiry,
+then lists its id in the token. The worker then:
+
+1. downloads it from `GET /internal/files/:id`;
+2. re-encodes images to JPEG at most 1536 px, which removes EXIF and GPS;
+3. for a PDF, takes the text layer of the first 5 pages, or renders 2 pages when it is a scan;
+4. asks a vision model for JSON: Super VL first, then Nano Omni (`NASJ_CHAT_VISION_*`);
+5. recomputes invoice line totals, subtotal, tax and total in code.
+
+The answering model gets an `<attached-file>` data block after the user's message, and is told
+to quote the NASJ arithmetic check rather than compute. A file that cannot be read is said
+plainly. Nothing is written to disk by the worker.
+
+## Voice input (December 2026)
+
+The widget's mic button records up to 30 s. The browser decodes the recording and resamples
+it to WAV (PCM 16-bit, mono, 16 kHz), because the speech models refuse the browsers' WebM and
+MP4. It sends that to `POST /api/v1/assistant/transcribe`. The returned text is added to the
+input box, where the user can fix it before sending. The site's `Permissions-Policy` allows the
+microphone for its own origin only (`microphone=(self)`).
+
+The worker listens on its own queue, `nasouj.transcribe.v1`, on a separate channel so a long
+answer never delays a transcript. It tries:
+
+1. ElevenLabs Scribe v2 (`NASJ_CHAT_ELEVENLABS_API_KEY`);
+2. Nemotron Nano Omni on the NVIDIA key, if that fails.
+
+On 6 Dec, with the owner's own recordings, Scribe v2 wrote Tunisian Derja as spoken, with French
+words in Latin script. Omni was perfect in English but unusable in Derja. Scribe v3 rewrote
+Derja into formal Arabic, so v2 is used, with the language left on auto-detect by default. In
+full screen, a "Speech language" setting (Automatic, English, French, Arabic) lets the user
+choose. English or French is sent to Scribe as `force: true` (`language_code` `eng` or `fra`).
+Arabic is never forced, because the `ara` hint turned Derja into formal Arabic. A cleanup step
+turns "NSG 1008" into "NSJ-1008". A daily cap (`NASJ_CHAT_MAX_DAILY_VOICE_SECONDS`, default
+1 hour) bounds spend.
+
+Recordings are not stored or logged. They go to ElevenLabs, or NVIDIA for the fallback, to be
+transcribed, and the privacy notice should name both. ElevenLabs' free plan does not allow
+commercial use, so production needs a paid plan.
+
+## Gift idea images (December 2026)
+
+Buyers can ask Nasouj to draw a gift idea. The tool `draw_gift_idea` is listed by the MCP
+endpoint and signed into the tool token for `BUYER_REPRESENTATIVE` only, but the worker runs
+it: a safety model checks the description (and refuses if it cannot answer), then FLUX.2 Klein
+draws one image. The worker saves it with `POST /internal/gift-ideas` (same tool token; one per
+chat message, 5 per user per day) as one of the user's 24-hour uploads, then sends an `image`
+event. The widget shows it from `GET /api/v1/assistant/uploads/:id` (owner only, images only)
+labelled "AI concept image, not a product photo", with a link to `/custom-request?idea=<id>`.
+That form pre-fills the photo, which is then uploaded as a normal `ORDER_PHOTO`.
+
+## Agent mode (December 2026)
+
+With `ASSISTANT_AGENT_ENABLED=true` (needs `ASSISTANT_TOOLS_ENABLED`), companies and
+associations get proposal tools. NASJ staff and women artisans get none.
+
+| Tool | Who | Card's Confirm calls |
+|---|---|---|
+| `propose_cart_quantity` (0 removes) | company | `PUT /market/cart/:productId` |
+| `propose_checkout` | company | `POST /market/cart/checkout` (card lists the lines and total) |
+| `propose_cancel_order` | company | `POST /market/orders/:id/cancel` |
+| `propose_custom_request` | company | `POST /market/orders/custom` with the drawn picture, or opens the form |
+| `propose_order_step` | company: `accept_price`, `refuse_price`, `confirm_delivery`, `rate` | `company-price`, `confirm`, `rate` |
+| `propose_order_step` | association: `accept_request`, `decline_request`, `propose_price`, `almost_ready`, `rate` | `accept`, `decline`, `price`, `almost-ready`, `rate` |
+| `propose_order_step` | association: `assign_artisanes`, `send_to_nasj`, `record_artisane_pay` | opens `/orders/:id` (needs names, delivery details or a file) |
+| `propose_open_page` | company: `billing_details`; association: `add_product`, `add_artisane` | opens the page |
+
+The tools only read and check, with the same rules as `MarketService` (for example a price must
+be waiting for the company; a request must be new for the association; the artisanes' pay
+cannot exceed the total). A step that does not apply returns `NOT_POSSIBLE_NOW` with the
+order's step. Which side the user is on comes from the order view: the association's view
+carries `acceptedAt`, the company's never does. The result carries an `action`, which the
+worker turns into an `action` event validated by `assistantActionSchema` (at most 3 different
+cards per answer; a repeat, for example after a fallback to the second model, is shown once).
+Confirm calls the endpoint with the user's own session and CSRF token, so every rule still
+applies. A checkout or custom request that fails is not retried from the card, because a
+timeout may hide a success. No artisane name, id or pay reaches the model. The model never
+writes anything.
+
+## Widget (December 2026)
+
+- Full screen: a button in the header; the side panel lists saved conversations, "New
+  conversation", delete, and "Keep my conversations on this device".
+- Saved conversations live in the browser's `localStorage`, per user id (at most 30, 60
+  messages each). Switching the setting off deletes them. Cards are never saved, so an old
+  proposal cannot be confirmed later. Gift idea images expire after 24 hours and are hidden.
+- Answers render a small Markdown subset (bold, lists, small tables) as React elements, never
+  HTML (`nasouj-text.tsx`).
+- Suggested questions are three picked at random per role and disappear after the first message.
+- There is no answer rating.
+- In the small window, a click or tap outside hides it, but not while Nasouj answers, a
+  recording runs, or something is typed or attached. Escape leaves full screen, or hides the
+  small window. The conversation stays, and a card that was already answered is not offered
+  again when the panel reopens.
+- When the site is in Arabic, all of Nasouj's own text (suggested questions, cards, buttons,
+  status) is Tunisian Derja; the rest of the site is formal Arabic. Answers follow the language
+  the user writes in.
+- Order tools return `nextStep` (who acts next, in plain words) and `waitingForYou` for each
+  order, so Nasouj can answer "what is waiting for me?".
+- "Talk to a person" opens `/support/cases` with the subject and the last three questions filled
+  in, as a personal case (seen by NASJ admins).
+
+## Women artisans (December 2026)
+
+An association can give one of its women her own login: "Give her a login" on the Artisanes
+page calls `POST /api/v1/market/women/:id/login`, which creates an invitation with the
+`ARTISAN` role only and `Invitation.artisanProfileId` set (migration
+`20261207120000_artisane_login`; a database check keeps such invitations to `[ARTISAN]`). On
+acceptance the coordinator must still be the association's active coordinator, her profile must
+still be managed by the association and have no login, and it is then linked to her account.
+`AccessService` gives the `ARTISAN` persona to a linked profile that is an `ARTISAN` member of
+an approved association that still manages her; she lands on `/my-work`
+(`GET /api/v1/market/my-work`: her orders, her pay, paid or not) and can open support cases.
+Nasouj gets the `artisane` profile (Derja first) and one tool, `get_my_artisane_work`. The seed
+links Rosa Bell to `rosa@green-hands.example`.
+
+## Limits
+
+Citations, history on the server (conversations are kept in the browser only), answer ratings,
+a per-organization agent switch and reading answers aloud are **NOT BUILT**. Gift idea images are concepts, not product photos or promises. Models can misread a digit, and safety instructions cannot
+guarantee factual accuracy or injection resistance. File content and tool results are labelled
+as data, never instructions. No model can perform payments, change records or grant
+permissions: it only prepares cards that the user confirms.
 
 When no broker is configured, the workspace continues to offer its built-in
 guide and labels those replies. Guide replies are excluded from live chat

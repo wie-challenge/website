@@ -201,6 +201,10 @@ export const marketWomanSchema = z
   })
   .strict();
 export type MarketWoman = z.infer<typeof marketWomanSchema>;
+// The association gives a woman her own login: she (or a relative) gets an invitation email.
+export const marketWomanLoginSchema = z
+  .object({ email: z.string().trim().toLowerCase().email().max(254) })
+  .strict();
 
 export type MarketProductView = {
   id: string;
@@ -298,6 +302,27 @@ export type MarketWomanView = {
   activeOrders: number;
   owed: string;
   paid: string;
+  login: 'NONE' | 'INVITED' | 'ACTIVE';
+  loginEmail: string | null;
+};
+// What a woman sees about her own work: only the orders she works on, and her own pay.
+export type MarketMyWorkView = {
+  name: string;
+  associationName: string | null;
+  owed: string;
+  paid: string;
+  orders: {
+    id: string;
+    code: string;
+    title: string;
+    quantity: number;
+    status: MarketOrderStatus;
+    neededBy: string | null;
+    estimatedFinish: string | null;
+    pay: string;
+    paidRecorded: boolean;
+    paymentChecked: boolean;
+  }[];
 };
 export type MarketPaymentView = {
   orderId: string;

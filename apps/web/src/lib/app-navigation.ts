@@ -1,5 +1,6 @@
 // Single source of truth for signed-in navigation. Add a route here, not in the layout.
 import type { OperationalPersona } from '@nasj/contracts';
+import { msg } from '@/i18n/config';
 export type NavIcon =
   | 'organization'
   | 'artisan'
@@ -266,24 +267,24 @@ export const dashboardActions: Record<
   ],
 };
 const people: NavSection = {
-  label: 'People',
+  label: msg('People'),
   items: [
     {
       href: '/nasj/organizations',
-      label: 'Companies and associations',
+      label: msg('Companies and associations'),
       icon: 'organization',
       count: 'organizations',
     },
   ],
 };
 const delivery: NavSection = {
-  label: 'Delivery',
-  items: [{ href: '/nasj/requests', label: 'Requests', icon: 'requests', count: 'requests' }],
+  label: msg('Delivery'),
+  items: [{ href: '/nasj/requests', label: msg('Requests'), icon: 'requests', count: 'requests' }],
 };
 const finance: NavSection = {
-  label: 'Finance',
+  label: msg('Finance'),
   items: [
-    { href: '/nasj/finance', label: 'Prices and invoices', icon: 'finance', count: 'finance' },
+    { href: '/nasj/finance', label: msg('Prices and invoices'), icon: 'finance', count: 'finance' },
   ],
 };
 const personaNavigation: Record<OperationalPersona, NavSection[]> = {
@@ -293,10 +294,10 @@ const personaNavigation: Record<OperationalPersona, NavSection[]> = {
     delivery,
     finance,
     {
-      label: 'Platform',
+      label: msg('Platform'),
       items: [
-        { href: '/admin/users', label: 'Users', icon: 'users' },
-        { href: '/admin/audit', label: 'Activity history', icon: 'audit' },
+        { href: '/admin/users', label: msg('Users'), icon: 'users' },
+        { href: '/admin/audit', label: msg('Activity history'), icon: 'audit' },
       ],
     },
   ],
@@ -305,22 +306,37 @@ const personaNavigation: Record<OperationalPersona, NavSection[]> = {
   NASJ_FINANCE: [finance],
   BUYER_REPRESENTATIVE: [
     {
-      label: 'Buy',
+      label: msg('Buy'),
       items: [
-        { href: '/catalog', label: 'Catalog', icon: 'catalog' },
-        { href: '/custom-request', label: 'Custom request', icon: 'custom' },
-        { href: '/cart', label: 'Cart', icon: 'cart', count: 'cart' },
-        { href: '/orders', label: 'Your orders', icon: 'orders', count: 'orders' },
+        { href: '/catalog', label: msg('Catalog'), icon: 'catalog' },
+        { href: '/custom-request', label: msg('Custom request'), icon: 'custom' },
+        { href: '/cart', label: msg('Cart'), icon: 'cart', count: 'cart' },
+        { href: '/orders', label: msg('Your orders'), icon: 'orders', count: 'orders' },
       ],
     },
   ],
   ASSOCIATION_COORDINATOR: [
     {
-      label: 'Association',
+      label: msg('Association'),
       items: [
-        { href: '/association/requests', label: 'Requests', icon: 'requests', count: 'requests' },
-        { href: '/association/products', label: 'Your products', icon: 'products' },
-        { href: '/association/artisanes', label: 'Artisanes', icon: 'artisan' },
+        {
+          href: '/association/requests',
+          label: msg('Requests'),
+          icon: 'requests',
+          count: 'requests',
+        },
+        { href: '/association/products', label: msg('Your products'), icon: 'products' },
+        { href: '/association/artisanes', label: msg('Artisanes'), icon: 'artisan' },
+      ],
+    },
+  ],
+  // She can reach NASJ directly (for example about her pay), not only through her association.
+  ARTISAN: [
+    {
+      label: msg('Your work'),
+      items: [
+        { href: '/my-work', label: msg('My work'), icon: 'tasks' },
+        { href: '/support/cases', label: msg('Help from NASJ'), icon: 'support' },
       ],
     },
   ],
@@ -335,29 +351,35 @@ export function workspaceNavigation(
     (org) => org.type !== 'INTERNAL' && org.approvalStatus === 'APPROVED',
   );
   sections.push({
-    label: 'Account',
+    label: msg('Account'),
     items: [
-      ...(own ? [{ href: '/team', label: 'Your team', icon: 'users' as const }] : []),
-      ...(!personas.includes('PLATFORM_ADMIN')
-        ? [{ href: '/wellness', label: 'Personal wellness', icon: 'privacy' as const }]
+      // An artisane belongs to her association but does not manage its team.
+      ...(own && personas.some((p) => p !== 'ARTISAN')
+        ? [{ href: '/team', label: msg('Your team'), icon: 'users' as const }]
         : []),
-      { href: '/settings/profile', label: 'Your profile', icon: 'profile' },
+      ...(!personas.includes('PLATFORM_ADMIN')
+        ? [{ href: '/wellness', label: msg('Personal wellness'), icon: 'privacy' as const }]
+        : []),
+      { href: '/settings/profile', label: msg('Your profile'), icon: 'profile' },
     ],
   });
   return sections;
 }
 export function workspaceRoleLabel(
   context: import('@nasj/contracts').IdentityContext | null | undefined,
+  // Translates each role name; pass useT() from a component.
+  t: (text: string) => string = (text) => text,
 ) {
   const labels = {
-    PLATFORM_ADMIN: 'NASJ admin',
-    NASJ_OPERATOR: 'NASJ operator',
-    NASJ_COORDINATOR: 'NASJ coordinator',
-    NASJ_FINANCE: 'NASJ finance',
-    BUYER_REPRESENTATIVE: 'Company representative',
-    ASSOCIATION_COORDINATOR: 'Association representative',
+    PLATFORM_ADMIN: msg('NASJ admin'),
+    NASJ_OPERATOR: msg('NASJ operator'),
+    NASJ_COORDINATOR: msg('NASJ coordinator'),
+    NASJ_FINANCE: msg('NASJ finance'),
+    BUYER_REPRESENTATIVE: msg('Company representative'),
+    ASSOCIATION_COORDINATOR: msg('Association representative'),
+    ARTISAN: msg('Artisane'),
   };
-  return context?.personas.map((p) => labels[p]).join(' · ') || 'Your account';
+  return context?.personas.map((p) => t(labels[p])).join(' · ') || t('Your account');
 }
 
 export function isActive(pathname: string, item: NavItem) {

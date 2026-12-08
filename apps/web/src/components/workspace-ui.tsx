@@ -10,6 +10,8 @@ import {
   useId,
 } from 'react';
 import type { ReactNode, FormEvent } from 'react';
+import { useT } from '@/i18n/client';
+import { msg } from '@/i18n/config';
 import { apiFetch, ApiError } from '@/lib/api';
 import Link from 'next/link';
 import { useHydrated } from '@/lib/use-hydrated';
@@ -20,9 +22,9 @@ import { Button } from './ui/button';
 import { Input as ShadcnInput } from './ui/input';
 import { Label } from './ui/label';
 import { NativeSelect } from './ui/native-select';
-import { Alert, AlertDescription } from './ui/alert';
-import { ArrowLeft, CircleCheck, LoaderCircle, ArrowUpRight } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { Modal } from './ui/modal';
+import { toast } from './ui/toast';
 
 const FieldErrors = createContext<Record<string, string[]>>({});
 export function useFieldError(name: string) {
@@ -48,7 +50,9 @@ export function useResource<T>(path: string) {
       if (requestVersion === version.current) {
         setResult(null);
         setNeedsMfa(failure instanceof ApiError && failure.detail.code === 'MFA_REQUIRED');
-        setError(failure instanceof Error ? failure.message : 'Unable to load this workspace.');
+        setError(
+          failure instanceof Error ? failure.message : msg('Unable to load this workspace.'),
+        );
       }
     } finally {
       if (requestVersion === version.current) {
@@ -105,14 +109,15 @@ export function Workspace({
   back?: string;
   actions?: ReactNode;
 }) {
-  const [feedback, setFeedback] = useState('');
+  const t = useT();
   return (
-    <FeedbackContext.Provider value={setFeedback}>
+    // Success messages from forms on this page pop up at the bottom (see ui/toast).
+    <FeedbackContext.Provider value={toast}>
       <div className="page-heading">
         <div>
           {back && (
-            <Link className="page-back" href={back} aria-label="Back">
-              <ArrowLeft size={22} aria-hidden="true" />
+            <Link className="page-back" href={back} aria-label={t('Back')}>
+              <ArrowLeft className="flip-rtl" size={22} aria-hidden="true" />
             </Link>
           )}
           <h1>{title}</h1>
@@ -120,12 +125,6 @@ export function Workspace({
         </div>
         {actions}
       </div>
-      {feedback && (
-        <Alert className="notice success" role="status">
-          <CircleCheck aria-hidden="true" />
-          <AlertDescription>{feedback}</AlertDescription>
-        </Alert>
-      )}
       {children}
     </FeedbackContext.Provider>
   );
@@ -161,27 +160,40 @@ export function ResourceState({
   error,
   retry,
   needsMfa = false,
+  data,
+  shape = 'rows',
 }: {
   loading: boolean;
   error: string;
   retry: () => unknown;
   needsMfa?: boolean;
+  /** When data is already shown, a reload keeps it on screen instead of showing placeholders. */
+  data?: unknown;
+  /** The grey placeholders drawn while loading: list rows or product cards. */
+  shape?: 'rows' | 'cards';
 }) {
-  return loading ? (
-    <p className="resource-loading" role="status">
-      <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-      Loading workspace…
-    </p>
-  ) : error ? (
+  const t = useT();
+  return loading && data == null ? (
+    <div className={`skeleton skeleton-${shape}`} role="status">
+      <span className="sr-only">{t('Loading workspace…')}</span>
+      {[0, 1, 2].map((item) => (
+        <div className="skeleton-item" key={item} aria-hidden="true">
+          <span className="skeleton-block skeleton-media" />
+          <span className="skeleton-block skeleton-line" />
+          <span className="skeleton-block skeleton-line skeleton-short" />
+        </div>
+      ))}
+    </div>
+  ) : loading ? null : error ? (
     <div className="notice" role="alert">
-      <p>{error}</p>
+      <p>{t(error)}</p>
       {needsMfa && (
         <p>
-          <Link href="/settings/security">Set up or verify two-factor authentication</Link>
+          <Link href="/settings/security">{t('Set up or verify two-factor authentication')}</Link>
         </p>
       )}
       <Button variant="outline" type="button" onClick={retry}>
-        Try again
+        {t('Try again')}
       </Button>
     </div>
   ) : null;
@@ -203,6 +215,8 @@ export function ActionForm({
   className?: string;
   successMessage?: string;
 }) {
+  // Labels and messages arrive in English or already translated; t() leaves the latter as they are.
+  const t = useT();
   const ready = useHydrated();
   const feedback = useContext(FeedbackContext);
   const [pending, start] = useTransition();
@@ -227,12 +241,14 @@ export function ActionForm({
       try {
         await action(data);
         await onSuccess?.();
-        if (feedback) feedback(successMessage);
-        else setMessage(successMessage);
+        if (feedback) feedback(t(successMessage));
+        else setMessage(t(successMessage));
       } catch (failure) {
         setNeedsMfa(failure instanceof ApiError && failure.detail.code === 'MFA_REQUIRED');
         setFieldErrors(failure instanceof ApiError ? (failure.detail.fieldErrors ?? {}) : {});
-        setError(failure instanceof Error ? failure.message : 'Unable to save. Please try again.');
+        setError(
+          failure instanceof Error ? t(failure.message) : t('Unable to save. Please try again.'),
+        );
       }
     });
   }
@@ -242,11 +258,11 @@ export function ActionForm({
         <Modal
           open={awaitingConfirm !== null}
           onOpenChange={(open) => !open && setAwaitingConfirm(null)}
-          title={confirm}
+          title={t(confirm)}
         >
           <div className="modal-actions">
             <Button type="button" variant="outline" onClick={() => setAwaitingConfirm(null)}>
-              Go back
+              {t('Go back')}
             </Button>
             <Button
               type="button"
@@ -255,7 +271,7 @@ export function ActionForm({
                 setAwaitingConfirm(null);
               }}
             >
-              {label}
+              {t(label)}
             </Button>
           </div>
         </Modal>
@@ -264,7 +280,7 @@ export function ActionForm({
         <fieldset disabled={pending || !ready} aria-busy={pending}>
           {children}
           <Button type="submit" className="action-submit">
-            {pending ? 'Saving…' : label}
+            {pending ? t('Saving…') : t(label)}
           </Button>
         </fieldset>
       </FieldErrors.Provider>
@@ -279,7 +295,7 @@ export function ActionForm({
           {needsMfa && (
             <>
               {' '}
-              <Link href="/settings/security">Set up two-factor authentication</Link>.
+              <Link href="/settings/security">{t('Set up two-factor authentication')}</Link>.
             </>
           )}
         </p>
@@ -312,29 +328,50 @@ export function Input({
   maxLength?: number;
   autoComplete?: string;
 }) {
+  const t = useT();
   const id = useId();
   const errors = useFieldError(name);
+  const [visible, setVisible] = useState(false);
+  const password = type === 'password';
   return (
     <div className="field">
-      <Label htmlFor={id}>{label}</Label>
-      <ShadcnInput
-        id={id}
-        aria-invalid={errors.length ? true : undefined}
-        aria-describedby={errors.length ? `${id}-error` : undefined}
-        name={name}
-        defaultValue={value ?? ''}
-        type={type}
-        required={required}
-        min={min}
-        max={max}
-        step={step}
-        minLength={minLength}
-        maxLength={maxLength}
-        autoComplete={autoComplete}
-      />
+      <Label htmlFor={id}>
+        {label}
+        {required && <RequiredMark />}
+      </Label>
+      <div className="input-wrap">
+        <ShadcnInput
+          id={id}
+          // The name without the required star, as Select below does.
+          aria-label={label}
+          aria-invalid={errors.length ? true : undefined}
+          aria-describedby={errors.length ? `${id}-error` : undefined}
+          name={name}
+          defaultValue={value ?? ''}
+          type={password && visible ? 'text' : type}
+          required={required}
+          // Dates people choose for the future ("needed by", "expected on") start today.
+          min={min ?? (type === 'date' ? todayIso() : undefined)}
+          max={max}
+          step={step}
+          minLength={minLength}
+          maxLength={maxLength}
+          autoComplete={autoComplete}
+        />
+        {password && (
+          <button
+            type="button"
+            className="reveal"
+            aria-label={visible ? t('Hide {label}', { label }) : t('Show {label}', { label })}
+            onClick={() => setVisible((shown) => !shown)}
+          >
+            {visible ? t('Hide') : t('Show')}
+          </button>
+        )}
+      </div>
       {errors.length > 0 && (
         <p id={`${id}-error`} className="field-error">
-          {errors.join(' ')}
+          {errors.map((error) => t(error)).join(' ')}
         </p>
       )}
     </div>
@@ -353,11 +390,15 @@ export function Select({
   options: readonly string[] | readonly { value: string; label: string }[];
   required?: boolean;
 }) {
+  const t = useT();
   const id = useId();
   const errors = useFieldError(name);
   return (
     <div className="field">
-      <Label htmlFor={id}>{label}</Label>
+      <Label htmlFor={id}>
+        {label}
+        {required && <RequiredMark />}
+      </Label>
       <NativeSelect
         id={id}
         aria-label={label}
@@ -370,7 +411,7 @@ export function Select({
         {options.map((item) =>
           typeof item === 'string' ? (
             <option key={item} value={item}>
-              {humanize(item)}
+              {t(humanize(item))}
             </option>
           ) : (
             <option key={item.value} value={item.value}>
@@ -381,11 +422,21 @@ export function Select({
       </NativeSelect>
       {errors.length > 0 && (
         <p id={`${id}-error`} className="field-error">
-          {errors.join(' ')}
+          {errors.map((error) => t(error)).join(' ')}
         </p>
       )}
     </div>
   );
+}
+/** A star after the label of a field that must be filled in; screen readers hear "required". */
+function RequiredMark() {
+  return <span className="required-mark" aria-hidden="true" />;
+}
+/** Today in the user's own time zone, as the YYYY-MM-DD a date field uses. */
+export function todayIso() {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 export function humanize(value: string) {
   if (value === 'NASJ_OPERATOR') return 'NASJ operator';
@@ -406,6 +457,7 @@ export function Checkboxes({
   options: readonly string[];
   selected?: string[];
 }) {
+  const t = useT();
   return (
     <div className="check-options">
       {options.map((option) => (
@@ -416,7 +468,7 @@ export function Checkboxes({
             value={option}
             defaultChecked={selected.includes(option)}
           />
-          {humanize(option)}
+          {t(humanize(option))}
         </label>
       ))}
     </div>

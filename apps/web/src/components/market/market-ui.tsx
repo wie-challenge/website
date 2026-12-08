@@ -1,42 +1,50 @@
 'use client';
-import { useId, useState, type ComponentProps, type ReactNode } from 'react';
+import { useT } from '@/i18n/client';
+import { useId, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import {
   MARKET_MAX_FILE_BYTES,
   type MarketDelivery,
   type MarketOrderStatus,
   type MarketOrderView,
 } from '@nasj/contracts';
+import { msg } from '@/i18n/config';
+import { apiFetch } from '@/lib/api';
 import { Button } from '../ui/button';
 import { Modal } from '../ui/modal';
 import { ActionForm, Input, text } from '../workspace-ui';
 import styles from './market.module.css';
 
-export const money = (value: string | null | undefined) =>
-  value ? `${value} TND` : 'Price to confirm';
+type T = (text: string, vars?: Record<string, string | number>) => string;
+const same: T = (text, vars) =>
+  vars ? text.replace(/\{(\w+)\}/g, (m, k: string) => String(vars[k] ?? m)) : text;
+
+/** A price in dinars; pass useT()'s t so the currency and "to confirm" follow the language. */
+export const money = (value: string | null | undefined, t: T = same) =>
+  value ? t('{amount} TND', { amount: value }) : t('Price to confirm');
 export const defaultImage = '/marketplace/default.jpg';
 
 export type OrderAudience = 'company' | 'association' | 'nasj';
 
 const companySteps: { status: MarketOrderStatus; label: string }[] = [
-  { status: 'SENT', label: 'Request sent' },
-  { status: 'AWAITING_APPROVAL', label: 'Awaiting approval' },
-  { status: 'WORKING', label: 'Working on it' },
-  { status: 'AT_NASJ', label: 'Delivered to NASJ' },
-  { status: 'ON_THE_WAY', label: 'Coming to you' },
-  { status: 'DELIVERED', label: 'Delivered' },
+  { status: 'SENT', label: msg('Request sent') },
+  { status: 'AWAITING_APPROVAL', label: msg('Awaiting approval') },
+  { status: 'WORKING', label: msg('Working on it') },
+  { status: 'AT_NASJ', label: msg('Delivered to NASJ') },
+  { status: 'ON_THE_WAY', label: msg('Coming to you') },
+  { status: 'DELIVERED', label: msg('Delivered') },
 ];
 // Everyone follows the same order, each from their own point of view.
-export function journeyFor(order: MarketOrderView, audience: OrderAudience) {
+export function journeyFor(order: MarketOrderView, audience: OrderAudience, t: T = same) {
   if (audience === 'association') {
     const labels = [
-      'New request',
-      'Accepted',
-      'Artisanes working',
-      'Almost ready',
-      'Sent to NASJ',
-      'Received by NASJ',
-      `Sent to ${order.buyerName}`,
-      'Delivered',
+      t('New request'),
+      t('Accepted'),
+      t('Artisanes working'),
+      t('Almost ready'),
+      t('Sent to NASJ'),
+      t('Received by NASJ'),
+      t('Sent to {name}', { name: order.buyerName }),
+      t('Delivered'),
     ];
     let current = 0;
     if (order.acceptedAt) current = 1;
@@ -50,13 +58,13 @@ export function journeyFor(order: MarketOrderView, audience: OrderAudience) {
   }
   if (audience === 'nasj') {
     const labels = [
-      'Request received',
-      'Sent to association',
-      'In production',
-      'Received at NASJ',
-      'Quality checked',
-      'Packed and shipped',
-      'Delivered',
+      t('Request received'),
+      t('Sent to association'),
+      t('In production'),
+      t('Received at NASJ'),
+      t('Quality checked'),
+      t('Packed and shipped'),
+      t('Delivered'),
     ];
     let current = 0;
     if (order.status === 'AWAITING_APPROVAL') current = 1;
@@ -68,13 +76,13 @@ export function journeyFor(order: MarketOrderView, audience: OrderAudience) {
   }
   const index = companySteps.findIndex((step) => step.status === order.status);
   return {
-    labels: companySteps.map((step) => step.label),
+    labels: companySteps.map((step) => t(step.label)),
     current: order.status === 'DELIVERED' ? companySteps.length : index,
   };
 }
-export function statusLabel(order: MarketOrderView, audience: OrderAudience) {
-  if (order.status === 'CANCELLED') return 'Cancelled';
-  const { labels, current } = journeyFor(order, audience);
+export function statusLabel(order: MarketOrderView, audience: OrderAudience, t: T = same) {
+  if (order.status === 'CANCELLED') return t('Cancelled');
+  const { labels, current } = journeyFor(order, audience, t);
   return current >= labels.length ? labels[labels.length - 1] : labels[current];
 }
 export function StatusBadge({
@@ -84,65 +92,69 @@ export function StatusBadge({
   order: MarketOrderView;
   audience: OrderAudience;
 }) {
+  const t = useT();
   const tone =
     order.status === 'CANCELLED'
       ? styles.badgeRed
       : order.status === 'DELIVERED'
         ? styles.badgeGreen
         : '';
-  return <span className={`${styles.badge} ${tone}`}>{statusLabel(order, audience)}</span>;
+  return <span className={`${styles.badge} ${tone}`}>{statusLabel(order, audience, t)}</span>;
 }
-export function nextStepFor(order: MarketOrderView, audience: OrderAudience) {
+export function nextStepFor(order: MarketOrderView, audience: OrderAudience, t: T = same) {
   if (order.status === 'CANCELLED') return null;
   if (audience === 'company') {
     if (order.status === 'SENT' || order.status === 'AWAITING_APPROVAL')
       return order.priceStatus === 'COMPANY_REVIEW'
-        ? 'Your price is ready. Please accept it to start.'
-        : 'NASJ is arranging your request.';
+        ? t('Your price is ready. Please accept it to start.')
+        : t('NASJ is arranging your request.');
     if (order.status === 'WORKING')
       return order.estimatedFinish
-        ? `Being made by hand. Estimated ready on ${order.estimatedFinish}.`
-        : 'Your order is being made by hand.';
-    if (order.status === 'AT_NASJ') return 'NASJ is checking the quality.';
-    if (order.status === 'ON_THE_WAY') return 'On the way to you.';
+        ? t('Being made by hand. Estimated ready on {date}.', { date: order.estimatedFinish })
+        : t('Your order is being made by hand.');
+    if (order.status === 'AT_NASJ') return t('NASJ is checking the quality.');
+    if (order.status === 'ON_THE_WAY') return t('On the way to you.');
     return null;
   }
   if (audience === 'association') {
     if (order.status === 'AWAITING_APPROVAL' && !order.acceptedAt)
-      return 'NASJ sent you this request.';
+      return t('NASJ sent you this request.');
     if (order.status === 'AWAITING_APPROVAL' && order.priceStatus === 'WAITING_FOR_ASSOCIATION')
-      return 'NASJ is waiting for your price.';
+      return t('NASJ is waiting for your price.');
     if (order.status === 'WORKING' && !order.assignedAt)
-      return 'Choose the artisanes who will make this.';
-    if (order.status === 'AT_NASJ') return 'NASJ is checking the quality.';
-    if (order.status === 'ON_THE_WAY') return `On the way to ${order.buyerName}.`;
+      return t('Choose the artisanes who will make this.');
+    if (order.status === 'AT_NASJ') return t('NASJ is checking the quality.');
+    if (order.status === 'ON_THE_WAY') return t('On the way to {name}.', { name: order.buyerName });
   }
-  if (order.status === 'SENT') return 'Waiting for a coordinator to choose an association.';
+  if (order.status === 'SENT') return t('Waiting for a coordinator to choose an association.');
   if (order.status === 'AWAITING_APPROVAL') {
-    if (!order.acceptedAt) return 'Waiting for the association to answer.';
+    if (!order.acceptedAt) return t('Waiting for the association to answer.');
     if (order.priceStatus === 'WAITING_FOR_ASSOCIATION')
-      return 'Waiting for the association to propose a price.';
-    if (order.priceStatus === 'FINANCE_REVIEW') return 'NASJ finance is checking the price.';
-    if (order.priceStatus === 'COMPANY_REVIEW') return 'Waiting for the company to accept.';
+      return t('Waiting for the association to propose a price.');
+    if (order.priceStatus === 'FINANCE_REVIEW') return t('NASJ finance is checking the price.');
+    if (order.priceStatus === 'COMPANY_REVIEW') return t('Waiting for the company to accept.');
   }
   if (order.status === 'WORKING') {
-    if (!order.assignedAt) return 'Waiting for the association to assign artisanes.';
-    if (order.associationDelivery) return 'On the way to NASJ.';
+    if (!order.assignedAt) return t('Waiting for the association to assign artisanes.');
+    if (order.associationDelivery) return t('On the way to NASJ.');
     return order.estimatedFinish
-      ? `Being made. Estimated finish on ${order.estimatedFinish}.`
-      : 'Being made.';
+      ? t('Being made. Estimated finish on {date}.', { date: order.estimatedFinish })
+      : t('Being made.');
   }
   if (order.status === 'AT_NASJ')
-    return order.qualityStatus === 'PASSED' ? 'Ready to pack and ship.' : 'Needs a quality check.';
-  if (order.status === 'ON_THE_WAY') return 'On the way to the company.';
+    return order.qualityStatus === 'PASSED'
+      ? t('Ready to pack and ship.')
+      : t('Needs a quality check.');
+  if (order.status === 'ON_THE_WAY') return t('On the way to the company.');
   return null;
 }
 export function JourneyTracker({ labels, current }: { labels: string[]; current: number }) {
+  const t = useT();
   return (
     <ol
       className={styles.tracker}
-      style={{ gridTemplateColumns: `repeat(${labels.length}, minmax(0, 1fr))` }}
-      aria-label="Order journey"
+      style={{ '--steps': labels.length } as CSSProperties}
+      aria-label={t('Order journey')}
     >
       {labels.map((label, index) => {
         const state = index < current ? 'done' : index === current ? 'current' : 'upcoming';
@@ -230,13 +242,14 @@ export function ModalAction({
   );
 }
 export function DeliveryFields({ withTracking = false }: { withTracking?: boolean }) {
+  const t = useT();
   return (
     <>
-      <Input name="carrier" label="Delivery company" required />
-      <Input name="driverName" label="Delivery person" required />
-      <Input name="driverPhone" label="Phone" type="tel" required />
-      <Input name="expectedOn" label="Expected on" type="date" required />
-      {withTracking && <Input name="tracking" label="Tracking number (optional)" />}
+      <Input name="carrier" label={t('Delivery company')} required />
+      <Input name="driverName" label={t('Delivery person')} required />
+      <Input name="driverPhone" label={t('Phone')} type="tel" required />
+      <Input name="expectedOn" label={t('Expected on')} type="date" required />
+      {withTracking && <Input name="tracking" label={t('Tracking number (optional)')} />}
     </>
   );
 }
@@ -251,23 +264,24 @@ export function deliveryInput(data: FormData): MarketDelivery {
   };
 }
 export function DeliveryCard({ title, delivery }: { title: string; delivery: MarketDelivery }) {
+  const t = useT();
   return (
     <section className="panel">
       <h2>{title}</h2>
       <dl className={styles.facts}>
-        <dt>Delivery company</dt>
+        <dt>{t('Delivery company')}</dt>
         <dd>{delivery.carrier}</dd>
-        <dt>Delivery person</dt>
+        <dt>{t('Delivery person')}</dt>
         <dd>{delivery.driverName}</dd>
-        <dt>Phone</dt>
+        <dt>{t('Phone')}</dt>
         <dd>
           <a href={`tel:${delivery.driverPhone}`}>{delivery.driverPhone}</a>
         </dd>
-        <dt>Expected on</dt>
+        <dt>{t('Expected on')}</dt>
         <dd>{delivery.expectedOn}</dd>
         {delivery.tracking && (
           <>
-            <dt>Tracking number</dt>
+            <dt>{t('Tracking number')}</dt>
             <dd>{delivery.tracking}</dd>
           </>
         )}
@@ -300,7 +314,7 @@ export function FileField({
 function readBase64(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('This file could not be read.'));
+    reader.onerror = () => reject(new Error(msg('This file could not be read.')));
     reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
     reader.readAsDataURL(blob);
   });
@@ -317,29 +331,60 @@ async function shrinkImage(file: File) {
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, 'image/jpeg', 0.85),
   );
-  if (!blob) throw new Error('This image could not be prepared.');
+  if (!blob) throw new Error(msg('This image could not be prepared.'));
   return blob;
 }
 function safeName(name: string) {
   return name.replace(/[^a-zA-Z0-9_. -]/g, '_').slice(-100) || 'file';
 }
 export async function pdfPayload(file: File) {
-  if (file.size > MARKET_MAX_FILE_BYTES) throw new Error('Choose a PDF no larger than 4 MB.');
-  if ((await file.slice(0, 5).text()) !== '%PDF-') throw new Error('Choose a valid PDF file.');
+  if (file.size > MARKET_MAX_FILE_BYTES) throw new Error(msg('Choose a PDF no larger than 4 MB.'));
+  if ((await file.slice(0, 5).text()) !== '%PDF-') throw new Error(msg('Choose a valid PDF file.'));
   return { filename: safeName(file.name), mime: 'application/pdf', base64: await readBase64(file) };
 }
 export async function proofPayload(file: File) {
   return file.type === 'application/pdf' ? pdfPayload(file) : imagePayload(file);
 }
 export async function imagePayload(file: File) {
-  if (!file.type.startsWith('image/')) throw new Error('Choose an image file.');
+  if (!file.type.startsWith('image/')) throw new Error(msg('Choose an image file.'));
   const image = await shrinkImage(file);
-  if (image.size > MARKET_MAX_FILE_BYTES) throw new Error('Choose an image under 4 MB.');
+  if (image.size > MARKET_MAX_FILE_BYTES) throw new Error(msg('Choose an image under 4 MB.'));
   return {
     filename: `${safeName(file.name).replace(/\.[^.]+$/, '')}.jpg`,
     mime: 'image/jpeg',
     base64: await readBase64(image),
   };
+}
+// A gift idea image Nasouj drew: the buyer's own upload, kept 24 hours. Null if gone.
+export async function loadGiftIdea(id: string): Promise<File | null> {
+  if (!/^[a-z0-9]{20,40}$/.test(id)) return null;
+  const response = await fetch(`/api/v1/assistant/uploads/${id}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return null;
+  return new File([await response.blob()], 'nasouj-gift-idea.jpg', { type: 'image/jpeg' });
+}
+// Sends a custom request: the photo first, then the request. Used by the form and by Nasouj's
+// confirm card, both with the buyer's own session.
+export async function sendCustomRequest(
+  organizationId: string,
+  input: { title: string; description: string; quantity: number; neededBy?: string; file: File },
+) {
+  const photo = await apiFetch<{ id: string }>('/api/v1/market/files', {
+    method: 'POST',
+    body: { purpose: 'ORDER_PHOTO', organizationId, ...(await imagePayload(input.file)) },
+  });
+  return apiFetch<{ id: string }>('/api/v1/market/orders/custom', {
+    method: 'POST',
+    body: {
+      title: input.title,
+      description: input.description,
+      quantity: input.quantity,
+      photoFileId: photo.id,
+      ...(input.neededBy ? { neededBy: input.neededBy } : {}),
+    },
+  });
 }
 export function chosenFile(data: FormData, name: string) {
   const value = data.get(name);

@@ -104,6 +104,7 @@ with tempfile.TemporaryDirectory() as directory:
         z.writestr("release.tar.gz", payload)
         z.writestr("release.sha256", digest + "\n")
     shutil.rmtree(tmp / "release")
+    zip_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     run(fetch, dict(env, ZIP_DIGEST=zip_digest))
     assert (tmp / "release" / "release.tar.gz").read_bytes() == payload
 print("Delivery workflow regression checks passed")

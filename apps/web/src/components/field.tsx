@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { useT } from '@/i18n/client';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 export function Field({
@@ -19,6 +20,7 @@ export function Field({
   hint?: string;
   defaultValue?: string;
 }) {
+  const t = useT();
   const [visible, setVisible] = useState(false);
   const password = type === 'password';
   return (
@@ -43,10 +45,14 @@ export function Field({
           <button
             type="button"
             className="reveal"
-            aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+            aria-label={
+              visible
+                ? t('Hide {label}', { label: label.toLowerCase() })
+                : t('Show {label}', { label: label.toLowerCase() })
+            }
             onClick={() => setVisible((value) => !value)}
           >
-            {visible ? 'Hide' : 'Show'}
+            {visible ? t('Hide') : t('Show')}
           </button>
         )}
       </div>
@@ -57,7 +63,7 @@ export function Field({
       )}
       {error?.length ? (
         <span className="field-error" id={`${name}-error`}>
-          {error.join(' ')}
+          {error.map((text) => t(text)).join(' ')}
         </span>
       ) : null}
     </div>

@@ -29,6 +29,7 @@ import {
   type MarketRating,
   type MarketReview,
   type MarketTrackView,
+  type MarketMyWorkView,
   type MarketWoman,
   type MarketWomanView,
 } from '@nasj/contracts';
@@ -1206,6 +1207,13 @@ export class MarketService {
         displayName: true,
         region: true,
         marketDetail: { select: { idNumber: true, phone: true } },
+        user: { select: { email: true } },
+        invitations: {
+          where: { status: 'PENDING', expiresAt: { gt: new Date() } },
+          select: { email: true },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
         skills: { select: { craftSkillId: true, craftSkill: { select: { name: true } } } },
         marketOrders: {
           select: {
@@ -1237,6 +1245,8 @@ export class MarketService {
         ).length,
         owed: formatTnd(sum(false)),
         paid: formatTnd(sum(true)),
+        login: row.user ? 'ACTIVE' : row.invitations.length ? 'INVITED' : 'NONE',
+        loginEmail: row.user?.email ?? row.invitations[0]?.email ?? null,
       };
     });
   }
@@ -1329,6 +1339,122 @@ export class MarketService {
       });
     });
     return { id };
+  }
+  // Her own login: an invitation email to her address (or a relative's). When she accepts it,
+  // she joins the association with the ARTISAN role only and her profile is linked to her
+  // account (OrganizationsService.acceptInvitation). She then sees only her own work and pay.
+  async inviteWoman(actor: Actor, id: string, email: string) {
+    const context = await this.require(actor, 'ASSOCIATION_COORDINATOR');
+    const organizationId = this.associationOrg(context);
+    const token = randomBytes(32).toString('hex');
+    const association = await this.db.$transaction(async (tx) => {
+      const profile = await tx.artisanProfile.findFirst({
+        where: { id, managements: { some: { organizationId, endedAt: null } } },
+        select: { userId: true },
+      });
+      if (!profile) fail(404, 'NOT_FOUND', 'This artisane does not work with your association.');
+      if (profile.userId) fail(409, 'LOGIN_EXISTS', 'She already has her own login.');
+      // A new invitation replaces the old one (for example a mistyped address).
+      await tx.invitation.updateMany({
+        where: { artisanProfileId: id, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      const invitation = await tx.invitation.create({
+        data: {
+          organizationId,
+          email,
+          roles: ['ARTISAN'],
+          isManager: false,
+          artisanProfileId: id,
+          tokenHash: createHash('sha256').update(token).digest('hex'),
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+          createdByUserId: actor.id,
+        },
+      });
+      await audit(tx, actor, {
+        action: 'market.woman.invite',
+        targetType: 'Invitation',
+        targetId: invitation.id,
+        organizationId,
+        after: { artisanProfileId: id },
+      });
+      return tx.organization.findUniqueOrThrow({
+        where: { id: organizationId },
+        select: { name: true },
+      });
+    });
+    const url = new URL('/invitations/accept', this.config.PUBLIC_APP_URL);
+    url.hash = `token=${token}`;
+    this.mail.sendAction(email, `${association.name} invites you to NASJ`, {
+      title: `${association.name} gave you your own NASJ login`,
+      intro:
+        'Create your account with this email address, then accept the invitation. You will see the orders you work on and your pay. ' +
+        'اعملي حسابك بالإيميل هذا، وبعد اقبلي الدعوة. باش تشوفي الكوموندات اللي تخدم فيهم والفلوس متاعك.',
+      label: 'Accept the invitation',
+      url: url.toString(),
+    });
+    return { delivery: 'QUEUED' as const };
+  }
+  // A woman's own page: the orders she works on and her pay, nothing about anyone else.
+  async myWork(actor: Actor): Promise<MarketMyWorkView> {
+    const context = await this.access.context(actor);
+    const profileId = context.linkedArtisanProfileId;
+    if (!context.personas.includes('ARTISAN') || !profileId)
+      fail(403, 'FORBIDDEN', 'Only an artisane with her own login can see this page.');
+    const profile = await this.db.artisanProfile.findUniqueOrThrow({
+      where: { id: profileId },
+      select: {
+        displayName: true,
+        managements: {
+          where: { endedAt: null },
+          select: { organization: { select: { name: true } } },
+          take: 1,
+        },
+        marketOrders: {
+          select: {
+            payMillimes: true,
+            paidRecordedAt: true,
+            paymentCheckedAt: true,
+            order: {
+              select: {
+                id: true,
+                number: true,
+                title: true,
+                quantity: true,
+                status: true,
+                neededBy: true,
+                estimatedFinishAt: true,
+              },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        },
+      },
+    });
+    const live = profile.marketOrders.filter((item) => item.order.status !== 'CANCELLED');
+    const sum = (paid: boolean) =>
+      live
+        .filter((item) => Boolean(item.paidRecordedAt) === paid)
+        .reduce((total, item) => total + item.payMillimes, 0n);
+    return {
+      name: profile.displayName,
+      associationName: profile.managements[0]?.organization.name ?? null,
+      owed: formatTnd(sum(false)),
+      paid: formatTnd(sum(true)),
+      orders: profile.marketOrders.map((item) => ({
+        id: item.order.id,
+        code: `NSJ-${item.order.number}`,
+        title: item.order.title,
+        quantity: item.order.quantity,
+        status: item.order.status as MarketOrderStatus,
+        neededBy: isoDay(item.order.neededBy),
+        estimatedFinish: isoDay(item.order.estimatedFinishAt),
+        pay: formatTnd(item.payMillimes),
+        paidRecorded: Boolean(item.paidRecordedAt),
+        paymentChecked: Boolean(item.paymentCheckedAt),
+      })),
+    };
   }
 
   // The association's steps

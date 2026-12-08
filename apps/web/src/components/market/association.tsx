@@ -1,4 +1,6 @@
 'use client';
+import { useT } from '@/i18n/client';
+import { msg } from '@/i18n/config';
 import { FileSpreadsheet, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type {
@@ -66,12 +68,16 @@ async function readSheet(file: File): Promise<string[][]> {
   }
   return parseCsv((await file.text()).replace(/^﻿/, ''));
 }
-function rowsFromSheet(table: string[][]): Row[] {
+function rowsFromSheet(
+  table: string[][],
+  t: (text: string, vars?: Record<string, string>) => string,
+): Row[] {
   const [head, ...lines] = table.filter((line) => line.some((value) => value.trim()));
   const names = head?.map((name) => name.trim().toLowerCase()) ?? [];
   const missing = columns.filter((column) => column !== 'image_url' && !names.includes(column));
-  if (missing.length) throw new Error(`This sheet is missing: ${missing.join(', ')}.`);
-  if (!lines.length) throw new Error('This sheet has no products in it.');
+  if (missing.length)
+    throw new Error(t('This sheet is missing: {columns}.', { columns: missing.join(', ') }));
+  if (!lines.length) throw new Error(t('This sheet has no products in it.'));
   return lines.map((line) => {
     const cell = (column: (typeof columns)[number]) => line[names.indexOf(column)]?.trim() ?? '';
     const imageUrl = cell('image_url');
@@ -89,19 +95,20 @@ function rowsFromSheet(table: string[][]): Row[] {
 }
 
 const statusText = {
-  PENDING_REVIEW: 'Waiting for NASJ finance',
-  APPROVED: 'In the catalog',
-  REJECTED: 'Needs changes',
-  ARCHIVED: 'Removed',
+  PENDING_REVIEW: msg('Waiting for NASJ finance'),
+  APPROVED: msg('In the catalog'),
+  REJECTED: msg('Needs changes'),
+  ARCHIVED: msg('Removed'),
 };
 
 function ProductFields({ product }: { product?: MarketProductView }) {
+  const t = useT();
   const local = product?.imageUrl.startsWith('https://') ? product.imageUrl : '';
   return (
     <>
-      <Input name="name" label="Product name" value={product?.name} required />
+      <Input name="name" label={t('Product name')} value={product?.name} required />
       <div className="field">
-        <Label htmlFor="product-description">Description</Label>
+        <Label htmlFor="product-description">{t('Description')}</Label>
         <Textarea
           id="product-description"
           name="description"
@@ -110,29 +117,31 @@ function ProductFields({ product }: { product?: MarketProductView }) {
           required
         />
       </div>
-      <Input name="craft" label="Craft" value={product?.craft} required />
+      <Input name="craft" label={t('Craft')} value={product?.craft} required />
       <FileField
         name="image"
-        label="Photo"
+        label={t('Photo')}
         accept="image/png,image/jpeg,image/webp"
-        hint="Upload a photo, or paste a public link below. Without either we use a default picture."
+        hint={t(
+          'Upload a photo, or paste a public link below. Without either we use a default picture.',
+        )}
       />
-      <Input name="imageUrl" label="Or a public photo link" type="url" value={local} />
+      <Input name="imageUrl" label={t('Or a public photo link')} type="url" value={local} />
       <Input
         name="price"
-        label="Price per piece, excl. tax (TND)"
+        label={t('Price per piece, excl. tax (TND)')}
         value={product?.price}
         required
       />
       <Input
         name="artisanPay"
-        label="Artisanes' pay per piece (TND)"
+        label={t("Artisanes' pay per piece (TND)")}
         value={product?.artisanPay}
         required
       />
       <Input
         name="leadTimeDays"
-        label="Days to make an order"
+        label={t('Days to make an order')}
         type="number"
         min="1"
         value={product?.leadTimeDays}
@@ -140,7 +149,7 @@ function ProductFields({ product }: { product?: MarketProductView }) {
       />
       <Input
         name="minQuantity"
-        label="Minimum quantity"
+        label={t('Minimum quantity')}
         type="number"
         min="1"
         value={product?.minQuantity ?? 1}
@@ -172,6 +181,7 @@ async function productBody(data: FormData, organizationId: string | null | undef
 }
 
 function SheetButton({ onDone }: { onDone: () => unknown }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState<{ rows: Row[] } | null>(null);
   const [error, setError] = useState('');
@@ -179,24 +189,26 @@ function SheetButton({ onDone }: { onDone: () => unknown }) {
     <>
       <Button type="button" variant="outline" onClick={() => setOpen(true)}>
         <FileSpreadsheet size={16} aria-hidden="true" />
-        Upload a sheet
+        {t('Upload a sheet')}
       </Button>
       <Modal
         open={open}
         onOpenChange={setOpen}
-        title="Upload a sheet"
-        description="Use an Excel (.xlsx) or CSV file. Add a public photo link for each product, or we use a default picture."
+        title={t('Upload a sheet')}
+        description={t(
+          'Use an Excel (.xlsx) or CSV file. Add a public photo link for each product, or we use a default picture.',
+        )}
       >
         <p>
           <a
             download="nasj-products.csv"
             href={`data:text/csv;charset=utf-8,${encodeURIComponent(template)}`}
           >
-            Download the template
+            {t('Download the template')}
           </a>
         </p>
         <div className={styles.fileField}>
-          <label htmlFor="product-sheet">Your sheet</label>
+          <label htmlFor="product-sheet">{t('Your sheet')}</label>
           <input
             id="product-sheet"
             type="file"
@@ -207,10 +219,12 @@ function SheetButton({ onDone }: { onDone: () => unknown }) {
               setError('');
               if (!file) return;
               try {
-                setSheet({ rows: rowsFromSheet(await readSheet(file)) });
+                setSheet({ rows: rowsFromSheet(await readSheet(file), t) });
               } catch (failure) {
                 setError(
-                  failure instanceof Error ? failure.message : 'This sheet could not be read.',
+                  failure instanceof Error
+                    ? t(failure.message)
+                    : t('This sheet could not be read.'),
                 );
               }
             }}
@@ -224,7 +238,7 @@ function SheetButton({ onDone }: { onDone: () => unknown }) {
         {sheet && (
           <ActionForm
             label={`Import ${sheet.rows.length} products`}
-            successMessage="Imported. NASJ finance will review the prices."
+            successMessage={t('Imported. NASJ finance will review the prices.')}
             onSuccess={async () => {
               setSheet(null);
               setOpen(false);
@@ -240,10 +254,12 @@ function SheetButton({ onDone }: { onDone: () => unknown }) {
             <ul className={styles.muted}>
               {sheet.rows.slice(0, 5).map((row) => (
                 <li key={row.name}>
-                  {row.name}: {row.price} TND
+                  {row.name}: {money(row.price, t)}
                 </li>
               ))}
-              {sheet.rows.length > 5 && <li>and {sheet.rows.length - 5} more</li>}
+              {sheet.rows.length > 5 && (
+                <li>{t('and {count} more', { count: sheet.rows.length - 5 })}</li>
+              )}
             </ul>
           </ActionForm>
         )}
@@ -253,13 +269,16 @@ function SheetButton({ onDone }: { onDone: () => unknown }) {
 }
 
 export function AssociationProducts() {
+  const t = useT();
   const products = useResource<MarketProductView[]>('/api/v1/market/products/mine');
   const context = useResource<IdentityContext>('/api/v1/me/context');
   const organizationId = context.data?.coordinatorOrganizationId;
   return (
     <Workspace
-      title="Your products"
-      description="Everything your association can make. NASJ finance checks each price and the artisanes' pay before it appears in the catalog."
+      title={t('Your products')}
+      description={t(
+        "Everything your association can make. NASJ finance checks each price and the artisanes' pay before it appears in the catalog.",
+      )}
       actions={
         <div className={styles.actions}>
           <SheetButton onDone={products.reload} />
@@ -267,12 +286,12 @@ export function AssociationProducts() {
             label={
               <>
                 <Plus size={16} aria-hidden="true" />
-                Add product
+                {t('Add product')}
               </>
             }
-            title="Add a product"
-            submitLabel="Add product"
-            successMessage="Added. NASJ finance will review the price."
+            title={t('Add a product')}
+            submitLabel={t('Add product')}
+            successMessage={t('Added. NASJ finance will review the price.')}
             onSuccess={products.reload}
             action={async (data) =>
               apiFetch('/api/v1/market/products', {
@@ -289,7 +308,7 @@ export function AssociationProducts() {
       <ResourceState {...products} retry={products.reload} />
       {products.data?.length === 0 && (
         <div className={styles.empty}>
-          <p>You have no products yet. Add your first one above.</p>
+          <p>{t('You have no products yet. Add your first one above.')}</p>
         </div>
       )}
       {products.data && products.data.length > 0 && (
@@ -297,13 +316,13 @@ export function AssociationProducts() {
           <table className={styles.table}>
             <thead>
               <tr>
-                <th scope="col">Photo</th>
-                <th scope="col">Product</th>
-                <th scope="col">Price</th>
-                <th scope="col">Artisanes' pay</th>
-                <th scope="col">Status</th>
+                <th scope="col">{t('Photo')}</th>
+                <th scope="col">{t('Product')}</th>
+                <th scope="col">{t('Price')}</th>
+                <th scope="col">{t("Artisanes' pay")}</th>
+                <th scope="col">{t('Status')}</th>
                 <th scope="col">
-                  <span className="sr-only">Manage</span>
+                  <span className="sr-only">{t('Manage')}</span>
                   <MoreHorizontal size={16} aria-hidden="true" />
                 </th>
               </tr>
@@ -318,10 +337,10 @@ export function AssociationProducts() {
                     {product.name}
                     <p className={styles.muted}>{product.craft}</p>
                   </td>
-                  <td>{money(product.price)}</td>
-                  <td>{money(product.artisanPay)}</td>
+                  <td>{money(product.price, t)}</td>
+                  <td>{money(product.artisanPay, t)}</td>
                   <td>
-                    {statusText[product.status]}
+                    {t(statusText[product.status])}
                     {product.reviewNote && <p className={styles.muted}>{product.reviewNote}</p>}
                   </td>
                   <td>
@@ -330,9 +349,11 @@ export function AssociationProducts() {
                         label={<Pencil size={16} aria-label={`Edit ${product.name}`} />}
                         variant="outline"
                         title={`Edit ${product.name}`}
-                        description="Your changes go back to NASJ finance before they appear in the catalog."
-                        submitLabel="Save changes"
-                        successMessage="Saved. NASJ finance will review it."
+                        description={t(
+                          'Your changes go back to NASJ finance before they appear in the catalog.',
+                        )}
+                        submitLabel={t('Save changes')}
+                        successMessage={t('Saved. NASJ finance will review it.')}
                         onSuccess={products.reload}
                         action={async (data) =>
                           apiFetch(`/api/v1/market/products/${product.id}`, {
@@ -347,9 +368,9 @@ export function AssociationProducts() {
                         label={<Trash2 size={16} aria-label={`Remove ${product.name}`} />}
                         variant="outline"
                         title={`Remove ${product.name}?`}
-                        description="It leaves the catalog. Past orders keep their records."
-                        submitLabel="Remove product"
-                        successMessage="Product removed."
+                        description={t('It leaves the catalog. Past orders keep their records.')}
+                        submitLabel={t('Remove product')}
+                        successMessage={t('Product removed.')}
                         onSuccess={products.reload}
                         action={() =>
                           apiFetch(`/api/v1/market/products/${product.id}/archive`, {
@@ -371,13 +392,14 @@ export function AssociationProducts() {
 
 type Craft = { id: string; name: string };
 function ArtisaneFields({ crafts, woman }: { crafts: Craft[]; woman?: MarketWomanView }) {
+  const t = useT();
   return (
     <>
-      <Input name="name" label="Full name" value={woman?.name} required />
-      <Input name="idNumber" label="ID number" value={woman?.idNumber} required />
-      <Input name="phone" label="Phone (optional)" type="tel" value={woman?.phone} />
-      <Input name="region" label="Region" value={woman?.region} required />
-      <p className={styles.muted}>What can she make?</p>
+      <Input name="name" label={t('Full name')} value={woman?.name} required />
+      <Input name="idNumber" label={t('ID number')} value={woman?.idNumber} required />
+      <Input name="phone" label={t('Phone (optional)')} type="tel" value={woman?.phone} />
+      <Input name="region" label={t('Region')} value={woman?.region} required />
+      <p className={styles.muted}>{t('What can she make?')}</p>
       <div className={styles.choiceList}>
         {crafts.map((craft) => (
           <label key={craft.id}>
@@ -394,7 +416,7 @@ function ArtisaneFields({ crafts, woman }: { crafts: Craft[]; woman?: MarketWoma
       <div className={styles.choiceList}>
         <label>
           <input type="checkbox" name="agreed" required defaultChecked={Boolean(woman)} />
-          <span>She agreed to work with us and to have these details recorded.</span>
+          <span>{t('She agreed to work with us and to have these details recorded.')}</span>
         </label>
       </div>
     </>
@@ -409,25 +431,62 @@ const artisaneBody = (data: FormData) => ({
   agreed: data.get('agreed') === 'on',
 });
 
+// Her own login (optional): she, or a relative, gets an invitation email. She then sees only
+// the orders she works on and her pay, and can ask Nasouj about them in Derja.
+function WomanLogin({ woman, onDone }: { woman: MarketWomanView; onDone: () => unknown }) {
+  const t = useT();
+  if (woman.login === 'ACTIVE') return <span className={styles.muted}>{t('Active')}</span>;
+  return (
+    <ModalAction
+      label={woman.login === 'INVITED' ? t('Invited · send again') : t('Give her a login')}
+      variant="outline"
+      title={t('A login for {name}', { name: woman.name })}
+      description={t(
+        'She gets an email to create her account. She will see only the orders she works on and her pay, and can ask Nasouj about them in Derja.',
+      )}
+      submitLabel={t('Send the invitation')}
+      successMessage={t('Invitation sent.')}
+      onSuccess={onDone}
+      action={(data) =>
+        apiFetch(`/api/v1/market/women/${woman.id}/login`, {
+          method: 'POST',
+          body: { email: text(data, 'email') },
+        })
+      }
+    >
+      <Input
+        name="email"
+        label={t("Her email (or a relative's)")}
+        type="email"
+        value={woman.loginEmail ?? undefined}
+        required
+      />
+    </ModalAction>
+  );
+}
+
 export function AssociationArtisanes() {
+  const t = useT();
   const women = useResource<MarketWomanView[]>('/api/v1/market/women');
   const crafts = useResource<Craft[]>('/api/v1/market/crafts');
   return (
     <Workspace
-      title="Artisanes"
-      description="The women who work with your association, what each one can make, and what they are owed."
+      title={t('Artisanes')}
+      description={t(
+        'The women who work with your association, what each one can make, and what they are owed.',
+      )}
       actions={
         crafts.data && (
           <ModalAction
             label={
               <>
                 <Plus size={16} aria-hidden="true" />
-                Add artisane
+                {t('Add artisane')}
               </>
             }
-            title="Add an artisane"
-            submitLabel="Add artisane"
-            successMessage="Added."
+            title={t('Add an artisane')}
+            submitLabel={t('Add artisane')}
+            successMessage={t('Added.')}
             onSuccess={women.reload}
             action={(data) =>
               apiFetch('/api/v1/market/women', { method: 'POST', body: artisaneBody(data) })
@@ -441,7 +500,7 @@ export function AssociationArtisanes() {
       <ResourceState {...women} retry={women.reload} />
       {women.data?.length === 0 && (
         <div className={styles.empty}>
-          <p>Nobody yet. Add your first artisane above.</p>
+          <p>{t('Nobody yet. Add your first artisane above.')}</p>
         </div>
       )}
       {women.data && women.data.length > 0 && (
@@ -449,15 +508,16 @@ export function AssociationArtisanes() {
           <table className={styles.table}>
             <thead>
               <tr>
-                <th scope="col">Name</th>
-                <th scope="col">ID</th>
-                <th scope="col">Region</th>
-                <th scope="col">Can make</th>
-                <th scope="col">Active orders</th>
-                <th scope="col">Owed</th>
-                <th scope="col">Paid</th>
+                <th scope="col">{t('Name')}</th>
+                <th scope="col">{t('ID')}</th>
+                <th scope="col">{t('Region')}</th>
+                <th scope="col">{t('Can make')}</th>
+                <th scope="col">{t('Active orders')}</th>
+                <th scope="col">{t('Owed')}</th>
+                <th scope="col">{t('Paid')}</th>
+                <th scope="col">{t('Her login')}</th>
                 <th scope="col">
-                  <span className="sr-only">Manage</span>
+                  <span className="sr-only">{t('Manage')}</span>
                 </th>
               </tr>
             </thead>
@@ -465,20 +525,23 @@ export function AssociationArtisanes() {
               {women.data.map((woman) => (
                 <tr key={woman.id}>
                   <td>{woman.name}</td>
-                  <td>{woman.idNumber || 'Not set'}</td>
+                  <td>{woman.idNumber || t('Not set')}</td>
                   <td>{woman.region}</td>
-                  <td>{woman.skills.join(', ') || 'Not set'}</td>
+                  <td>{woman.skills.join(', ') || t('Not set')}</td>
                   <td>{woman.activeOrders}</td>
-                  <td>{money(woman.owed)}</td>
-                  <td>{money(woman.paid)}</td>
+                  <td>{money(woman.owed, t)}</td>
+                  <td>{money(woman.paid, t)}</td>
+                  <td>
+                    <WomanLogin woman={woman} onDone={women.reload} />
+                  </td>
                   <td>
                     {crafts.data && (
                       <ModalAction
                         label={<Pencil size={16} aria-label={`Edit ${woman.name}`} />}
                         variant="outline"
                         title={`Edit ${woman.name}`}
-                        submitLabel="Save changes"
-                        successMessage="Saved."
+                        submitLabel={t('Save changes')}
+                        successMessage={t('Saved.')}
                         onSuccess={women.reload}
                         action={(data) =>
                           apiFetch(`/api/v1/market/women/${woman.id}`, {

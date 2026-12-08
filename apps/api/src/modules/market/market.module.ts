@@ -8,5 +8,6 @@ import { MarketService } from './market.service.js';
   imports: [FoundationModule, MailModule, OrganizationsModule],
   controllers: [MarketController],
   providers: [MarketService],
+  exports: [MarketService],
 })
 export class MarketModule {}

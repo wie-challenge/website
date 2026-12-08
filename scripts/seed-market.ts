@@ -139,6 +139,14 @@ const people: {
     manager: true,
     coordinator: true,
   },
+  // A woman artisan with her own login (the "My work" page), linked to Rosa Bell below.
+  {
+    key: 'artisane',
+    name: 'Rosa Bell',
+    email: 'rosa@green-hands.example',
+    org: 'green-hands',
+    roles: ['ARTISAN'],
+  },
   {
     key: 'newcompany',
     name: 'Daniel Reed',
@@ -596,6 +604,11 @@ try {
         },
       });
   }
+  // Rosa Bell's own login: her profile is linked to her account, as an accepted invitation does.
+  await db.artisanProfile.updateMany({
+    where: { id: artisaneIds.get('Rosa Bell') as string, userId: null },
+    data: { userId: uid('artisane') },
+  });
   const productIds = new Map<string, string>();
   for (const product of products) {
     const existing = await db.marketProduct.findFirst({

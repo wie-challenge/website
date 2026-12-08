@@ -5,6 +5,8 @@ import { usePathname } from 'next/navigation';
 import { Popover } from 'radix-ui';
 import { useCallback, useEffect, useState } from 'react';
 import type { MarketCounts, MarketNotificationsView } from '@nasj/contracts';
+import { useI18n } from '@/i18n/client';
+import { intlLocale } from '@/i18n/config';
 import { apiFetch } from '@/lib/api';
 import styles from './market.module.css';
 
@@ -34,9 +36,16 @@ export function useMarketCounts(enabled: boolean) {
   return usePolled<MarketCounts>(enabled ? '/api/v1/market/counts' : null).data;
 }
 
+// The server writes "What happened: order title"; only the first part is translated.
+function notificationTitle(title: string, t: (text: string) => string) {
+  const split = title.indexOf(': ');
+  return split < 0 ? t(title) : `${t(title.slice(0, split))}: ${title.slice(split + 2)}`;
+}
+
 export function NotificationBell() {
   const { data, load } = usePolled<MarketNotificationsView>('/api/v1/market/notifications');
   const unread = data?.unread ?? 0;
+  const { t, locale } = useI18n();
   return (
     <Popover.Root
       onOpenChange={async (open) => {
@@ -47,29 +56,31 @@ export function NotificationBell() {
     >
       <Popover.Trigger
         className={styles.bell}
-        aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+        aria-label={
+          unread ? t('Notifications, {count} unread', { count: unread }) : t('Notifications')
+        }
       >
         <Bell size={20} strokeWidth={1.7} aria-hidden="true" />
         {unread > 0 && <span className={styles.bellCount}>{unread}</span>}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content className={styles.bellPanel} align="end" sideOffset={8}>
-          <h2>Notifications</h2>
+          <h2>{t('Notifications')}</h2>
           {data?.items.length ? (
             <ul>
               {data.items.map((item) => (
                 <li key={item.id} data-unread={item.unread || undefined}>
                   <Popover.Close asChild>
                     <Link href={item.link}>
-                      <span>{item.title}</span>
-                      <small>{new Date(item.at).toLocaleString()}</small>
+                      <span>{notificationTitle(item.title, t)}</span>
+                      <small>{new Date(item.at).toLocaleString(intlLocale[locale])}</small>
                     </Link>
                   </Popover.Close>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className={styles.muted}>Nothing new right now.</p>
+            <p className={styles.muted}>{t('Nothing new right now.')}</p>
           )}
         </Popover.Content>
       </Popover.Portal>

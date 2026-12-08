@@ -85,8 +85,13 @@ export async function createApp(options: { config?: AppConfig; arcjet?: ArcjetNe
   const attachmentJson = express.json({ limit: '384kb' });
   const marketFileJson = express.json({ limit: '6mb' });
   app.use((req: Request, res: Response, next: NextFunction) =>
-    (['/api/v1/market/files', '/api/v1/market/products/import'].includes(req.path) &&
-      req.method === 'POST'
+    ([
+      '/api/v1/market/files',
+      '/api/v1/market/products/import',
+      '/api/v1/assistant/uploads',
+      '/api/v1/assistant/transcribe',
+      '/internal/gift-ideas',
+    ].includes(req.path) && req.method === 'POST'
       ? marketFileJson
       : /^\/api\/v1\/procurement\/rfqs\/[a-zA-Z0-9_-]{1,128}\/attachments$/.test(req.path) &&
           req.method === 'POST'
@@ -96,9 +101,13 @@ export async function createApp(options: { config?: AppConfig; arcjet?: ArcjetNe
   app.use((req: Request, _res: Response, next: NextFunction) => {
     try {
       const isSignedWebhook = req.method === 'POST' && req.path === '/api/v1/webhooks/dhmad';
+      // Server-to-server from the Nasouj worker; authorized by a signed tool token instead.
+      const isToolCall =
+        req.method === 'POST' && ['/internal/mcp', '/internal/gift-ideas'].includes(req.path);
       if (
         !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
         !isSignedWebhook &&
+        !isToolCall &&
         (req.headers.origin !== config.PUBLIC_APP_URL || !req.is('application/json'))
       )
         fail(

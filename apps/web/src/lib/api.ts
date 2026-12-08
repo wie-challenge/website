@@ -1,14 +1,24 @@
 import type { ApiFailure, MeView } from '@nasj/contracts';
+import { type Messages, translate } from '@/i18n/config';
 import { safeApiPath } from './navigation';
+
+// The active language's dictionary, set by I18nProvider, so every API error a page shows is
+// translated here once instead of in each page. Unknown messages stay in English.
+let messages: Messages = {};
+export const setApiMessages = (dictionary: Messages) => {
+  messages = dictionary;
+};
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly detail: ApiFailure,
   ) {
+    const text = translate(messages, detail.message);
     super(
       ['SECURITY_DENIED', 'SECURITY_UNAVAILABLE'].includes(detail.code) && detail.requestId
-        ? `${detail.message} Request reference: ${detail.requestId}`
-        : detail.message,
+        ? `${text} ${translate(messages, 'Request reference: {id}', { id: detail.requestId })}`
+        : text,
     );
   }
 }
