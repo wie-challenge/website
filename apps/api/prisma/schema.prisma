@@ -3324,6 +3324,7 @@ model AssistantUpload {
   expiresAt DateTime
 
   @@index([userId, createdAt])
+  @@index([expiresAt])
 }
 
 model WellnessSettings {
