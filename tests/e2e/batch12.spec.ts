@@ -64,8 +64,8 @@ for (const width of [390, 1280])
     ).toBeVisible();
     await page.getByText('Add prospect organization', { exact: true }).click();
     const create = page
-      .locator('form')
-      .filter({ has: page.getByRole('button', { name: 'Create prospect', exact: true }) });
+      .getByRole('button', { name: 'Create prospect', exact: true })
+      .locator('xpath=ancestor::form');
     await create
       .getByLabel('Existing assigned buyer reference (instead of new name)', { exact: true })
       .fill(fixture.buyerOrganizationId);
@@ -115,8 +115,8 @@ for (const width of [390, 1280])
     await page.getByText('Pilot proposal', { exact: true }).click();
     async function proposal(status: string) {
       const form = page
-        .locator('form')
-        .filter({ has: page.getByRole('button', { name: 'Save proposal revision', exact: true }) });
+        .getByRole('button', { name: 'Save proposal revision', exact: true })
+        .locator('xpath=ancestor::form');
       await form
         .getByLabel('Product specification revision reference', { exact: true })
         .fill(product.revisionId);
@@ -169,9 +169,9 @@ for (const width of [390, 1280])
 
     await page.goto('/operator/finance');
     await page.getByText('Review funding before a sales-linked contract', { exact: true }).click();
-    const funding = page.locator('form').filter({
-      has: page.getByRole('button', { name: 'Record RFQ finance review', exact: true }),
-    });
+    const funding = page
+      .getByRole('button', { name: 'Record RFQ finance review', exact: true })
+      .locator('xpath=ancestor::form');
     await funding.getByLabel('RFQ to review', { exact: true }).fill(fixture.rfqId);
     await funding.getByLabel('Exact costed quote reference', { exact: true }).fill(fixture.quoteId);
     await funding
@@ -197,8 +197,8 @@ for (const width of [390, 1280])
     ).toBeVisible();
     await page.getByText('Record attributable cost evidence', { exact: true }).click();
     const cost = page
-      .locator('form')
-      .filter({ has: page.getByRole('button', { name: 'Record cost evidence', exact: true }) });
+      .getByRole('button', { name: 'Record cost evidence', exact: true })
+      .locator('xpath=ancestor::form');
     await cost.getByLabel('Recorded cost (TND)', { exact: true }).fill('12.345');
     await cost
       .getByLabel('Unique cost evidence reference', { exact: true })
