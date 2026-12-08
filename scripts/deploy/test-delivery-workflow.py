@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the exact runner shell steps without production credentials."""
 import hashlib
+import json
 import os
 import pathlib
 import shutil
@@ -10,6 +11,7 @@ import textwrap
 import zipfile
 
 WORKFLOW = pathlib.Path(".github/workflows/ci.yml").read_text()
+RELEASE = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  deploy:\n", 1)[0]
 DEPLOY = WORKFLOW.split("\n  deploy:\n", 1)[1]
 EXPECTED_GATE = (
     "vars.PRODUCTION_DEPLOY_ENABLED == 'true' && "
@@ -19,6 +21,11 @@ EXPECTED_GATE = (
 
 def step(name):
     block = DEPLOY.split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
+    return textwrap.dedent(block.split("        run: |\n", 1)[1])
+
+
+def release_step(name):
+    block = RELEASE.split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
     return textwrap.dedent(block.split("        run: |\n", 1)[1])
 
 
@@ -107,4 +114,55 @@ with tempfile.TemporaryDirectory() as directory:
     zip_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     run(fetch, dict(env, ZIP_DIGEST=zip_digest))
     assert (tmp / "release" / "release.tar.gz").read_bytes() == payload
+
+    run_id = 987654
+    source_sha = "a" * 40
+    artifact_zip_digest = "b" * 64
+    bundle_digest = "c" * 64
+    metadata = {
+        "id": 55,
+        "name": "production-release-2",
+        "size_in_bytes": 123,
+        "digest": "sha256:" + artifact_zip_digest,
+        "expired": False,
+        "workflow_run": {
+            "id": run_id,
+            "head_sha": source_sha,
+            "head_branch": "main",
+        },
+    }
+    metadata_file = tmp / "artifact-metadata.json"
+    metadata_file.write_text(json.dumps(metadata))
+    gh = tmp / "gh"
+    gh.write_text(textwrap.dedent("""\
+        #!/bin/bash
+        set -euo pipefail
+        count=0
+        [[ ! -f "$GH_CALL_COUNT" ]] || count=$(cat "$GH_CALL_COUNT")
+        count=$((count + 1))
+        printf '%s' "$count" > "$GH_CALL_COUNT"
+        if (( count == 1 )); then
+          echo 'gh: Not Found (HTTP 404)' >&2
+          exit 4
+        fi
+        cat "$FIXTURE_METADATA"
+        """))
+    gh.chmod(0o700)
+    binding_env = dict(
+        os.environ,
+        PATH=f"{tmp}:{os.environ['PATH']}",
+        RUNNER_TEMP=directory,
+        GITHUB_REPOSITORY="fixture/nasj",
+        GITHUB_SHA=source_sha,
+        GITHUB_RUN_ID=str(run_id),
+        GITHUB_RUN_ATTEMPT="2",
+        ARTIFACT="55",
+        ZIP_DIGEST=artifact_zip_digest,
+        BUNDLE_DIGEST=bundle_digest,
+        GH_CALL_COUNT=str(tmp / "gh-call-count"),
+        FIXTURE_METADATA=str(metadata_file),
+    )
+    run(release_step("Build signed-binding predicate from immutable upload metadata"), binding_env)
+    assert (tmp / "gh-call-count").read_text() == "2"
+    assert '"artifact_id": 55' in (tmp / "nasj-artifact-binding.json").read_text()
 print("Delivery workflow regression checks passed")

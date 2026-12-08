@@ -101,9 +101,20 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ && "$ZIP_DIGEST" =~ ^[a-f0-9]{64}$ && "$BUNDLE_DIGEST" =~ ^[a-f0-9]{64}$ ]]
-          timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT" |
-            head -c 65537 |
-            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+          metadata="$RUNNER_TEMP/nasj-artifact-metadata.json"
+          error="$RUNNER_TEMP/nasj-artifact-metadata.err"
+          for attempt in {1..10}; do
+            if timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT" >"$metadata" 2>"$error"; then
+              break
+            fi
+            if ! grep -q 'HTTP 404' "$error" || (( attempt == 10 )); then
+              cat "$error" >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          test "$(stat -c %s "$metadata")" -le 65536
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
               --arg zip "sha256:$ZIP_DIGEST" --arg bundle "$BUNDLE_DIGEST" \
               --argjson id "$ARTIFACT" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '
                 select(.id==$id and .workflow_run.id==$run and .workflow_run.head_sha==$sha and
@@ -114,7 +125,7 @@ jobs:
                  workflow:".github/workflows/ci.yml", run_id:$run, run_attempt:$attempt,
                  artifact_id:.id, artifact_name:.name, zip_digest:.digest,
                  bundle_sha256:$bundle, size_in_bytes:.size_in_bytes}
-              ' > "$RUNNER_TEMP/nasj-artifact-binding.json"
+              ' "$metadata" > "$RUNNER_TEMP/nasj-artifact-binding.json"
       - name: Attest immutable artifact binding
         uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
         with:
