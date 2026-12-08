@@ -5,6 +5,7 @@ import { WELLNESS_SETTINGS_LIMITS, wellnessSettingsPatchSchema } from '@nasj/con
 import type {
   DailyWellnessSummary,
   WeeklyWellnessSummary,
+  WellnessDeviceItem,
   WellnessDeviceStatus,
   WellnessSettings,
 } from '@nasj/contracts';
@@ -18,6 +19,14 @@ import {
   shiftIsoDate,
   type WellnessLocale,
 } from './wellness-i18n';
+
+const minutesRange = (limits: { min: number; max: number }) => ({
+  min: Math.ceil(limits.min / 60_000),
+  max: Math.floor(limits.max / 60_000),
+});
+const reminderMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs);
+const restResetMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.restResetMs);
+const cooldownMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.cooldownMs);
 
 export function WellnessDashboard({ initialDate }: { initialDate: string }) {
   // Follows the language chosen for the whole site (EN · FR · ع in the header).

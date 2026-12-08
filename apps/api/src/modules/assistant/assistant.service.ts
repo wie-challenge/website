@@ -18,6 +18,8 @@ const ACTIVE_CHAT_GRACE_MS = 5_000;
 
 @Injectable()
 export class AssistantService {
+  private readonly active = new Set<string>();
+
   // The widget asks whether Nasouj is connected; one broker check serves everyone for 15 s.
   private online: { value: Promise<boolean>; at: number } | null = null;
   constructor(
