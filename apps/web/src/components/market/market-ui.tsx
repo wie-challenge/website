@@ -1,6 +1,6 @@
 'use client';
 import { useT } from '@/i18n/client';
-import { useId, useState, type ComponentProps, type ReactNode } from 'react';
+import { useId, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import {
   MARKET_MAX_FILE_BYTES,
   type MarketDelivery,
@@ -153,7 +153,7 @@ export function JourneyTracker({ labels, current }: { labels: string[]; current:
   return (
     <ol
       className={styles.tracker}
-      style={{ gridTemplateColumns: `repeat(${labels.length}, minmax(0, 1fr))` }}
+      style={{ '--steps': labels.length } as CSSProperties}
       aria-label={t('Order journey')}
     >
       {labels.map((label, index) => {

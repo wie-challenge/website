@@ -159,6 +159,8 @@ a.row:hover {
 }
 .tracker {
   display: grid;
+  /* --steps is set by JourneyTracker: one column per stage. */
+  grid-template-columns: repeat(var(--steps, 4), minmax(0, 1fr));
   margin: 0;
   padding: 0;
   list-style: none;
@@ -326,7 +328,7 @@ a.row:hover {
 }
 @media (max-width: 640px) {
   .tracker {
-    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
   .tracker li {

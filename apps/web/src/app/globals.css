@@ -2361,10 +2361,6 @@
   padding-block: 6px;
   padding-inline: 12px;
 }
-.order-feedback-panel button + button,
-.order-feedback-support button + button {
-  margin-inline-start: 8px;
-}
 .order-feedback-panel details,
 .order-feedback-support details {
   margin-block: 12px;
@@ -2385,11 +2381,6 @@
 .order-feedback-support fieldset > legend {
   font-weight: 600;
   margin-bottom: 6px;
-}
-.order-feedback-panel fieldset,
-.order-feedback-panel > article > button,
-.order-feedback-support > ul > li > button {
-  margin-block: 8px;
 }
 
 /* Nasouj assistant: landing section and chat widget. */
@@ -2485,14 +2476,6 @@
   color: var(--gold);
   font-size: 0.75rem;
 }
-.nasouj-locales {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  display: flex;
-  gap: 0.15rem;
-}
-.nasouj-locales button,
 .nasouj-close {
   display: inline-flex;
   align-items: center;
@@ -2505,14 +2488,8 @@
   font-size: 0.8rem;
   cursor: pointer;
 }
-.nasouj-locales button:hover,
 .nasouj-close:hover {
   background: rgb(255 255 255 / 14%);
-}
-.nasouj-locales button[aria-pressed="true"] {
-  background: var(--gold);
-  color: var(--green-deep);
-  font-weight: 700;
 }
 .nasouj-panel :focus-visible {
   outline: 2px solid var(--terracotta);
@@ -3302,6 +3279,12 @@
   grid-row: span 2;
   height: 64px;
 }
+.skeleton-line {
+  height: 14px;
+}
+.skeleton-short {
+  width: 55%;
+}
 .skeleton-cards .skeleton-item {
   grid-template-columns: 1fr;
   padding: 0 0 14px;
@@ -3321,12 +3304,6 @@
   background-size: 200% 100%;
   animation: skeleton-shine 1.4s ease-in-out infinite;
 }
-.skeleton-line {
-  height: 14px;
-}
-.skeleton-short {
-  width: 55%;
-}
 @keyframes skeleton-shine {
   to {
     background-position: -200% 0;
@@ -3337,4 +3314,14 @@
   .toast {
     animation: none;
   }
+}
+/* Feedback buttons sit last: their long selectors only reach the order feedback forms. */
+.order-feedback-panel button + button,
+.order-feedback-support button + button {
+  margin-inline-start: 8px;
+}
+.order-feedback-panel fieldset,
+.order-feedback-panel > article > button,
+.order-feedback-support > ul > li > button {
+  margin-block: 8px;
 }

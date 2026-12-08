@@ -28,7 +28,7 @@ test('every text the code translates has a French and an Arabic version', () => 
     for (const match of readFileSync(file, 'utf8').matchAll(CALL)) {
       const text = unquote(match[1] ?? match[2] ?? '');
       const row = known.get(text);
-      if (!row || !row[0].trim() || !row[1].trim()) missing.add(text);
+      if (!row?.[0].trim() || !row[1].trim()) missing.add(text);
     }
   assert.deepEqual([...missing].sort(), [], 'add these to a table in src/i18n/tables');
 });
