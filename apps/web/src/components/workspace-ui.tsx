@@ -428,12 +428,7 @@ export function Select({
 }
 /** A star after the label of a field that must be filled in; screen readers hear "required". */
 function RequiredMark() {
-  return (
-    <span className="required-mark" aria-hidden="true">
-      {' '}
-      *
-    </span>
-  );
+  return <span className="required-mark" aria-hidden="true" />;
 }
 /** Today in the user's own time zone, as the YYYY-MM-DD a date field uses. */
 export function todayIso() {

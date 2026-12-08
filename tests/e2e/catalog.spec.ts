@@ -164,7 +164,9 @@ test('catalog loading, retry, empty and broken-image states remain usable', asyn
     });
   });
   await page.goto('/commerce/catalog');
-  await expect(page.getByRole('status')).toContainText('Loading workspace');
+  await expect(page.getByRole('status').filter({ hasText: 'Loading workspace' })).toContainText(
+    'Loading workspace',
+  );
   release!();
   await expect(page.getByRole('main').getByRole('alert')).toContainText(
     'Catalog temporarily unavailable',

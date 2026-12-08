@@ -25,7 +25,9 @@ async function login(page: Page, email: string, next: string) {
   await expect(page).toHaveURL(new RegExp(`${next.replaceAll('/', '\\/')}$`));
 }
 function form(page: Page, label: string) {
-  return page.getByRole('button', { name: label, exact: true }).locator('xpath=ancestor::form');
+  return page
+    .locator('form')
+    .filter({ has: page.getByRole('button', { name: label, exact: true }) });
 }
 async function fill(page: Page, label: string, fields: Record<string, string>) {
   const target = form(page, label);

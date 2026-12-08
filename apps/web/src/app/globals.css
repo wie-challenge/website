@@ -3177,6 +3177,9 @@
 .required-mark {
   color: var(--destructive);
 }
+.required-mark::before {
+  content: ' *';
+}
 /* Short confirmations at the bottom of the screen (components/ui/toast.tsx). */
 .toaster {
   position: fixed;
