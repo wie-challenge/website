@@ -1,7 +1,7 @@
 'use client';
 import { useT } from '@/i18n/client';
 import { msg } from '@/i18n/config';
-import { ShoppingCart } from 'lucide-react';
+import { Minus, Plus, ShoppingCart } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
@@ -15,6 +15,7 @@ import { apiFetch } from '@/lib/api';
 import { Button } from '../ui/button';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
+import { toast } from '../ui/toast';
 import {
   ActionForm,
   Input,
@@ -83,6 +84,11 @@ function ProductCard({
               try {
                 await onAdd(product.id, quantity);
                 setState('added');
+                toast(t('{name} is in your cart.', { name: product.name }), {
+                  label: t('View cart'),
+                  href: '/cart',
+                });
+                setTimeout(() => setState('idle'), 2000);
               } catch (failure) {
                 setState('idle');
                 setError(
@@ -108,21 +114,40 @@ function ProductCard({
   );
 }
 
+// Products have no date, so "newest" cannot be offered; "suggested" keeps the catalog's order.
+type Sort = 'suggested' | 'priceUp' | 'priceDown' | 'name';
+const sortOptions: { id: Sort; label: string }[] = [
+  { id: 'suggested', label: msg('Suggested') },
+  { id: 'priceUp', label: msg('Price: low to high') },
+  { id: 'priceDown', label: msg('Price: high to low') },
+  { id: 'name', label: msg('Name: A to Z') },
+];
+type Compare = (a: MarketProductView, b: MarketProductView) => number;
+const sorters: Record<Sort, Compare> = {
+  suggested: () => 0,
+  priceUp: (a, b) => Number(a.price) - Number(b.price),
+  priceDown: (a, b) => Number(b.price) - Number(a.price),
+  name: (a, b) => a.name.localeCompare(b.name),
+};
+
 export function Catalog() {
   const t = useT();
   const [q, setQ] = useState('');
   const [craft, setCraft] = useState('');
+  const [sort, setSort] = useState<Sort>('suggested');
   const products = useResource<MarketProductView[]>('/api/v1/market/products');
   const cart = useResource<MarketCartView>('/api/v1/market/cart');
   const crafts = useMemo(
     () => [...new Set(products.data?.map((product) => product.craft) ?? [])],
     [products.data],
   );
-  const visible = products.data?.filter(
-    (product) =>
-      (!craft || product.craft === craft) &&
-      `${product.name} ${product.description}`.toLowerCase().includes(q.trim().toLowerCase()),
-  );
+  const visible = products.data
+    ?.filter(
+      (product) =>
+        (!craft || product.craft === craft) &&
+        `${product.name} ${product.description}`.toLowerCase().includes(q.trim().toLowerCase()),
+    )
+    .sort(sorters[sort]);
   const count = cart.data?.lines.length ?? 0;
   return (
     <Workspace title={t('Catalog')} description={t('Handmade gifts, made by women artisans.')}>
@@ -160,7 +185,26 @@ export function Catalog() {
           </button>
         ))}
       </div>
-      <ResourceState {...products} retry={products.reload} />
+      {visible && visible.length > 0 && (
+        <div className={styles.resultBar}>
+          <p className={styles.muted} aria-live="polite">
+            {visible.length === 1
+              ? t('1 product')
+              : t('{count} products', { count: visible.length })}
+          </p>
+          <label className={styles.sort}>
+            <span>{t('Sort by')}</span>
+            <select value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+              {sortOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {t(option.label)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      <ResourceState {...products} retry={products.reload} shape="cards" />
       {visible?.length === 0 && (
         <div className={styles.empty}>
           <p>{t('No products match your search.')}</p>
@@ -270,14 +314,27 @@ export function Cart() {
   const router = useRouter();
   const cart = useResource<MarketCartView>('/api/v1/market/cart');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState('');
   async function change(id: string, quantity: number) {
     setError('');
+    setSaving(id);
     try {
       await apiFetch(`/api/v1/market/cart/${id}`, { method: 'PUT', body: { quantity } });
       await cart.reload();
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? t(failure.message) : t('Could not update your cart.'));
+      return false;
+    } finally {
+      setSaving('');
     }
+  }
+  async function remove(product: MarketProductView, quantity: number) {
+    if (await change(product.id, 0))
+      toast(t('{name} was removed from your cart.', { name: product.name }), {
+        label: t('Undo'),
+        run: () => change(product.id, quantity),
+      });
   }
   const billing = cart.data?.billing ?? null;
   return (
@@ -316,22 +373,60 @@ export function Cart() {
                   </p>
                 </div>
                 <div className={styles.rowEnd}>
-                  <input
-                    className={styles.qty}
-                    type="number"
-                    min={product.minQuantity}
-                    defaultValue={quantity}
-                    aria-label={t('Quantity of {name}', { name: product.name })}
-                    onBlur={(event) => {
-                      const next = Number(event.target.value);
-                      if (next !== quantity) void change(product.id, next);
-                    }}
-                  />
+                  <fieldset
+                    className={styles.stepper}
+                    disabled={saving === product.id}
+                    aria-busy={saving === product.id}
+                  >
+                    <legend className="sr-only">
+                      {t('Quantity of {name}', { name: product.name })}
+                    </legend>
+                    <button
+                      type="button"
+                      aria-label={t('One less')}
+                      disabled={quantity <= product.minQuantity}
+                      onClick={() => change(product.id, quantity - 1)}
+                    >
+                      <Minus size={16} aria-hidden="true" />
+                    </button>
+                    <input
+                      // A new key after each save shows the saved number again.
+                      key={quantity}
+                      className={styles.qty}
+                      type="number"
+                      inputMode="numeric"
+                      min={product.minQuantity}
+                      defaultValue={quantity}
+                      aria-label={t('Quantity of {name}', { name: product.name })}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.currentTarget.blur();
+                      }}
+                      onBlur={(event) => {
+                        const next = Number(event.target.value);
+                        if (!Number.isInteger(next) || next < product.minQuantity) {
+                          event.target.value = String(quantity);
+                          setError(
+                            t('The minimum for {name} is {count}.', {
+                              name: product.name,
+                              count: product.minQuantity,
+                            }),
+                          );
+                        } else if (next !== quantity) void change(product.id, next);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      aria-label={t('One more')}
+                      onClick={() => change(product.id, quantity + 1)}
+                    >
+                      <Plus size={16} aria-hidden="true" />
+                    </button>
+                  </fieldset>
                   <strong>{money(lineTotal, t)}</strong>
                   <button
                     type="button"
                     className="text-button"
-                    onClick={() => change(product.id, 0)}
+                    onClick={() => remove(product, quantity)}
                   >
                     {t('Remove')}
                   </button>

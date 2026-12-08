@@ -1,8 +1,10 @@
-export default function Loading() {
+import { getT } from '@/i18n/server';
+export default async function Loading() {
+  const t = await getT();
   return (
     <main className="workspace" id="main-content">
       <p className="eyebrow" role="status">
-        Loading your workspace…
+        {t('Loading your workspace…')}
       </p>
     </main>
   );

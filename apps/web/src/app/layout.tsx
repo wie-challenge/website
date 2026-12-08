@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Inter, Manrope, Tajawal } from 'next/font/google';
 import './globals.css';
 import { DemoScenarioBanner, DemoSessionProvider } from '@/components/demo-showroom';
+import { Toaster } from '@/components/ui/toast';
 import { I18nProvider } from '@/i18n/client';
 import { dirOf, translate } from '@/i18n/config';
 import { messagesFor } from '@/i18n/messages';
@@ -47,6 +48,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           ) : (
             children
           )}
+          <Toaster />
         </I18nProvider>
       </body>
     </html>

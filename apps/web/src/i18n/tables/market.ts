@@ -424,4 +424,38 @@ export const market: Table = {
   ],
   'Finish by': ['À terminer avant le', 'الإنهاء قبل'],
   'Your pay': ['Votre rémunération', 'أجرك'],
+  // Catalog sort, cart and order list helpers (8 Dec 2026)
+  '{name} is in your cart.': ['{name} est dans votre panier.', '{name} في سلتك.'],
+  'View cart': ['Voir le panier', 'عرض السلة'],
+  Suggested: ['Suggestion', 'المقترح'],
+  'Price: low to high': ['Prix croissant', 'السعر: من الأقل إلى الأعلى'],
+  'Price: high to low': ['Prix décroissant', 'السعر: من الأعلى إلى الأقل'],
+  'Name: A to Z': ['Nom : A à Z', 'الاسم: أبجديًا'],
+  '1 product': ['1 produit', 'منتج واحد'],
+  '{count} products': ['{count} produits', '{count} منتجات'],
+  'Sort by': ['Trier par', 'ترتيب حسب'],
+  '{name} was removed from your cart.': [
+    '{name} a été retiré de votre panier.',
+    'أُزيل {name} من سلتك.',
+  ],
+  Undo: ['Annuler', 'تراجع'],
+  'One less': ['Un de moins', 'واحد أقل'],
+  'One more': ['Un de plus', 'واحد أكثر'],
+  'The minimum for {name} is {count}.': [
+    'Le minimum pour {name} est de {count}.',
+    'الحد الأدنى لـ {name} هو {count}.',
+  ],
+  'No orders in progress right now.': [
+    'Aucune commande en cours pour le moment.',
+    'لا توجد طلبات قيد التنفيذ حاليًا.',
+  ],
+  'No finished orders yet.': [
+    'Aucune commande terminée pour le moment.',
+    'لا توجد طلبات منتهية بعد.',
+  ],
+  'Orders can be cancelled only until they are approved.': [
+    'Une commande ne peut être annulée qu’avant son approbation.',
+    'لا يمكن إلغاء الطلب إلا قبل الموافقة عليه.',
+  ],
+  'Contact support': ['Contacter l’assistance', 'تواصل مع الدعم'],
 };

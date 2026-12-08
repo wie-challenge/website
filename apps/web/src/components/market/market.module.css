@@ -610,3 +610,71 @@ a.row:hover {
   margin: 0;
   font-weight: 600;
 }
+/* Catalog: number of products and the sort menu, above the grid. */
+.resultBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-block: 16px 12px;
+}
+.resultBar p {
+  margin: 0;
+}
+.sort {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.sort select {
+  min-height: 40px;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  font: inherit;
+}
+/* Cart: − quantity + */
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.stepper button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  cursor: pointer;
+}
+.stepper button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.stepper[aria-busy="true"] {
+  opacity: 0.7;
+}
+.stepper .qty {
+  width: 64px;
+  text-align: center;
+}
+/* Orders: how many orders sit behind each tab. */
+.tabCount {
+  display: inline-block;
+  min-width: 1.5rem;
+  margin-inline-start: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 0.8rem;
+  text-align: center;
+}

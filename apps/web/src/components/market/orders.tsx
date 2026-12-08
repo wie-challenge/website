@@ -79,6 +79,8 @@ export function OrderList({ title, description }: { title: string; description: 
   const context = useResource<IdentityContext>('/api/v1/me/context');
   const [tab, setTab] = useState<'open' | 'done'>('open');
   const audience = audienceFor(context.data);
+  const openCount = orders.data?.filter((order) => openStatuses.includes(order.status)).length;
+  const doneCount = orders.data && orders.data.length - (openCount ?? 0);
   const visible = orders.data?.filter((order) =>
     tab === 'open' ? openStatuses.includes(order.status) : !openStatuses.includes(order.status),
   );
@@ -87,15 +89,29 @@ export function OrderList({ title, description }: { title: string; description: 
       <div className={`${styles.chips} ${styles.tabs}`}>
         <button type="button" aria-pressed={tab === 'open'} onClick={() => setTab('open')}>
           {t('In progress')}
+          {openCount != null && <span className={styles.tabCount}>{openCount}</span>}
         </button>
         <button type="button" aria-pressed={tab === 'done'} onClick={() => setTab('done')}>
           {t('Finished')}
+          {doneCount != null && <span className={styles.tabCount}>{doneCount}</span>}
         </button>
       </div>
       <ResourceState {...orders} retry={orders.reload} />
       {visible?.length === 0 && (
         <div className={styles.empty}>
-          <p>{t('Nothing here right now.')}</p>
+          <p>
+            {tab === 'open' ? t('No orders in progress right now.') : t('No finished orders yet.')}
+          </p>
+          {audience === 'company' && context.data && (
+            <div className={styles.actions}>
+              <Button asChild>
+                <Link href="/catalog">{t('Browse the catalog')}</Link>
+              </Button>
+              <Button asChild variant="outline">
+                <Link href="/custom-request">{t('Request something custom')}</Link>
+              </Button>
+            </div>
+          )}
         </div>
       )}
       <div className={styles.stack}>
@@ -194,6 +210,14 @@ function CancelButton({ order, reload }: ActionProps) {
   const t = useT();
   const cancellable = ['SENT', 'AWAITING_APPROVAL'].includes(order.status);
   if (order.status === 'CANCELLED' || order.status === 'DELIVERED') return null;
+  // After approval the women have started, so the button is replaced by the reason.
+  if (!cancellable)
+    return (
+      <p className={styles.muted}>
+        {t('Orders can be cancelled only until they are approved.')}{' '}
+        <Link href="/support/cases">{t('Contact support')}</Link>
+      </p>
+    );
   return (
     <ModalAction
       label={
@@ -203,7 +227,6 @@ function CancelButton({ order, reload }: ActionProps) {
         </>
       }
       variant="destructive"
-      disabled={!cancellable}
       title={t('Cancel this order?')}
       description={t('This can’t be undone.')}
       submitLabel={t('Cancel the order')}
