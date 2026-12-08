@@ -7,12 +7,36 @@ import type { PrismaService } from '../../src/database/prisma.service.js';
 
 test('operational alert threshold reports failures and lag without payloads', () => {
   assert.deepEqual(
-    operationalAlerts({ ready: true, oldestPendingAgeMs: 300000, failedCount: 0 }),
+    operationalAlerts({
+      ready: true,
+      oldestPendingAgeMs: 300000,
+      failedCount: 0,
+      quarantinedWebhooks: 0,
+    }),
     [],
   );
   assert.deepEqual(
-    operationalAlerts({ ready: false, oldestPendingAgeMs: 300001, failedCount: 1 }),
-    ['API_NOT_READY', 'OUTBOX_FAILED', 'OUTBOX_LAG'],
+    operationalAlerts({
+      ready: false,
+      oldestPendingAgeMs: 300001,
+      failedCount: 1,
+      quarantinedWebhooks: 2,
+    }),
+    ['API_NOT_READY', 'OUTBOX_FAILED', 'OUTBOX_LAG', 'WEBHOOK_QUARANTINED'],
+  );
+});
+
+test('wellness outbox and simulator-buffer alerts use aggregate safe thresholds', () => {
+  assert.deepEqual(
+    operationalAlerts({
+      ready: true,
+      oldestPendingAgeMs: 0,
+      failedCount: 0,
+      wellnessOutboxFailedCount: 1,
+      wellnessOutboxOldestPendingAgeMs: 300001,
+      wellnessBufferUtilizationPercent: 80,
+    }),
+    ['WELLNESS_OUTBOX_FAILED', 'WELLNESS_OUTBOX_LAG', 'WELLNESS_SIMULATOR_BUFFER_HIGH'],
   );
 });
 test('database outage fails readiness with safe 503 while liveness remains healthy', async () => {

@@ -1,8 +1,37 @@
 import { createHash } from 'node:crypto';
+import { aggregateCanonicalDaily, aggregateCanonicalWeekly } from './wellness/wire.js';
+import {
+  canonicalDailyToLegacy,
+  canonicalWeeklyToLegacy,
+  legacyEventToAggregatable,
+} from './wellness/legacy-adapter.js';
+import { z } from 'zod';
 
 export const WELLNESS_EVENT_SCHEMA_VERSION = '1.0.0' as const;
 export const WELLNESS_SUMMARY_SCHEMA_VERSION = '1.0.0' as const;
 export const DEFAULT_WELLNESS_TIMEZONE = 'Africa/Tunis' as const;
+
+export const WELLNESS_SETTINGS_LIMITS = {
+  reminderIntervalMs: { min: 60_000, max: 14_400_000 },
+  restResetMs: { min: 10_000, max: 3_600_000 },
+  cooldownMs: { min: 30_000, max: 3_600_000 },
+} as const;
+
+const boundedMilliseconds = (limits: { min: number; max: number }) =>
+  z.number().int().safe().min(limits.min).max(limits.max);
+
+export const wellnessSettingsPatchSchema = z
+  .object({
+    reminderIntervalMs: boundedMilliseconds(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs).optional(),
+    restResetMs: boundedMilliseconds(WELLNESS_SETTINGS_LIMITS.restResetMs).optional(),
+    cooldownMs: boundedMilliseconds(WELLNESS_SETTINGS_LIMITS.cooldownMs).optional(),
+    collectionEnabled: z.boolean().optional(),
+    syncEnabled: z.boolean().optional(),
+    researchOptIn: z.boolean().optional(),
+  })
+  .strict();
+
+export type WellnessSettingsPatch = z.infer<typeof wellnessSettingsPatchSchema>;
 
 export type WellnessEventType =
   | 'reminder_issued'
@@ -232,54 +261,6 @@ export function deduplicateWellnessEvents(events: readonly WellnessEvent[]): Ded
   return { acceptedEvents, duplicateIds, quarantinedConflicts };
 }
 
-function tzOffsetMs(timezone: string, utcMs: number): number {
-  if (timezone === 'Africa/Tunis') return 60 * 60_000;
-  if (timezone === 'UTC') return 0;
-  const d = new Date(utcMs);
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    timeZoneName: 'shortOffset',
-  }).formatToParts(d);
-  const tzPart = parts.find((p) => p.type === 'timeZoneName')?.value ?? 'GMT+0';
-  const m = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(tzPart);
-  if (!m) return 0;
-  const sign = m[1] === '-' ? -1 : 1;
-  const hrs = Number(m[2]);
-  const mins = Number(m[3] ?? '0');
-  return sign * (hrs * 60 + mins) * 60_000;
-}
-
-function localDayBoundsUtcMs(summaryDate: string, timezone: string): [number, number] {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(summaryDate);
-  if (!m) throw new Error(`Invalid date YYYY-MM-DD: ${summaryDate}`);
-  const y = Number(m[1]);
-  const mo = Number(m[2]) - 1;
-  const da = Number(m[3]);
-  const approxUtc = Date.UTC(y, mo, da, 0, 0, 0);
-  const off = tzOffsetMs(timezone, approxUtc);
-  const start = approxUtc - off;
-  return [start, start + 86_400_000];
-}
-
-function mergeIntervalsMs(intervals: Array<[number, number]>): number {
-  if (intervals.length === 0) return 0;
-  const sorted = [...intervals].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  let total = 0;
-  let [curS, curE] = sorted[0];
-  for (let i = 1; i < sorted.length; i++) {
-    const [s, e] = sorted[i];
-    if (s <= curE) {
-      curE = Math.max(curE, e);
-    } else {
-      total += Math.max(0, curE - curS);
-      curS = s;
-      curE = e;
-    }
-  }
-  total += Math.max(0, curE - curS);
-  return total;
-}
-
 export function aggregateDailyWellnessSummary(params: {
   events: readonly WellnessEvent[];
   wearerRef: string;
@@ -287,119 +268,17 @@ export function aggregateDailyWellnessSummary(params: {
   timezone?: string;
 }): DailyWellnessSummary {
   const timezone = params.timezone ?? DEFAULT_WELLNESS_TIMEZONE;
-  const [dayStartMs, dayEndMs] = localDayBoundsUtcMs(params.summaryDate, timezone);
   const wearerEvents = params.events.filter((e) => e.wearerRef === params.wearerRef);
   const dedup = deduplicateWellnessEvents(wearerEvents);
-
-  const dayEvents = dedup.acceptedEvents.filter((e) => {
-    if (e.validationState !== 'valid') return false;
-    const t = Date.parse(e.occurredAt);
-    return t >= dayStartMs && t < dayEndMs;
-  });
-
-  let reminderCount = 0;
-  let acknowledgedCount = 0;
-  let snoozedCount = 0;
-  let dismissedCount = 0;
-  let confirmedRestCount = 0;
-  const ackReminderIds = new Set<string>();
-  const snoozeReminderIds = new Set<string>();
-
-  let scalarCovMs = 0;
-  let scalarExpMs = 0;
-  const validIntervals: Array<[number, number]> = [];
-  const expectedIntervals: Array<[number, number]> = [];
-
-  for (const e of dayEvents) {
-    switch (e.eventType) {
-      case 'reminder_issued':
-        reminderCount++;
-        break;
-      case 'reminder_acknowledged':
-        acknowledgedCount++;
-        if (e.reminderId) ackReminderIds.add(e.reminderId);
-        break;
-      case 'reminder_snoozed':
-        snoozedCount++;
-        if (e.reminderId) snoozeReminderIds.add(e.reminderId);
-        break;
-      case 'reminder_dismissed':
-        dismissedCount++;
-        break;
-      case 'confirmed_rest':
-        confirmedRestCount++;
-        break;
-      case 'sensor_availability':
-        if (e.intervalStartAt && e.intervalEndAt) {
-          const s = Math.max(dayStartMs, Date.parse(e.intervalStartAt));
-          const end = Math.min(dayEndMs, Date.parse(e.intervalEndAt));
-          if (end > s) {
-            expectedIntervals.push([s, end]);
-            const dur = end - s;
-            const ratio =
-              e.coverageMs != null && e.expectedMs != null && e.expectedMs > 0
-                ? Math.min(1, e.coverageMs / e.expectedMs)
-                : 1;
-            validIntervals.push([s, s + Math.round(dur * ratio)]);
-          }
-        } else if (e.coverageMs != null && e.expectedMs != null && e.expectedMs > 0) {
-          scalarCovMs += e.coverageMs;
-          scalarExpMs += e.expectedMs;
-        }
-        break;
-      default:
-        break;
-    }
-  }
-
-  const totalCov = mergeIntervalsMs(validIntervals) + scalarCovMs;
-  const totalExp = mergeIntervalsMs(expectedIntervals) + scalarExpMs;
-  const validSensorCoverage =
-    totalExp > 0 ? Math.round((totalCov / totalExp) * 1_000_000) / 1_000_000 : null;
-
-  const syncStates = new Set(
-    dayEvents
-      .map((e) => e.syncStatus)
-      .filter((s): s is Exclude<WellnessSyncStatus, 'unknown'> => s != null),
-  );
-  let syncStatus: WellnessSyncStatus = 'unknown';
-  if (syncStates.size === 1 && syncStates.has('offline')) syncStatus = 'offline';
-  else if (syncStates.has('pending') || syncStates.has('partial') || syncStates.size > 1)
-    syncStatus = 'partial';
-  else if (syncStates.has('synced')) syncStatus = 'synced';
-
-  let dataCompleteness: WellnessDataCompleteness = 'complete';
-  if (dayEvents.length === 0 || (validSensorCoverage !== null && validSensorCoverage < 0.25)) {
-    dataCompleteness = 'insufficient_data';
-  } else if (
-    syncStatus === 'partial' ||
-    syncStatus === 'offline' ||
-    (validSensorCoverage !== null && validSensorCoverage < 0.8)
-  ) {
-    dataCompleteness = 'partial';
-  } else if (reminderCount === 0) {
-    dataCompleteness = 'no_reminders';
-  }
-
-  return {
-    summarySchemaVersion: WELLNESS_SUMMARY_SCHEMA_VERSION,
+  const canonical = aggregateCanonicalDaily({
+    events: dedup.acceptedEvents.map(legacyEventToAggregatable),
+    wearerRef: params.wearerRef,
     summaryDate: params.summaryDate,
     timezone,
-    wearerRef: params.wearerRef,
-    reminderCount,
-    acknowledgedCount,
-    distinctAcknowledgedReminders: ackReminderIds.size,
-    snoozedCount,
-    distinctSnoozedReminders: snoozeReminderIds.size,
-    dismissedCount,
-    confirmedRestCount,
-    validSensorCoverage,
-    dataCompleteness,
-    syncStatus,
-    provenanceSummary: [...new Set(dayEvents.map((e) => e.provenance))].sort(),
     duplicateIgnoredCount: dedup.duplicateIds.length,
     quarantinedConflictCount: dedup.quarantinedConflicts.length,
-  };
+  });
+  return canonicalDailyToLegacy(canonical);
 }
 
 export function aggregateWeeklyWellnessSummary(params: {
@@ -414,60 +293,14 @@ export function aggregateWeeklyWellnessSummary(params: {
   const timezone = params.timezone ?? DEFAULT_WELLNESS_TIMEZONE;
   const wearerEvents = params.events.filter((e) => e.wearerRef === params.wearerRef);
   const dedup = deduplicateWellnessEvents(wearerEvents);
-
-  const [startMs] = localDayBoundsUtcMs(params.startDate, timezone);
-  const dailySummaries: DailyWellnessSummary[] = [];
-  const dailyDistribution: Record<string, number> = {};
-  const missingDays: string[] = [];
-
-  for (let i = 0; i < numDays; i++) {
-    const dStr = new Date(startMs + tzOffsetMs(timezone, startMs) + i * 86_400_000)
-      .toISOString()
-      .slice(0, 10);
-    const ds = aggregateDailyWellnessSummary({
-      events: dedup.acceptedEvents,
-      wearerRef: params.wearerRef,
-      summaryDate: dStr,
-      timezone,
-    });
-    dailySummaries.push(ds);
-    dailyDistribution[dStr] = ds.reminderCount;
-    if (ds.dataCompleteness === 'insufficient_data') missingDays.push(dStr);
-  }
-
-  // Raw denominator weekly coverage
-  let covNum = 0;
-  let covDen = 0;
-  const endMs = startMs + numDays * 86_400_000;
-  for (const e of dedup.acceptedEvents) {
-    if (e.eventType !== 'sensor_availability' || e.validationState !== 'valid') continue;
-    const t = Date.parse(e.occurredAt);
-    if (t < startMs || t >= endMs) continue;
-    if (e.coverageMs != null && e.expectedMs != null && e.expectedMs > 0) {
-      covNum += e.coverageMs;
-      covDen += e.expectedMs;
-    }
-  }
-
-  const endDate = dailySummaries[dailySummaries.length - 1].summaryDate;
-  return {
-    summarySchemaVersion: WELLNESS_SUMMARY_SCHEMA_VERSION,
-    startDate: params.startDate,
-    endDate,
-    timezone,
+  const canonical = aggregateCanonicalWeekly({
+    events: dedup.acceptedEvents.map(legacyEventToAggregatable),
     wearerRef: params.wearerRef,
-    totalReminders: dailySummaries.reduce((s, d) => s + d.reminderCount, 0),
-    totalAcknowledged: dailySummaries.reduce((s, d) => s + d.acknowledgedCount, 0),
-    totalSnoozed: dailySummaries.reduce((s, d) => s + d.snoozedCount, 0),
-    totalDismissed: dailySummaries.reduce((s, d) => s + d.dismissedCount, 0),
-    totalConfirmedRest: dailySummaries.reduce((s, d) => s + d.confirmedRestCount, 0),
-    dailyDistribution,
-    validSensorCoverage: covDen > 0 ? Math.round((covNum / covDen) * 1_000_000) / 1_000_000 : null,
-    daysWithData: numDays - missingDays.length,
-    missingDays,
-    isPartialWeek: numDays < 7 || missingDays.length > 0,
-    dailySummaries,
-  };
+    startDate: params.startDate,
+    numDays,
+    timezone,
+  });
+  return canonicalWeeklyToLegacy(canonical);
 }
 
 export function buildSimulatedWellnessScenarios(wearerRef: string): WellnessEvent[] {

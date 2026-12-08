@@ -11,10 +11,91 @@ import {
   type WellnessEvent,
 } from '@nasj/contracts';
 import type { Actor } from '../../src/common/identity.js';
+import type { PrismaService } from '../../src/database/prisma.service.js';
 import {
   authorizeWearerSelfAccess,
   WellnessService,
 } from '../../src/modules/wellness/wellness.service.js';
+
+type WellnessRow = {
+  wearerRef: string;
+  timezone: string;
+  reminderIntervalMs: number;
+  restResetMs: number;
+  cooldownMs: number;
+  syncedToPhysicalDevice: boolean;
+  summaryAccessAllowed: boolean;
+  collectionEnabled: boolean;
+  syncEnabled: boolean;
+  researchOptIn: boolean;
+};
+
+function makeWellnessDb(store = new Map<string, WellnessRow>()): PrismaService {
+  const consents = new Map<
+    string,
+    { wearerRef: string; collectionEnabled: boolean; syncEnabled: boolean; researchOptIn: boolean }
+  >();
+  const wellnessSettings = {
+    findUnique: async ({ where }: { where: { wearerRef: string } }) =>
+      store.get(where.wearerRef) ?? null,
+    upsert: async ({
+      where,
+      create,
+      update,
+    }: {
+      where: { wearerRef: string };
+      create: WellnessRow;
+      update: Omit<WellnessRow, 'wearerRef'>;
+    }) => {
+      const existing = store.get(where.wearerRef);
+      const next: WellnessRow = existing ? { ...existing, ...update } : { ...create };
+      store.set(where.wearerRef, next);
+      return next;
+    },
+  };
+  const wellnessConsent = {
+    findUnique: async ({ where }: { where: { wearerRef: string } }) =>
+      consents.get(where.wearerRef) ?? null,
+    upsert: async ({
+      where,
+      create,
+      update,
+    }: {
+      where: { wearerRef: string };
+      create: {
+        wearerRef: string;
+        collectionEnabled: boolean;
+        syncEnabled: boolean;
+        researchOptIn: boolean;
+      };
+      update: Omit<typeof create, 'wearerRef'>;
+    }) => {
+      const next = {
+        ...(consents.get(where.wearerRef) ?? create),
+        ...update,
+        wearerRef: where.wearerRef,
+      };
+      consents.set(where.wearerRef, next);
+      return next;
+    },
+  };
+  const wellnessConsentHistory = { create: async () => ({}) };
+  const wellnessDevice = { updateMany: async () => ({ count: 0 }), findFirst: async () => null };
+  const txClient = {
+    wellnessSettings,
+    wellnessConsent,
+    wellnessConsentHistory,
+    wellnessDevice,
+    $queryRaw: async () => [],
+  };
+  return {
+    wellnessSettings,
+    wellnessConsent,
+    wellnessConsentHistory,
+    wellnessDevice,
+    $transaction: async <T>(fn: (tx: typeof txClient) => Promise<T>) => fn(txClient),
+  } as unknown as PrismaService;
+}
 
 function makeActor(overrides: Partial<Actor> = {}): Actor {
   return {
@@ -95,8 +176,8 @@ test('aggregateDailyWellnessSummary merges overlapping sensor_availability inter
   assert.ok(day1.validSensorCoverage > 0.5 && day1.validSensorCoverage <= 1.0);
   assert.equal(day1.dataCompleteness, 'no_reminders');
 
-  // Midnight boundary: 2026-12-01 has no events on that date, so coverage is null
-  assert.equal(day2.validSensorCoverage, null);
+  // The interval overlaps day 2 by two hours after its midnight clipping.
+  assert.equal(day2.validSensorCoverage, 0.666667);
   assert.equal(day2.dataCompleteness, 'insufficient_data');
 });
 
@@ -167,21 +248,21 @@ test('authorizeWearerSelfAccess enforces strict wearer self-access and rejects a
   });
 });
 
-test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and blocks physical telemetry with 503', () => {
-  const service = new WellnessService();
+test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, persists across restarts, and blocks physical telemetry with 503', async () => {
+  const store = new Map<string, WellnessRow>();
+  const service = new WellnessService(makeWellnessDb(store));
   const actor = makeActor();
 
-  const initial = service.getSettings(actor);
+  const initial = await service.getSettings(actor);
   assert.equal(initial.syncedToPhysicalDevice, false);
   assert.equal(initial.provenance, 'simulated');
   assert.equal(initial.consent.collectionEnabled, false);
 
-  assert.throws(
-    () => service.updateSettings(actor, { reminderIntervalMs: 1000 }),
-    { status: 400 },
-  );
+  await assert.rejects(() => service.updateSettings(actor, { reminderIntervalMs: 1000 }), {
+    status: 400,
+  });
 
-  const updated = service.updateSettings(actor, {
+  const updated = await service.updateSettings(actor, {
     reminderIntervalMs: 300_000, // 5 min minimum
     restResetMs: 1_800_000, // 30 min within bounds
     researchOptIn: true,
@@ -192,13 +273,22 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and 
   assert.equal(updated.consent.collectionEnabled, false);
   assert.equal(updated.syncedToPhysicalDevice, false);
 
-  const device = service.getDeviceStatus(actor);
+  // Simulate process restart with a fresh WellnessService backed by the same DB store
+  const restarted = new WellnessService(makeWellnessDb(store));
+  const reloaded = await restarted.getSettings(actor);
+  assert.deepEqual(reloaded, updated);
+
+  const device = await service.getDeviceStatus(actor);
   assert.equal(device.physicalIngestionEnabled, false);
   assert.equal(device.provenance, 'simulated');
 
-  assert.throws(() => service.ingestPhysicalTelemetry(), {
+  assert.throws(() => service.ingestPhysicalTelemetry(actor), {
     status: 503,
   });
+  assert.throws(
+    () => service.ingestPhysicalTelemetry(makeActor({ id: 'user-admin-01', role: 'ADMIN' })),
+    { status: 403 },
+  );
 
   const weekly = aggregateWeeklyWellnessSummary({
     events: buildSimulatedWellnessScenarios(actor.id),
@@ -206,6 +296,38 @@ test('WellnessService validates bounds, keeps syncedToPhysicalDevice false, and 
     startDate: '2026-11-24',
   });
   assert.equal(weekly.dailySummaries.length, 7);
+});
+
+test('WellnessService rejects malformed consent and numeric settings without mutating persisted state', async () => {
+  const store = new Map<string, WellnessRow>();
+  const service = new WellnessService(makeWellnessDb(store));
+  const actor = makeActor();
+  const before = await service.getSettings(actor);
+  const malformed = ['false', 'true', 0, 1, null, [], {}];
+
+  for (const key of ['collectionEnabled', 'syncEnabled', 'researchOptIn'] as const) {
+    for (const value of malformed) {
+      await assert.rejects(service.updateSettings(actor, { [key]: value }), { status: 400 });
+    }
+  }
+
+  for (const value of [
+    '60000',
+    null,
+    [],
+    {},
+    60_000.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    59_999,
+    14_400_001,
+  ]) {
+    await assert.rejects(service.updateSettings(actor, { reminderIntervalMs: value }), {
+      status: 400,
+    });
+  }
+
+  assert.deepEqual(await service.getSettings(actor), before);
 });
 
 test('TypeScript summary aggregation matches Python Phase 5A reference implementation semantics when ai-backend venv is present', () => {

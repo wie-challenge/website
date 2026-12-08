@@ -28,6 +28,21 @@ Errors contain `code`, safe `message`, optional field issues and `requestId`; th
 
 `POST /api/auth/two-factor/enable` requires the current password and a recent verified sign-in. The enrollment responds with the setup key and recovery codes. `POST /api/auth/two-factor/verify-totp` verifies a six-digit code and marks the resulting session as verified. If the browser loses a verification response, Account Security checks the current session status before treating it as complete. Disconnected requests are logged with their route template, method, duration and request ID without logging credentials or codes.
 
+## Marketplace checkout
+
+`POST /api/v1/market/cart/checkout` returns the order IDs created for the authenticated buyer's cart, one per association. Clients can send an `Idempotency-Key` of 16 to 128 letters, digits, underscores or hyphens. Repeating the normalized payload with the same key returns the original order IDs. Reusing the same key with a different payload returns `409 IDEMPOTENCY_CONFLICT`. Checkout and cart edits serialize per buyer organization. Checkout and cart additions hold shared locks on their products; archive, edit and rejection take conflicting row locks and remove affected cart lines in the same transaction. Independent buyers can therefore check out a shared product concurrently, while a lifecycle transition waits for an in-flight checkout or prevents a later one from using the changed product.
+
+Checkout processes only currently approved cart lines. If some lines become ineligible, it creates orders for the remaining approved lines and consumes the buyer's entire cart, including ineligible lines; it does not reject the whole checkout. Order requests, their initial events, coordinator in-app notifications and cart consumption commit together. A successful idempotent replay returns its persisted order IDs even if a product was archived after the original checkout.
+
+Personal wellness is served under `/api/v1/wellness/me`; all responses are private and no-store.
+Wearer-owned device pairing, list/unpair, and data export/deletion routes live under the same
+boundary. Simulator devices use the bearer-authenticated
+`POST /api/v1/wellness/devices/telemetry` endpoint. Accepted events and processing work commit
+atomically to PostgreSQL and the existing NestJS worker persists TypeScript-owned daily summaries;
+weekly summaries are computed on demand from indexed event history. The public pairing route
+currently permits simulator-source devices only. Physical telemetry submission remains disabled
+and returns `503 PHYSICAL_INGESTION_DISABLED`.
+
 ## Marketplace organization verification
 
 Applicants save their legal organization details and registration number through `POST /api/v1/organizations` or `PATCH /api/v1/organizations/:id`. The manager uploads the registration PDF (`ORG_REGISTRATION`) and proof of representative authority (`ORG_PROOF`) separately through `POST /api/v1/market/files`. The manager can resume a draft from `GET /api/v1/organizations/:id` and download saved PDFs. If the session needs two-factor verification, Welcome offers the authenticator setup and reopens the draft after verification. The signed-in welcome page supplies the current session CSRF token to onboarding forms. If draft creation loses its response, the page checks for the saved application before offering a retry. NASJ reviewers can download verification PDFs after submission. Verification file responses use private, no-store caching.
@@ -55,7 +70,7 @@ All routes below are relative to `/api/v1/commerce`, require the independent Nes
 
 All exact fields/types are in `packages/contracts/src/commerce/contracts.ts`; state/role edges and money/quantity semantics are documented in [commerce architecture](commerce-domain.md). Dates are ISO timestamps, amounts are TND strings, quantities are whole pieces, all commercial `provenance` inputs must be `SYNTHETIC`. A positive quote has a future expiry before delivery. Offer terms include quantity, unit/total pay, effort range, expiry/deadline, specification, materials, rework and payment conditions before voluntary acceptance.
 
-Buyer projections contain their own RFQs/orders/receipts and omit artisan offers/batches/payouts. Artisans receive their own terms, production and payouts without buyer quote/receipts or other artisans. QA cannot read individual money columns/payment records; production/finance see offer pay as required to create/reconcile terms. Draft RFQs remain private until submission. Platform ADMIN or organization-manager status alone grants no operational role. Individual wearable fields have no contract or persistence column and are rejected by strict schemas.
+Buyer projections contain their own RFQs/orders/receipts and omit artisan offers/batches/payouts. Artisans receive their own terms, production and payouts without buyer quote/receipts or other artisans. QA cannot read individual money columns/payment records; production/finance see offer pay as required to create/reconcile terms. Draft RFQs remain private until submission. Platform ADMIN or organization-manager status alone grants no operational role. Wellness records use separate wearer-scoped tables and are not exposed through commercial projections or commercial retention tables.
 
 
 ## Reports, CSV and transactional inbox

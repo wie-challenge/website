@@ -25,6 +25,12 @@ export interface WellnessCopy {
   coverageLabel: string;
   coverageUnavailableLabel: string;
   remindersLabel: string;
+  reminderHistoryTitle: string;
+  noReminderHistory: string;
+  reminderEventLabels: Record<
+    'reminder_issued' | 'reminder_acknowledged' | 'reminder_snoozed' | 'reminder_dismissed',
+    string
+  >;
   acknowledgedLabel: string;
   confirmedRestLabel: string;
   confirmedRestHint: string;
@@ -48,6 +54,22 @@ export interface WellnessCopy {
   deviceProvenanceLabel: string;
   devicePhysicalIngestionLabel: string;
   devicePhysicalDisabledValue: string;
+  deviceListTitle: string;
+  simulatorSourceLabel: string;
+  physicalSourceLabel: string;
+  lastSequenceLabel: string;
+  unpairLabel: string;
+  rotateCredentialLabel: string;
+  markLostLabel: string;
+  rotatedCredentialHint: string;
+  noDeviceLabel: string;
+  createPairingChallengeLabel: string;
+  pairingChallengeHint: string;
+  personalDataTitle: string;
+  personalDataHint: string;
+  exportDataLabel: string;
+  deleteDataLabel: string;
+  deleteDataConfirmation: string;
   deviceStates: Record<DeviceConnectionState, string>;
   settingsSectionTitle: string;
   settingsSavedToast: string;
@@ -84,7 +106,7 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
       'Données strictement personnelles : aucune donnée biométrique ou de bien-être n’est partagée avec les acheteurs, coordinateurs ou administrateurs.',
     simulatedBannerTitle: 'Mode démonstration simulé (SIMULATED)',
     simulatedBannerBody:
-      'Ces résumés proviennent de scénarios simulés du simulateur portable NASJ. Aucun bracelet physique n’est connecté et la télémétrie matérielle reste désactivée.',
+      'Les données affichées ont été reçues par le canal authentifié du simulateur. Les mesures d’un bracelet physique restent désactivées.',
     dateLabel: 'Journée sélectionnée (Africa/Tunis)',
     previousDay: 'Jour précédent',
     nextDay: 'Jour suivant',
@@ -102,6 +124,14 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     coverageLabel: 'Couverture capteur détectée',
     coverageUnavailableLabel: 'Non disponible',
     remindersLabel: 'Rappels de pause affichés',
+    reminderHistoryTitle: 'Historique des rappels',
+    noReminderHistory: 'Aucun rappel enregistré pour cette journée.',
+    reminderEventLabels: {
+      reminder_issued: 'Rappel affiché',
+      reminder_acknowledged: 'Rappel confirmé',
+      reminder_snoozed: 'Rappel reporté',
+      reminder_dismissed: 'Rappel ignoré',
+    },
     acknowledgedLabel: 'Rappels acquittés',
     confirmedRestLabel: 'Pauses repos confirmées',
     confirmedRestHint: 'Basé uniquement sur vos confirmations explicites de repos.',
@@ -135,6 +165,26 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     deviceProvenanceLabel: 'Provenance',
     devicePhysicalIngestionLabel: 'Ingestion physique',
     devicePhysicalDisabledValue: 'Désactivée (503)',
+    deviceListTitle: 'Appareils liés',
+    simulatorSourceLabel: 'simulateur',
+    physicalSourceLabel: 'bracelet',
+    lastSequenceLabel: 'Dernière séquence',
+    unpairLabel: 'Dissocier',
+    rotateCredentialLabel: 'Renouveler le secret',
+    markLostLabel: 'Signaler perdu',
+    rotatedCredentialHint:
+      'Ce nouveau secret ne sera affiché qu’ici. Remplacez-le dans le simulateur.',
+    noDeviceLabel: 'Aucun appareil lié.',
+    createPairingChallengeLabel: 'Créer un code d’appairage',
+    pairingChallengeHint:
+      'Code valable dix minutes. Saisissez-le dans le simulateur pour lier cet appareil.',
+    personalDataTitle: 'Vos données personnelles',
+    personalDataHint:
+      'L’export est privé. La suppression révoque les appareils et efface les événements et résumés.',
+    exportDataLabel: 'Exporter mes données',
+    deleteDataLabel: 'Supprimer mes données',
+    deleteDataConfirmation:
+      'Supprimer définitivement vos événements et résumés de bien-être ? Cette action ne peut pas être annulée.',
     deviceStates: {
       not_linked: 'Aucun appareil physique appairé',
       connected: 'Connecté',
@@ -143,8 +193,8 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
       data_unavailable: 'Données indisponibles',
       demonstration_mode: 'Mode démonstration simulé',
     },
-    settingsSectionTitle: 'Préférences de rappel (démonstration)',
-    settingsSavedToast: 'Préférences enregistrées dans votre espace de démonstration.',
+    settingsSectionTitle: 'Préférences de rappel',
+    settingsSavedToast: 'Préférences enregistrées.',
     settingsSaveButton: 'Enregistrer les préférences',
     settingsSavingButton: 'Enregistrement…',
     reminderIntervalLabel: 'Intervalle minimal entre rappels',
@@ -153,7 +203,7 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     minutesUnit: 'min',
     secondsUnit: 's',
     syncNoteText:
-      'Ces préférences restent locales à votre espace web et ne sont pas encore synchronisées vers un bracelet physique.',
+      'Ces préférences sont enregistrées dans votre compte ; la synchronisation des appareils dépend d’un consentement distinct.',
     consentSectionTitle: 'Consentements distincts',
     consentSectionHint: 'Chaque autorisation est indépendante et peut être modifiée à tout moment.',
     consentSummaryAccessLabel: 'Afficher mes résumés quotidiens simulés',
@@ -178,7 +228,7 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
       'بيانات شخصية بالكامل: لا تتم مشاركة أي بيانات حيوية أو متعلقة بالعافية مع المشترين أو المنسقين أو المشرفين.',
     simulatedBannerTitle: 'وضع المحاكاة التجريبي (SIMULATED)',
     simulatedBannerBody:
-      'تعتمد هذه الملخصات على سيناريوهات محاكاة من محاكي السوار NASJ. لا يوجد سوار فعلي متصل ويبقى استقبال بيانات الأجهزة معطلاً.',
+      'وصلت البيانات المعروضة عبر قناة المحاكي الموثّقة. تبقى بيانات السوار الفعلي معطّلة.',
     dateLabel: 'اليوم المحدد (Africa/Tunis)',
     previousDay: 'اليوم السابق',
     nextDay: 'اليوم التالي',
@@ -196,6 +246,14 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     coverageLabel: 'تغطية المستشعر المرصودة',
     coverageUnavailableLabel: 'غير متاحة',
     remindersLabel: 'تنبيهات الاستراحة المعروضة',
+    reminderHistoryTitle: 'سجل التنبيهات',
+    noReminderHistory: 'لا توجد تنبيهات مسجلة لهذا اليوم.',
+    reminderEventLabels: {
+      reminder_issued: 'تم عرض التنبيه',
+      reminder_acknowledged: 'تم تأكيد التنبيه',
+      reminder_snoozed: 'تم تأجيل التنبيه',
+      reminder_dismissed: 'تم تجاهل التنبيه',
+    },
     acknowledgedLabel: 'تنبيهات مؤكدة الاستلام',
     confirmedRestLabel: 'فترات الراحة المؤكدة',
     confirmedRestHint: 'تُحتسب فقط عند تأكيدك الصريح لأخذ استراحة.',
@@ -229,6 +287,22 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     deviceProvenanceLabel: 'المصدر',
     devicePhysicalIngestionLabel: 'استقبال السوار الفعلي',
     devicePhysicalDisabledValue: 'معطّل (503)',
+    deviceListTitle: 'الأجهزة المرتبطة',
+    simulatorSourceLabel: 'محاكي',
+    physicalSourceLabel: 'سوار',
+    lastSequenceLabel: 'آخر تسلسل',
+    unpairLabel: 'إلغاء الربط',
+    rotateCredentialLabel: 'تجديد بيانات الاعتماد',
+    markLostLabel: 'الإبلاغ عن الفقدان',
+    rotatedCredentialHint: 'سيظهر السر الجديد هنا مرة واحدة فقط. حدّث المحاكي به.',
+    noDeviceLabel: 'لا يوجد جهاز مرتبط.',
+    createPairingChallengeLabel: 'إنشاء رمز اقتران',
+    pairingChallengeHint: 'الرمز صالح لعشر دقائق. أدخله في المحاكي لربط الجهاز.',
+    personalDataTitle: 'بياناتك الشخصية',
+    personalDataHint: 'التصدير خاص بك. الحذف يلغي ربط الأجهزة ويمسح الأحداث والملخصات.',
+    exportDataLabel: 'تصدير بياناتي',
+    deleteDataLabel: 'حذف بياناتي',
+    deleteDataConfirmation: 'هل تريد حذف أحداث وملخصات العافية نهائياً؟ لا يمكن التراجع عن ذلك.',
     deviceStates: {
       not_linked: 'لا يوجد جهاز فعلي مقترن',
       connected: 'متصل',
@@ -237,8 +311,8 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
       data_unavailable: 'البيانات غير متاحة',
       demonstration_mode: 'وضع المحاكاة التجريبي',
     },
-    settingsSectionTitle: 'تفضيلات التنبيه (عرض تجريبي)',
-    settingsSavedToast: 'تم حفظ التفضيلات في مساحتك التجريبية.',
+    settingsSectionTitle: 'تفضيلات التنبيه',
+    settingsSavedToast: 'تم حفظ التفضيلات.',
     settingsSaveButton: 'حفظ التفضيلات',
     settingsSavingButton: 'جارٍ الحفظ…',
     reminderIntervalLabel: 'الفاصل الأدنى بين التنبيهات',
@@ -246,7 +320,7 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     cooldownLabel: 'فترة التهدئة بعد التنبيه',
     minutesUnit: 'د',
     secondsUnit: 'ث',
-    syncNoteText: 'تبقى هذه التفضيلات محلية في مساحة الويب ولا تتم مزامنتها بعد مع سوار فعلي.',
+    syncNoteText: 'تُحفظ هذه التفضيلات في حسابك؛ وتعتمد مزامنة الجهاز على موافقة منفصلة.',
     consentSectionTitle: 'موافقات منفصلة',
     consentSectionHint: 'كل إذن مستقل ويمكن تعديله في أي وقت.',
     consentSummaryAccessLabel: 'عرض ملخصاتي اليومية المحاكاة',
@@ -271,7 +345,7 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
       'Strictly personal data: no biometric or wellness information is shared with buyers, coordinators, or administrators.',
     simulatedBannerTitle: 'Simulated demonstration mode (SIMULATED)',
     simulatedBannerBody:
-      'These summaries come from simulated NASJ wearable scenarios. No physical wristband is paired and hardware telemetry ingestion remains disabled.',
+      'The displayed data arrived through the authenticated simulator channel. Physical wristband measurements remain disabled.',
     dateLabel: 'Selected date (Africa/Tunis)',
     previousDay: 'Previous day',
     nextDay: 'Next day',
@@ -289,6 +363,14 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     coverageLabel: 'Detected sensor coverage',
     coverageUnavailableLabel: 'Unavailable',
     remindersLabel: 'Break reminders shown',
+    reminderHistoryTitle: 'Reminder history',
+    noReminderHistory: 'No reminders recorded for this day.',
+    reminderEventLabels: {
+      reminder_issued: 'Reminder shown',
+      reminder_acknowledged: 'Reminder acknowledged',
+      reminder_snoozed: 'Reminder snoozed',
+      reminder_dismissed: 'Reminder dismissed',
+    },
     acknowledgedLabel: 'Acknowledged reminders',
     confirmedRestLabel: 'Confirmed rest breaks',
     confirmedRestHint: 'Counted only from your explicit rest confirmations.',
@@ -322,6 +404,25 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     deviceProvenanceLabel: 'Provenance',
     devicePhysicalIngestionLabel: 'Physical ingestion',
     devicePhysicalDisabledValue: 'Disabled (503)',
+    deviceListTitle: 'Linked devices',
+    simulatorSourceLabel: 'simulator',
+    physicalSourceLabel: 'wristband',
+    lastSequenceLabel: 'Last sequence',
+    unpairLabel: 'Unpair',
+    rotateCredentialLabel: 'Rotate credential',
+    markLostLabel: 'Mark lost',
+    rotatedCredentialHint: 'This new secret is shown only here. Replace it in the simulator.',
+    noDeviceLabel: 'No device is linked.',
+    createPairingChallengeLabel: 'Create pairing code',
+    pairingChallengeHint:
+      'This code expires in ten minutes. Enter it in the simulator to link the device.',
+    personalDataTitle: 'Your personal data',
+    personalDataHint:
+      'Exports are private. Deletion revokes devices and erases events and summaries.',
+    exportDataLabel: 'Export my data',
+    deleteDataLabel: 'Delete my data',
+    deleteDataConfirmation:
+      'Permanently delete your wellness events and summaries? This cannot be undone.',
     deviceStates: {
       not_linked: 'No physical device paired',
       connected: 'Connected',
@@ -330,8 +431,8 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
       data_unavailable: 'Data unavailable',
       demonstration_mode: 'Simulated demonstration mode',
     },
-    settingsSectionTitle: 'Reminder preferences (demonstration)',
-    settingsSavedToast: 'Preferences saved in your demonstration space.',
+    settingsSectionTitle: 'Reminder preferences',
+    settingsSavedToast: 'Preferences saved.',
     settingsSaveButton: 'Save preferences',
     settingsSavingButton: 'Saving…',
     reminderIntervalLabel: 'Minimum interval between reminders',
@@ -340,7 +441,7 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     minutesUnit: 'min',
     secondsUnit: 's',
     syncNoteText:
-      'These preferences remain local to your web space and are not yet synchronized to a physical wristband.',
+      'These preferences are stored in your account; device synchronization has separate consent.',
     consentSectionTitle: 'Separate consents',
     consentSectionHint: 'Each permission is independent and can be changed at any time.',
     consentSummaryAccessLabel: 'Display my simulated daily summaries',

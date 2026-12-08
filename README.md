@@ -148,6 +148,7 @@ Set `NODE_ENV=production` for the deployed API. `next start` serves the optimize
 
 ## Further reading
 
+- [Performance profiles, thresholds, and isolated lab](performance/README.md)
 - [Documentation portal](docs/README.md): entry point for all NASJ documentation.
 - [Extraction plan](../docs/foundation-extraction-plan.md): pre-implementation audit and decisions.
 - [Extraction report](../docs/extraction-report.md): provenance, changes and verification results.

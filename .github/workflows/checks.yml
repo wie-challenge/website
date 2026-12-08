@@ -31,6 +31,8 @@ jobs:
       - run: python3 scripts/deploy/test-release-provenance.py
       - run: python3 scripts/deploy/test-delivery-workflow.py
       - run: pnpm typecheck
+      - name: Wellness contract drift and cross-language fixture parity
+        run: pnpm --filter @nasj/contracts test
       - name: Unit, domain, backup and logging tests
         shell: bash
         run: |

@@ -51,8 +51,8 @@ original services before proceeding.
 
 Authorize the exact reviewed artifact by writing `sha256:ARTIFACT_SHA256` into
 `/etc/nasj/releases/FULL_SHA`. Once the host and governance checks are complete, set
-`PRODUCTION_DEPLOY_ENABLED=true` for eligible main runs. A job that failed awaiting
-authorization can be retried against its original artifact while it remains available.
+`PRODUCTION_DEPLOY_ENABLED=true` for eligible main runs. For attested retries, check eligibility of the original producing attempt before
+reusing an available artifact.
 
 For pending migrations, additionally record
 `expand-contract PREVIOUS_FULL_SHA sha256:ARTIFACT_SHA256` in
@@ -105,3 +105,94 @@ when qualifying a change to automatic delivery.
 
 The 27 November 2026 production release and its migration backup/postflight
 evidence are recorded in [the deployment evidence record](../engineering/evidence/production-deployment-2026-11-27/README.md).
+
+### Attested deployment transaction and retry rules
+
+The installed `nasj-deploy` helper is administrator-managed. A release does not
+replace or upgrade the helper before it executes; installing a helper requires a
+separate, reviewed host-maintenance action.
+
+The attested flow verifies the release attestation first, then checks release and
+migration authorization, schema compatibility, and the required backup. It
+revalidates the protected main HEAD, durably writes the D5 transaction, atomically
+publishes the provenance claim, and only then starts a migration or activation.
+The claim is built in a private temporary directory, its digest is synchronized,
+and the completed directory is atomically renamed into place before synchronizing
+the claims directory. A published claim is never automatically deleted.
+
+When production reports `MIGRATION_AUTHORIZATION_REQUIRED`, verify the active
+release SHA on the host and take the candidate SHA and bundle digest from the
+verified release job. Record the approval as a regular `root:root` file with mode
+`0600`. The verifier accepts an artifact only while its producing attempt is
+in progress or after that attempt succeeds. A failed deploy can mark the
+producing attempt failed even though the required CI and release jobs passed.
+If the candidate has no claim or pending transaction, rerun the full workflow
+and record approval for the newly attested digest before the deploy job runs.
+If a different bundle was staged for the same SHA, hold the deployment lock
+and retain the old bundle and approval outside the candidate path before
+recording the new approval.
+
+Older helpers could publish the claim before checking migration authorization.
+If a failed candidate has a claim and no pending transaction, preserve the claim,
+install the reviewed helper through the maintenance procedure below, and use a
+new protected-main SHA with an approval for its newly attested bundle.
+
+| Interruption point | Durable evidence | Safe next step |
+| --- | --- | --- |
+| Before D5 transaction | No pending marker and no claim | Correct the preflight failure. Check the producing attempt's eligibility before reusing its artifact. Attestation, authorization, backup and main HEAD are checked again. |
+| After D5 persistence, before claim publication | D5 pending; no published claim | Stop automatic deployment. Use D5 recovery with explicit migration classification and backup comparison. If recovery proves no effect and clears D5, retry only after authorization checks pass. |
+| During claim staging, before atomic rename | D5 pending; an unpublished `.claim-*` staging directory may remain | Treat as pending D5 recovery. Staging directories do not authorize a release. Do not delete or promote one manually. |
+| During/after atomic claim publication | D5 pending; claim may be absent or complete for the exact digest | Use D5 recovery and inspect the claim. Never remove it. If migration is reconciled as no-effect while the claim remains consumed, issue a newly authorized release SHA for a retry. |
+| After claim, before/during migration | D5 `migration_running`; exact claim retained | Explicitly classify as never-started, rolled-back, post-backup writes, partial, or completed. Compare against the release-bound backup; retain D5 on ambiguity. Do not rerun Prisma directly. |
+| Migration complete, before activation | D5 `migration_complete`; claim retained | Require explicit `completed_unrecorded` recovery authorization and verify the candidate schema before resuming activation. |
+| During blue-green activation | D5 `activating`; claim retained; route and services may be mixed | Run the blue-green recovery guard under the D5 lock. It reconciles a ready candidate or restores the old slot, retaining pending state if any postcondition is ambiguous. |
+| Healthy same-SHA delivery | Matching claim, current pointer, release digest, and healthy app/worker | Idempotent no-op. A consumed SHA that is not the exact healthy current release is rejected as replay. |
+
+The recovery tool may clear a transaction only after its evidence-specific checks
+and explicit operator classification. A retry with a consumed claim is not
+permitted merely because recovery found no migration effect; use a new approved
+artifact SHA instead.
+
+### Production helper installation and rollback
+
+Do not assume that a newly merged release updates the running helper. The helper
+is outside the application archive. Install it only after review/merge and a
+separate production maintenance authorization; do not combine installation with
+the next deployment invocation.
+
+For the reviewed helper from this PR, verify the source file against the approved
+commit and checksum before connecting to production:
+
+```sh
+sha256sum scripts/deploy/deploy.sh
+bash -n scripts/deploy/deploy.sh
+```
+
+The expected SHA-256 for the reviewed helper source is
+`d8d3d36111716859d106059f0ef449ec6f3c018271f4aff84e0822f419f8e41d`. On the
+server, a root-authorized operator should acquire
+`/var/lib/nasj-deploy/deploy.lock`, confirm there is no
+`/var/lib/nasj-deploy/pending`, and verify the currently healthy release and
+services. The deployment SSH user cannot perform this installation. The operator
+should then:
+
+1. Copy the existing `/usr/local/sbin/nasj-deploy` to a root-only backup outside
+   the application release tree; record its SHA-256 and verify it is the known
+   installed version (`090bd2c35c294eb5ebb24448833e8fa5e68bd905f0aff69936030995641b6d19`).
+2. Copy the reviewed helper to a temporary file in `/usr/local/sbin`, set
+   `root:root` ownership and mode `0755`, and verify its checksum equals the
+   approved PR source checksum.
+3. Run `bash -n` on the staged file, atomically rename it to
+   `/usr/local/sbin/nasj-deploy`, then `sync -f /usr/local/sbin`.
+4. Verify the installed checksum and `root:root` mode `0755` with `sha256sum`
+   and `stat`. Run no deployment as part of installation.
+
+This requires a separately authorized root filesystem write to exactly
+`/usr/local/sbin/nasj-deploy`; the SSH deployment user and release transport
+credential do not authorize helper installation. It does not require restarting
+application services. If verification fails before any deployment starts,
+restore the recorded prior helper through a same-directory temporary file and
+atomic rename, verify the prior checksum and `root:root` mode `0755`, and leave
+the application services untouched. If a deployment has started or D5 state is
+pending, do not roll the helper back until an operator has reconciled that
+transaction and authorized the helper rollback.

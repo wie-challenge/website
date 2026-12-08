@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Headers,
   Inject,
   Param,
   Post,
@@ -162,8 +163,9 @@ export class MarketController {
   @Post('cart/checkout') async checkout(
     @CurrentUser() a: Actor,
     @Body(new ZodValidationPipe(marketCheckoutSchema)) i: z.infer<typeof marketCheckoutSchema>,
+    @Headers('idempotency-key') key?: string,
   ) {
-    return this.market.checkout(a, i, await this.who(a));
+    return this.market.checkout(a, i, await this.who(a), key);
   }
 
   @Get('orders') orders(@CurrentUser() a: Actor) {

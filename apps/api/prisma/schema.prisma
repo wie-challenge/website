@@ -145,6 +145,15 @@ model User {
   timeRecords           ProductionTimeRecord[] @relation("TimeReporter")
   acknowledgedAlerts    BatchAlert[]         @relation("AlertAcknowledger")
   reviewedPolicies      ReportingPolicy[]    @relation("PolicyReviewer")
+  wellnessSettings       WellnessSettings?
+  wellnessConsent        WellnessConsent?
+  wellnessConsentHistory WellnessConsentHistory[]
+  wellnessDevices        WellnessDevice[]
+  wellnessPairingChallenges WellnessPairingChallenge[]
+  wellnessEvents         WellnessEventRecord[]
+  wellnessQuarantine     WellnessEventQuarantine[]
+  wellnessSummaries      WellnessSummary[]
+  wellnessPrivacyRequests WellnessPrivacyRequest[]
 }
 
 model Session {
@@ -3315,5 +3324,207 @@ model AssistantUpload {
   expiresAt DateTime
 
   @@index([userId, createdAt])
+model WellnessSettings {
+  wearerRef              String   @id
+  wearer                 User     @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  timezone               String   @default("Africa/Tunis")
+  reminderIntervalMs     Int      @default(2400000)
+  restResetMs            Int      @default(60000)
+  cooldownMs             Int      @default(300000)
+  syncedToPhysicalDevice Boolean  @default(false)
+  summaryAccessAllowed   Boolean  @default(true)
+  collectionEnabled      Boolean  @default(false)
+  syncEnabled            Boolean  @default(false)
+  researchOptIn          Boolean  @default(false)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+enum WellnessDeviceStatus {
+  PAIRING
+  ACTIVE
+  REVOKED
+  UNPAIRED
+  LOST
+}
+
+enum WellnessDeviceSource {
+  SIMULATOR
+  PHYSICAL
+}
+
+enum WellnessEventStatus {
+  ACCEPTED
+  QUARANTINED
+  PROCESSED
+  SUPPRESSED
+}
+
+enum WellnessPrivacyRequestType {
+  EXPORT
+  DELETE
+}
+
+enum WellnessPrivacyRequestStatus {
+  PENDING
+  COMPLETE
+  FAILED
+}
+
+enum WellnessRetentionScope {
+  RAW_EVENTS
+  QUARANTINE
+  SUMMARIES
+}
+
+enum WellnessRetentionStatus {
+  PROPOSED
+  APPROVED
+  RETIRED
+}
+
+model WellnessDevice {
+  id                 String               @id @default(cuid())
+  wearerRef          String
+  wearer             User                 @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  label              String               @default("NASJ wearable")
+  status             WellnessDeviceStatus @default(PAIRING)
+  source             WellnessDeviceSource @default(SIMULATOR)
+  credentialVerifier String?
+  credentialSalt     String?
+  credentialVersion  Int                  @default(0)
+  lastSequence       Int                  @default(0)
+  pairedAt           DateTime?
+  lastSeenAt         DateTime?
+  revokedAt          DateTime?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  challenges         WellnessPairingChallenge[]
+  events             WellnessEventRecord[]
+  quarantine         WellnessEventQuarantine[]
+
+  @@index([wearerRef, status])
+}
+
+model WellnessPairingChallenge {
+  id         String         @id @default(cuid())
+  wearerRef  String
+  wearer     User           @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  deviceId   String?
+  device     WellnessDevice? @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  tokenHash  String         @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([wearerRef, expiresAt])
+}
+
+model WellnessConsent {
+  wearerRef          String   @id
+  wearer             User     @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  collectionEnabled  Boolean  @default(false)
+  syncEnabled        Boolean  @default(false)
+  researchOptIn      Boolean  @default(false)
+  updatedAt          DateTime @updatedAt
+}
+
+model WellnessConsentHistory {
+  id         String   @id @default(cuid())
+  wearerRef  String
+  wearer     User     @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  consent    Json
+  recordedAt DateTime @default(now())
+
+  @@index([wearerRef, recordedAt])
+}
+
+model WellnessEventRecord {
+  id          String              @id @default(cuid())
+  wearerRef   String
+  wearer      User                @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  deviceId    String
+  device      WellnessDevice      @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  eventId     String
+  deviceSeq   Int
+  digest      String
+  payload     Json
+  status      WellnessEventStatus @default(ACCEPTED)
+  receivedAt  DateTime            @default(now())
+  processedAt DateTime?
+
+  @@unique([deviceId, eventId])
+  @@unique([deviceId, deviceSeq])
+  @@index([wearerRef, status, receivedAt])
+  @@index([deviceId, receivedAt])
+}
+
+model WellnessEventQuarantine {
+  id         String         @id @default(cuid())
+  wearerRef  String
+  wearer     User           @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  deviceId   String
+  device     WellnessDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  eventId    String
+  deviceSeq  Int
+  digest     String
+  payload    Json
+  reason     String
+  receivedAt DateTime       @default(now())
+
+  @@index([wearerRef, receivedAt])
+  @@index([deviceId, eventId])
+  @@unique([deviceId, eventId, digest, reason])
+}
+
+model WellnessSummary {
+  id                String   @id @default(cuid())
+  wearerRef         String
+  wearer            User     @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  summaryDate       String
+  timezone          String
+  definitionVersion Int
+  payload           Json
+  sourceUpdatedAt   DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([wearerRef, summaryDate, timezone, definitionVersion])
+  @@index([wearerRef, summaryDate])
+}
+
+model WellnessPrivacyRequest {
+  id          String                       @id @default(cuid())
+  wearerRef   String
+  wearer      User                         @relation(fields: [wearerRef], references: [id], onDelete: Restrict)
+  type        WellnessPrivacyRequestType
+  status      WellnessPrivacyRequestStatus @default(PENDING)
+  requestedAt DateTime                     @default(now())
+  completedAt DateTime?
+  result      Json?
+
+  @@index([wearerRef, status, requestedAt])
+}
+
+model WellnessRetentionPolicy {
+  id            String                  @id @default(cuid())
+  scope         WellnessRetentionScope
+  version       Int
+  retentionDays Int?
+  status        WellnessRetentionStatus @default(PROPOSED)
+  rationale     String
+  approvedAt    DateTime?
+  effectiveAt   DateTime?
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+
+  @@unique([scope, version])
+  @@index([scope, status])
+}
+
+model AssistantActiveChat {
+  userId    String   @id
+  requestId String
+  expiresAt DateTime
+
   @@index([expiresAt])
 }

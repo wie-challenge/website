@@ -6,6 +6,10 @@ export function operationalAlerts(input: {
   backupAgeMs?: number | null;
   notificationFailures?: number;
   notificationAgeReview?: number;
+  quarantinedWebhooks?: number;
+  wellnessOutboxFailedCount?: number;
+  wellnessOutboxOldestPendingAgeMs?: number;
+  wellnessBufferUtilizationPercent?: number;
 }) {
   const alerts: string[] = [];
   if (!input.ready) alerts.push('API_NOT_READY');
@@ -16,5 +20,10 @@ export function operationalAlerts(input: {
     alerts.push('BACKUP_STALE');
   if ((input.notificationFailures ?? 0) > 0) alerts.push('NOTIFICATION_REVIEW_REQUIRED');
   if ((input.notificationAgeReview ?? 0) > 0) alerts.push('NOTIFICATION_SENDING_AGE_REVIEW');
+  if ((input.quarantinedWebhooks ?? 0) > 0) alerts.push('WEBHOOK_QUARANTINED');
+  if ((input.wellnessOutboxFailedCount ?? 0) > 0) alerts.push('WELLNESS_OUTBOX_FAILED');
+  if ((input.wellnessOutboxOldestPendingAgeMs ?? 0) > 300000) alerts.push('WELLNESS_OUTBOX_LAG');
+  if ((input.wellnessBufferUtilizationPercent ?? 0) >= 80)
+    alerts.push('WELLNESS_SIMULATOR_BUFFER_HIGH');
   return alerts;
 }

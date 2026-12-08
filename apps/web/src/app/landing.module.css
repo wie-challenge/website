@@ -4,7 +4,7 @@
   --ivory-deep: #ede5d4;
   --forest: #244c3a;
   --forest-deep: #1a3a2c;
-  --terracotta-field: #a4533a;
+  --terracotta-field: #8a402d;
   --gold-field: #d6b77a;
   --charcoal: #292d29;
   --margin: clamp(20px, 5vw, 88px);
@@ -110,6 +110,7 @@
 /* Header */
 .bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
@@ -121,6 +122,8 @@
 }
 .bar nav {
   display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
   gap: 28px;
 }
 .bar nav a,
@@ -150,6 +153,11 @@
   align-items: center;
   padding: clamp(16px, 2.5vw, 40px) var(--margin) clamp(40px, 4vw, 64px);
 }
+.heroVisual {
+  position: relative;
+  isolation: isolate;
+  padding: 8px 0 72px 8px;
+}
 .heroCopy h1 {
   color: var(--forest);
   font-size: var(--text-title);
@@ -168,15 +176,152 @@
   margin-block-start: 32px;
 }
 .arch {
-  overflow: hidden;
-  border-radius: 999px 999px var(--radius) var(--radius);
+  position: relative;
+  z-index: 1;
+  height: clamp(430px, 48vw, 660px);
+  overflow: visible;
+  border: 1px solid color-mix(in srgb, var(--forest) 13%, transparent);
+  border-radius: 46% 46% 12px 12px / 34% 34% 12px 12px;
+  background: var(--ivory-deep);
+  box-shadow: 0 28px 72px color-mix(in srgb, var(--forest-deep) 13%, transparent);
 }
-.arch img {
+.arch > figure {
   display: block;
-  width: 100%;
-  height: auto;
-  max-height: 72svh;
-  object-fit: cover;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.heroPhoto {
+  height: 100%;
+}
+.heroPhoto img {
+  object-position: 54% 50%;
+}
+.photoStamp {
+  position: absolute;
+  right: -18px;
+  bottom: 28px;
+  z-index: 3;
+  display: grid;
+  gap: 3px;
+  min-width: 184px;
+  padding: 16px 20px;
+  border: 1px solid color-mix(in srgb, var(--forest) 12%, transparent);
+  border-radius: var(--radius);
+  background: var(--ivory);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--forest-deep) 14%, transparent);
+  color: var(--forest);
+  font-family: var(--font-display-stack);
+}
+.photoStamp span:first-child {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.photoStamp span:last-child {
+  color: color-mix(in srgb, var(--charcoal) 72%, transparent);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+}
+.heroNote {
+  position: absolute;
+  right: 42%;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  width: min(320px, 78%);
+  padding: 16px 20px 16px 16px;
+  border-radius: var(--radius);
+  background: var(--forest);
+  color: var(--ivory);
+  box-shadow: 0 16px 32px color-mix(in srgb, var(--forest-deep) 20%, transparent);
+}
+.heroNote p {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.heroNoteMark {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--gold-field);
+  color: var(--forest-deep);
+  font-size: 18px;
+}
+
+/* Product story cards: React Bits spotlight interaction in the NASJ palette. */
+.capabilities {
+  padding-block: clamp(80px, 9vw, 140px);
+  background: var(--ivory-deep);
+}
+.capabilitiesHead {
+  max-width: 900px;
+  margin-inline: auto;
+  text-align: center;
+}
+.capabilitiesHead .heading {
+  margin-block: 12px 18px;
+}
+.capabilitiesHead .lead {
+  margin-inline: auto;
+}
+.eyebrow,
+.capabilityIndex {
+  color: var(--forest-deep);
+  font-family: var(--font-display-stack);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.capabilitiesGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-block-start: clamp(32px, 4vw, 56px);
+}
+.capabilityCard {
+  display: flex;
+  min-height: 254px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: clamp(22px, 2.5vw, 34px);
+  border-radius: var(--radius);
+  transition:
+    transform 220ms ease,
+    box-shadow 220ms ease;
+}
+.page .capabilityCard {
+  min-height: 254px;
+  padding: clamp(22px, 2.5vw, 34px);
+  background: var(--ivory);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--forest-deep) 6%, transparent);
+}
+.page .capabilityCard:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 16px 36px color-mix(in srgb, var(--forest-deep) 9%, transparent);
+}
+.capabilityCard h3 {
+  position: relative;
+  color: var(--forest);
+  font-size: clamp(21px, 2vw, 27px);
+  font-weight: 700;
+  line-height: 1.15;
+}
+.capabilityCard p {
+  position: relative;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.capabilityIndex {
+  position: relative;
+  font-size: 10px;
 }
 
 /* How it works: fields and pictures interlock like warp and weft. */
@@ -606,13 +751,6 @@
   color: var(--forest);
 }
 
-/* Move sections into place without fading text through insufficient contrast. */
-.motionOn [data-reveal]:not([data-shown]) {
-  transform: translateY(16px);
-}
-.motionOn [data-reveal] {
-  transition: transform 500ms cubic-bezier(0.2, 0.7, 0.2, 1);
-}
 @media (prefers-reduced-motion: reduce) {
   .nasoujPose {
     animation: none;
@@ -626,12 +764,19 @@
   .partnerArrow {
     transition: none;
   }
+  .capabilityCard {
+    transition: none;
+  }
 }
 
 /* Tablet */
 @media (max-width: 1024px) {
   .bar nav {
-    display: none;
+    flex-basis: 100%;
+    order: 3;
+    gap: 20px;
+    padding-block-start: 8px;
+    font-size: var(--text-small);
   }
   .step,
   .stepPicture,
@@ -642,12 +787,23 @@
   .peopleGrid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .capabilitiesGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* Phone: its own composition. */
 @media (max-width: 750px) {
   .bar {
     gap: 12px;
+  }
+  .bar nav {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+    overflow: visible;
+    padding-block: 8px 2px;
+    white-space: normal;
   }
   .bar img {
     height: 32px;
@@ -677,5 +833,30 @@
   }
   .stepPicture {
     height: 240px;
+  }
+  .heroVisual {
+    padding: 8px 12px 64px 0;
+  }
+  .arch {
+    height: min(112vw, 430px);
+    border-radius: 42% 42% 10px 10px / 26% 26% 10px 10px;
+  }
+  .photoStamp {
+    right: -8px;
+    bottom: 16px;
+    min-width: 152px;
+    padding: 12px 14px;
+  }
+  .heroNote {
+    right: auto;
+    left: 0;
+    width: min(300px, 84%);
+    padding: 12px 14px;
+  }
+  .capabilitiesGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .capabilityCard {
+    min-height: 210px;
   }
 }

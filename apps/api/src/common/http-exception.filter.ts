@@ -60,7 +60,15 @@ export function errorResponse(error: unknown, requestId: string) {
     };
   } else if (
     error instanceof Prisma.PrismaClientKnownRequestError &&
-    ['P2002', 'P2003', 'P2025', 'P2034'].includes(error.code)
+    (['P2002', 'P2003', 'P2025', 'P2034'].includes(error.code) ||
+      (error.code === 'P2010' &&
+        typeof error.meta?.driverAdapterError === 'object' &&
+        error.meta.driverAdapterError !== null &&
+        'cause' in error.meta.driverAdapterError &&
+        typeof error.meta.driverAdapterError.cause === 'object' &&
+        error.meta.driverAdapterError.cause !== null &&
+        'originalCode' in error.meta.driverAdapterError.cause &&
+        error.meta.driverAdapterError.cause.originalCode === '40001'))
   ) {
     status = 409;
     body = {

@@ -41,6 +41,7 @@ import type { Actor } from '../../common/identity.js';
 import { APP_CONFIG, type AppConfig } from '../../config/env.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AccessService, partnerTypes } from '../foundation/access.service.js';
+import { replaySafe } from '../foundation/idempotency.js';
 import { audit } from '../foundation/audit.js';
 import { iamTransaction, type Db } from '../foundation/transaction.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
@@ -522,25 +523,30 @@ export class MarketService {
   async updateProduct(actor: Actor, id: string, input: MarketProductCreate) {
     const context = await this.require(actor, 'ASSOCIATION_COORDINATOR');
     const associationId = this.associationOrg(context);
-    const product = await this.db.marketProduct.findFirst({ where: { id, associationId } });
-    if (!product) fail(404, 'NOT_FOUND', 'Product not found.');
     await this.checkImage(associationId, input.imageFileId);
     const { createdById: _createdBy, ...data } = this.productData(associationId, actor, input);
-    const row = await this.db.marketProduct.update({
-      where: { id },
-      data: {
-        ...data,
-        ...(input.imageFileId ? { imageFileId: input.imageFileId, imageUrl: null } : {}),
-        ...(input.imageUrl ? { imageFileId: null } : {}),
-        ...(!input.imageFileId && !input.imageUrl
-          ? { imageFileId: product.imageFileId, imageUrl: product.imageUrl }
-          : {}),
-        status: 'PENDING_REVIEW',
-        reviewNote: null,
-        reviewedById: null,
-        reviewedAt: null,
-      },
-      include: productInclude,
+    const row = await this.db.$transaction(async (tx) => {
+      const product = await tx.marketProduct.findFirst({ where: { id, associationId } });
+      if (!product) fail(404, 'NOT_FOUND', 'Product not found.');
+      await tx.$queryRaw`SELECT id FROM "MarketProduct" WHERE id = ${id} FOR UPDATE`;
+      const updated = await tx.marketProduct.update({
+        where: { id },
+        data: {
+          ...data,
+          ...(input.imageFileId ? { imageFileId: input.imageFileId, imageUrl: null } : {}),
+          ...(input.imageUrl ? { imageFileId: null } : {}),
+          ...(!input.imageFileId && !input.imageUrl
+            ? { imageFileId: product.imageFileId, imageUrl: product.imageUrl }
+            : {}),
+          status: 'PENDING_REVIEW',
+          reviewNote: null,
+          reviewedById: null,
+          reviewedAt: null,
+        },
+        include: productInclude,
+      });
+      await tx.marketCartItem.deleteMany({ where: { productId: id } });
+      return updated;
     });
     await this.notify(
       'finance',
@@ -559,12 +565,14 @@ export class MarketService {
   async archiveProduct(actor: Actor, id: string) {
     const context = await this.require(actor, 'ASSOCIATION_COORDINATOR');
     const associationId = this.associationOrg(context);
-    const moved = await this.db.marketProduct.updateMany({
-      where: { id, associationId },
-      data: { status: 'ARCHIVED' },
+    await this.db.$transaction(async (tx) => {
+      const moved = await tx.marketProduct.updateMany({
+        where: { id, associationId },
+        data: { status: 'ARCHIVED' },
+      });
+      if (moved.count !== 1) fail(404, 'NOT_FOUND', 'Product not found.');
+      await tx.marketCartItem.deleteMany({ where: { productId: id } });
     });
-    if (moved.count !== 1) fail(404, 'NOT_FOUND', 'Product not found.');
-    await this.db.marketCartItem.deleteMany({ where: { productId: id } });
     return { archived: true };
   }
   async importProducts(actor: Actor, input: MarketProductImport) {
@@ -596,15 +604,21 @@ export class MarketService {
     await this.require(actor, 'NASJ_FINANCE');
     const product = await this.db.marketProduct.findUnique({ where: { id } });
     if (!product) fail(404, 'NOT_FOUND', 'Product not found.');
-    const row = await this.db.marketProduct.update({
-      where: { id },
-      data: {
-        status: input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
-        reviewNote: input.note || null,
-        reviewedById: actor.id,
-        reviewedAt: new Date(),
-      },
-      include: productInclude,
+    const row = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "MarketProduct" WHERE id = ${id} FOR UPDATE`;
+      const updated = await tx.marketProduct.update({
+        where: { id },
+        data: {
+          status: input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+          reviewNote: input.note || null,
+          reviewedById: actor.id,
+          reviewedAt: new Date(),
+        },
+        include: productInclude,
+      });
+      if (input.decision !== 'APPROVE')
+        await tx.marketCartItem.deleteMany({ where: { productId: id } });
+      return updated;
     });
     await audit(this.db, actor, {
       action: `market.product.${input.decision.toLowerCase()}`,
@@ -617,8 +631,8 @@ export class MarketService {
   }
 
   // Billing details
-  private async billingOf(buyerOrgId: string): Promise<MarketBilling | null> {
-    const row = await this.db.marketBillingProfile.findUnique({ where: { buyerOrgId } });
+  private async billingOf(buyerOrgId: string, db: Db = this.db): Promise<MarketBilling | null> {
+    const row = await db.marketBillingProfile.findUnique({ where: { buyerOrgId } });
     if (!row) return null;
     return {
       legalName: row.legalName,
@@ -667,28 +681,46 @@ export class MarketService {
       billing: await this.billingOf(buyerOrgId),
     };
   }
+  private async lockCart(tx: Db, buyerOrgId: string) {
+    // The organization row exists even for an empty cart. Hold the lock through commit.
+    await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${buyerOrgId} FOR NO KEY UPDATE`;
+  }
+
+  private async lockCartProducts(tx: Db, buyerOrgId: string) {
+    await tx.$queryRaw`SELECT p.id FROM "MarketProduct" p
+      JOIN "MarketCartItem" c ON c."productId" = p.id
+      WHERE c."buyerOrgId" = ${buyerOrgId} ORDER BY p.id FOR SHARE OF p`;
+  }
+
   async setCart(actor: Actor, productId: string, quantity: number) {
     const context = await this.require(actor, 'BUYER_REPRESENTATIVE');
     const buyerOrgId = this.buyerOrg(context);
-    if (quantity === 0) {
-      await this.db.marketCartItem.deleteMany({ where: { buyerOrgId, productId } });
-      return this.cart(actor);
-    }
-    const product = await this.db.marketProduct.findFirst({
-      where: { id: productId, status: 'APPROVED' },
-    });
-    if (!product) fail(404, 'NOT_FOUND', 'This product is no longer available.');
-    if (quantity < product.minQuantity)
-      fail(
-        400,
-        'BELOW_MINIMUM',
-        `The minimum order for ${product.name} is ${product.minQuantity}.`,
-      );
-    await this.db.marketCartItem.upsert({
-      where: { buyerOrgId_productId: { buyerOrgId, productId } },
-      update: { quantity },
-      create: { buyerOrgId, productId, quantity },
-    });
+    await this.db.$transaction(
+      async (tx) => {
+        await this.lockCart(tx, buyerOrgId);
+        if (quantity === 0) {
+          await tx.marketCartItem.deleteMany({ where: { buyerOrgId, productId } });
+          return;
+        }
+        const products = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "MarketProduct"
+          WHERE id = ${productId} AND status = 'APPROVED' FOR SHARE`;
+        if (products.length === 0) fail(404, 'NOT_FOUND', 'This product is no longer available.');
+        const product = await tx.marketProduct.findUniqueOrThrow({ where: { id: productId } });
+        if (!product) fail(404, 'NOT_FOUND', 'This product is no longer available.');
+        if (quantity < product.minQuantity)
+          fail(
+            400,
+            'BELOW_MINIMUM',
+            `The minimum order for ${product.name} is ${product.minQuantity}.`,
+          );
+        await tx.marketCartItem.upsert({
+          where: { buyerOrgId_productId: { buyerOrgId, productId } },
+          update: { quantity },
+          create: { buyerOrgId, productId, quantity },
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
     return this.cart(actor);
   }
   async cartInvoice(actor: Actor) {
@@ -747,68 +779,97 @@ export class MarketService {
     };
   }
   // One order per association, so each delivery is tracked on its own.
-  async checkout(actor: Actor, input: MarketCheckout, actorName: string) {
+  async checkout(actor: Actor, input: MarketCheckout, actorName: string, key?: string) {
     const context = await this.require(actor, 'BUYER_REPRESENTATIVE');
     const buyerOrgId = this.buyerOrg(context);
-    const billing = await this.billingOf(buyerOrgId);
-    if (!billing)
-      fail(409, 'BILLING_REQUIRED', 'Add your billing and delivery details before sending.');
-    const created = await this.db.$transaction(async (tx) => {
-      const lines = await tx.marketCartItem.findMany({
-        where: { buyerOrgId, product: { status: 'APPROVED' } },
-        include: { product: true },
-      });
-      if (!lines.length) fail(409, 'CART_EMPTY', 'Your cart is empty.');
-      const groups = new Map<string, typeof lines>();
-      for (const line of lines)
-        groups.set(line.product.associationId, [
-          ...(groups.get(line.product.associationId) ?? []),
-          line,
-        ]);
-      const ids: string[] = [];
-      for (const [associationId, group] of groups) {
-        const first = group[0]?.product.name ?? 'Order';
-        const quantity = group.reduce((sum, line) => sum + line.quantity, 0);
-        const order = await tx.marketOrder.create({
-          data: {
-            buyerOrgId,
-            associationId,
-            kind: 'CATALOG',
-            title: group.length > 1 ? `${first} and ${group.length - 1} more` : first,
-            note: input.note || null,
-            neededBy: input.neededBy ? day(input.neededBy) : null,
-            quantity,
-            billingSnapshot: billing,
-            totalMillimes: group.reduce(
-              (sum, line) => sum + line.product.priceMillimes * BigInt(line.quantity),
-              0n,
-            ),
-            artisanPayMillimes: group.reduce(
-              (sum, line) => sum + line.product.artisanPayMillimes * BigInt(line.quantity),
-              0n,
-            ),
-            createdById: actor.id,
-            items: {
-              create: group.map((line) => ({
-                productId: line.productId,
-                name: line.product.name,
-                quantity: line.quantity,
-                unitPriceMillimes: line.product.priceMillimes,
-                unitPayMillimes: line.product.artisanPayMillimes,
-              })),
-            },
-            events: {
-              create: { status: 'SENT', title: 'Request sent', actorId: actor.id, actorName },
-            },
+    return this.db.$transaction(
+      async (tx) => {
+        await this.lockCart(tx, buyerOrgId);
+        return replaySafe(
+          tx,
+          {
+            actorId: actor.id,
+            resourceId: buyerOrgId,
+            operation: 'market.cart.checkout',
+            key,
           },
-        });
-        ids.push(order.id);
-      }
-      await tx.marketCartItem.deleteMany({ where: { buyerOrgId } });
-      return ids;
-    });
-    for (const id of created) await this.announce(id, 'Request sent');
-    return { orderIds: created };
+          input,
+          async () => {
+            const billing = await this.billingOf(buyerOrgId, tx);
+            if (!billing)
+              fail(
+                409,
+                'BILLING_REQUIRED',
+                'Add your billing and delivery details before sending.',
+              );
+            await this.lockCartProducts(tx, buyerOrgId);
+            const lines = await tx.marketCartItem.findMany({
+              where: { buyerOrgId, product: { status: 'APPROVED' } },
+              include: { product: true },
+            });
+            if (!lines.length) fail(409, 'CART_EMPTY', 'Your cart is empty.');
+            const groups = new Map<string, typeof lines>();
+            for (const line of lines)
+              groups.set(line.product.associationId, [
+                ...(groups.get(line.product.associationId) ?? []),
+                line,
+              ]);
+            const orders: { id: string; title: string }[] = [];
+            for (const [associationId, group] of groups) {
+              const first = group[0]?.product.name ?? 'Order';
+              const quantity = group.reduce((sum, line) => sum + line.quantity, 0);
+              const order = await tx.marketOrder.create({
+                data: {
+                  buyerOrgId,
+                  associationId,
+                  kind: 'CATALOG',
+                  title: group.length > 1 ? `${first} and ${group.length - 1} more` : first,
+                  note: input.note || null,
+                  neededBy: input.neededBy ? day(input.neededBy) : null,
+                  quantity,
+                  billingSnapshot: billing,
+                  totalMillimes: group.reduce(
+                    (sum, line) => sum + line.product.priceMillimes * BigInt(line.quantity),
+                    0n,
+                  ),
+                  artisanPayMillimes: group.reduce(
+                    (sum, line) => sum + line.product.artisanPayMillimes * BigInt(line.quantity),
+                    0n,
+                  ),
+                  createdById: actor.id,
+                  items: {
+                    create: group.map((line) => ({
+                      productId: line.productId,
+                      name: line.product.name,
+                      quantity: line.quantity,
+                      unitPriceMillimes: line.product.priceMillimes,
+                      unitPayMillimes: line.product.artisanPayMillimes,
+                    })),
+                  },
+                  events: {
+                    create: { status: 'SENT', title: 'Request sent', actorId: actor.id, actorName },
+                  },
+                },
+              });
+              orders.push(order);
+            }
+            await tx.marketCartItem.deleteMany({ where: { buyerOrgId } });
+            const coordinators = await this.recipients('coordinator', null, tx);
+            const notifications = orders.flatMap((order) =>
+              coordinators.map(({ id }) => ({
+                userId: id,
+                title: `New request: ${order.title}`,
+                link: `/orders/${order.id}`,
+              })),
+            );
+            if (notifications.length)
+              await tx.marketNotification.createMany({ data: notifications });
+            return { orderIds: orders.map(({ id }) => id) };
+          },
+        );
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
   }
 
   // Orders
@@ -972,17 +1033,17 @@ export class MarketService {
   }
 
   // Notifications and the counts next to the menu
-  private async recipients(audience: Audience, organizationId: string | null) {
+  private async recipients(audience: Audience, organizationId: string | null, db: Db = this.db) {
     if (audience === 'company' || audience === 'association') {
       if (!organizationId) return [];
-      const members = await this.db.organizationMember.findMany({
+      const members = await db.organizationMember.findMany({
         where: { organizationId, status: 'ACTIVE', user: { status: 'ACTIVE' } },
         select: { user: { select: { id: true, email: true } } },
       });
       return members.map((member) => member.user);
     }
     const [staff, admins] = await Promise.all([
-      this.db.organizationMember.findMany({
+      db.organizationMember.findMany({
         where: {
           status: 'ACTIVE',
           organization: { type: 'INTERNAL', ...fixtureFree },
@@ -990,7 +1051,7 @@ export class MarketService {
         },
         select: { user: { select: { id: true, email: true } } },
       }),
-      this.db.user.findMany({
+      db.user.findMany({
         where: { role: 'ADMIN', status: 'ACTIVE', email: { endsWith: '@nasj.example' } },
         select: { id: true, email: true },
       }),
