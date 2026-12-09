@@ -6,9 +6,18 @@
     - name: Verify running services and valid configuration
       ansible.builtin.shell: |
         set -eu
-        for unit in nasj-api nasj-web nasj-worker postgresql nginx; do
-          systemctl is-active --quiet "$unit"
-        done
+        services_active() {
+          for unit in "$@"; do
+            systemctl is-active --quiet "$unit" || return 1
+          done
+        }
+        if ! services_active nasj-api.service nasj-web.service nasj-worker.service &&
+           ! services_active nasj-api@blue.service nasj-web@blue.service nasj-worker@blue.service &&
+           ! services_active nasj-api@green.service nasj-web@green.service nasj-worker@green.service; then
+          echo "NASJ has no complete running application service set" >&2
+          exit 1
+        fi
+        services_active postgresql.service nginx.service
         nginx -t
         sshd -t
         pg_isready -h 127.0.0.1
