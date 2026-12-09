@@ -234,8 +234,9 @@ gh workflow run infrastructure-apply.yml --repo wie-challenge/website --ref main
   -f operation=apply -f plan_run_id=PLAN_RUN_ID
 ```
 
-Expected plan result: audit and Ansible check mode succeed, with no production configuration
-changed. Expected apply result: GitHub records the required Environment review, Ansible installs
+Expected plan result: audit and Ansible check mode succeed without changing production configuration.
+Service verification accepts the legacy services or a complete API, web, and worker set in one
+blue-green slot. It also checks PostgreSQL, Nginx, SSH configuration, and public readiness. Expected apply result: GitHub records the required Environment review, Ansible installs
 the narrowly restricted keys/helpers, and final host verification succeeds. Stop if audit, check
 mode, SSH validation, or reviewer protection is absent. Do not use `sudo` interactively or broaden
 the existing deploy sudo rule.
