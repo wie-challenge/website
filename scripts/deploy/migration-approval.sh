@@ -138,12 +138,12 @@ for receipt_file in /var/lib/nasj-backup/latest /var/lib/nasj-backup/latest-offs
 done
 jq -e --arg id "$backup_receipt" --arg release "$sha" \
   '.id==$id and .release==$release and (.sha256|test("^[a-f0-9]{64}$")) and
-   (.evidence|test("^[0-9]+:[0-9]+:[a-f0-9]{32}:[a-f0-9]{32}$"))' \
+   (.evidence|test("^NASJ_EVIDENCE:[0-9]+:[0-9]+:[a-f0-9]{32}:[a-f0-9]{32}$"))' \
   /var/lib/nasj-backup/latest >/dev/null || fail local_backup_receipt_mismatch
 jq -e --arg id "$backup_receipt" --arg release "$sha" \
   '.id==$id and .release==$release and (.neon_database|type=="string" and length>0) and
    (.sha256|test("^[a-f0-9]{64}$")) and
-   (.evidence|test("^[0-9]+:[0-9]+:[a-f0-9]{32}:[a-f0-9]{32}$"))' \
+   (.evidence|test("^NASJ_EVIDENCE:[0-9]+:[0-9]+:[a-f0-9]{32}:[a-f0-9]{32}$"))' \
   /var/lib/nasj-backup/latest-offsite >/dev/null || fail offsite_backup_receipt_mismatch
 backup_log_sha=$(sha256sum "$tmp/backup.log" | awk '{print $1}')
 
