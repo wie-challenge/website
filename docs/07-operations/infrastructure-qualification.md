@@ -26,6 +26,65 @@ transaction and did not begin a migration or activation. Its bundle digest
 reused. The new approval workflow accepts only the artifact published by the current successful
 `release` job and verifies the provenance again on the host.
 
+### Recovery of run 48132976299 (read from GitHub, 8 December 2026)
+
+- **Attempt 1, 18:40 UTC, `c7db32b`.** `release` passed after the artifact-metadata retry (#312).
+  `deploy` verified provenance, extracted bundle `e17658d4…` and stopped at `migration_authorization`:
+  two migrations were pending (`20261206190000_assistant_uploads`, `20261207120000_artisane_login`) and
+  no approval existed. Nothing was migrated or activated.
+- **Attempt 2, 20:16 UTC, bundle `34dd0311…`.** `deploy` stopped at `attestation_verification`
+  (`DEPLOY_STEP_FAILED line=311`). `nasj-deploy` extracts a release before it checks migration
+  authorization and keys the directory by commit, so attempt 1 left `RELEASE_ROOT/<sha>` with a different
+  digest, and the helper refuses to reuse it. The line was matched to `deploy.sh` on `main`; the host
+  directory itself was not inspected. No claim and no D5 transaction were reported.
+- **Reviewer gate.** A required reviewer was added to `production` so `deploy` waits after `release`
+  instead of racing the host-side approval (read back: branch policy `main`, no wait timer, variables and
+  secrets unchanged). It is temporary: ordinary releases must deploy automatically, so remove it when
+  this recovery is complete.
+- **Attempt 3, 21:23 UTC, bundle `35507848…`.** CI and `release` passed; `deploy` was waiting for review
+  at 21:53 UTC. Nothing was deployed. The public readiness endpoint returned 200 and the certificate is
+  valid until 16 February 2027.
+
+### Defects found while qualifying the proposed change set
+
+1. **Bootstrap ordering.** Every deploy depended on three new Environments and on host identities that
+   only an infrastructure apply (runnable after merge, for that exact commit) can install, so the merge
+   commit's own deploy would fail closed. Fixed with the opt-in `MIGRATION_APPROVAL_FLOW_ENABLED`.
+2. **`always()` in the deploy condition** ignores cancellation. Replaced by `!cancelled()`.
+3. **The backup hook was required for every release**, so a hook problem blocked releases without
+   migrations. It is now required only when a migration is pending.
+4. **An infrastructure dispatch before opt-in referenced `production-infrastructure`**, which creates the
+   Environment without protections. A `preflight` job now fails loudly without naming it.
+5. **The helper leaked the extracted release** (`rm -f` never removed the tree), one full release per
+   inspection, until `INSUFFICIENT_DEPLOY_STORAGE` blocked deploys.
+6. **The schema check could not run.** The helper unpacked the bundle under the root-only
+   `/var/lib/nasj-deploy` and asked the runtime user to run it from there. Derived from the Ansible modes
+   and code paths, not executed on the host. It now unpacks under `RELEASE_ROOT`.
+7. **No behavioral tests existed for the helper or its forced command.** Added
+   `scripts/deploy/test-migration-approval.py`.
+8. **No CI workflow ran the 13 `scripts/deploy/test_*.py` blue-green, rollback and recovery suites.** They
+   now run in the `quality` job.
+
+### Validation evidence and limits (local, isolated worktree on `c7db32b`)
+
+Passed: `test-delivery-workflow.py` (extended: 12-scenario gate truth table plus cancelled, pull-request
+and non-main cases, inspection-step validation through a fake `ssh`, key separation, infrastructure
+preflight), the new `test-migration-approval.py` (14 inspect scenarios, an approve path with single use
+and audit record, 25 refusals, 15 forced-command cases), `test-deploy.sh`, `test-release-provenance.py`,
+38 simulated blue-green, rollback, recovery and package tests, and Ansible syntax checks for all 10
+playbooks against both inventories (ansible-core 2.22.0; CI uses the pinned versions). Each new test was
+mutation-checked: reintroducing the original defect makes it fail.
+
+Not run, and therefore not claimed: actionlint, ShellCheck, zizmor, ansible-lint, yamllint, gitleaks and
+Semgrep (not installed locally); hosted CI for this change set (nothing pushed); any SSH to the VPS; an
+Ansible plan or apply; host verification of identities, forced commands, sudo policy, backup freshness,
+migration history and services; and any production migration or activation. The simulated suites do not
+replace host qualification.
+
+Status: `INFRASTRUCTURE_BOOTSTRAP_BLOCKED`. `production-infrastructure`,
+`production-migration-inspection` and `production-migration-approval` do not exist, no migration
+identity or secret exists, `INFRA_WORKFLOW_ENABLED` is unset, and the host has not been audited.
+
 The earlier status matrix below records the state at its original qualification date. For current
 setup, use the administrator prerequisites in [deployment operations](deployment.md#sanctioned-production-administration).
 

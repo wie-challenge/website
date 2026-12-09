@@ -250,7 +250,9 @@ configuration lives outside releases: `/etc/nasj/runtime.env`, `migration.env`, 
 Environment variables `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER` and Environment secrets
 `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` configure deployment SSH. Pending schema changes first
 run a read-only release, active-SHA and schema inspection, then require the separate, reviewer-
-protected `production-migration-approval` Environment and a fresh matching off-site backup.
+protected `production-migration-approval` Environment and a fresh matching off-site backup. This path
+is opt-in (repository variable `MIGRATION_APPROVAL_FLOW_ENABLED`) until its Environments and host
+helpers are installed; ordinary releases deploy automatically either way.
 The deployment key cannot create migration approvals. Infrastructure plan/apply uses its own
 `production-infrastructure` Environment and credentials. See [the operational setup and exact
 operator commands](docs/07-operations/deployment.md#sanctioned-production-administration).
