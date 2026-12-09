@@ -93,6 +93,13 @@ export interface WellnessCopy {
   consentResearchHint: string;
   physicalTelemetryBlockedTitle: string;
   physicalTelemetryBlockedBody: string;
+  kumoSectionTitle: string;
+  kumoResearchNotice: string;
+  kumoModelAvailable: string;
+  kumoModelUnavailable: string;
+  kumoModelVerified: string;
+  kumoModelUnverified: string;
+  kumoServiceUnavailable: string;
 }
 
 export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
@@ -218,6 +225,14 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     physicalTelemetryBlockedTitle: 'Ingestion physique désactivée (503)',
     physicalTelemetryBlockedBody:
       'L’envoi de données depuis un bracelet physique est bloqué tant que la politique de rétention et le matériel qualifié ne sont pas validés.',
+    kumoSectionTitle: 'État du modèle Kumo',
+    kumoResearchNotice:
+      'Recherche uniquement. Le modèle n’a pas satisfait les critères de qualification et ne produit aucun résultat destiné à votre bien-être.',
+    kumoModelAvailable: 'Checkpoint présent sur le backend IA',
+    kumoModelUnavailable: 'Checkpoint absent du backend IA',
+    kumoModelVerified: 'Empreinte du checkpoint vérifiée',
+    kumoModelUnverified: 'Empreinte du checkpoint non vérifiée',
+    kumoServiceUnavailable: 'Backend IA non connecté',
   },
   ar: {
     dir: 'rtl',
@@ -334,6 +349,13 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     physicalTelemetryBlockedTitle: 'استقبال بيانات السوار الفعلي معطّل (503)',
     physicalTelemetryBlockedBody:
       'يبقى إرسال البيانات من أي سوار فعلي محجوباً حتى اعتماد سياسة الاحتفاظ بالبيانات وتأهيل العتاد.',
+    kumoSectionTitle: 'حالة نموذج Kumo',
+    kumoResearchNotice: 'للبحث فقط. لم يجتز النموذج معايير التأهيل ولا ينتج نتائج مخصصة للعافية.',
+    kumoModelAvailable: 'ملف النموذج موجود في خادم الذكاء الاصطناعي',
+    kumoModelUnavailable: 'ملف النموذج غير موجود في خادم الذكاء الاصطناعي',
+    kumoModelVerified: 'تم التحقق من بصمة ملف النموذج',
+    kumoModelUnverified: 'لم يتم التحقق من بصمة ملف النموذج',
+    kumoServiceUnavailable: 'خادم الذكاء الاصطناعي غير متصل',
   },
   en: {
     dir: 'ltr',
@@ -456,6 +478,14 @@ export const WELLNESS_COPY: Record<WellnessLocale, WellnessCopy> = {
     physicalTelemetryBlockedTitle: 'Physical device ingestion disabled (503)',
     physicalTelemetryBlockedBody:
       'Physical wristband telemetry remains blocked until data retention governance and qualified hardware are approved.',
+    kumoSectionTitle: 'Kumo model status',
+    kumoResearchNotice:
+      'Research only. The model has not passed qualification and does not produce wearer facing wellness results.',
+    kumoModelAvailable: 'Checkpoint present on AI backend',
+    kumoModelUnavailable: 'Checkpoint missing from AI backend',
+    kumoModelVerified: 'Checkpoint digest verified',
+    kumoModelUnverified: 'Checkpoint digest not verified',
+    kumoServiceUnavailable: 'AI backend not connected',
   },
 };
 
