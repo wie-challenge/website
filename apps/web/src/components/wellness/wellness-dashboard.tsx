@@ -27,6 +27,22 @@ const minutesRange = (limits: { min: number; max: number }) => ({
 const reminderMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.reminderIntervalMs);
 const restResetMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.restResetMs);
 const cooldownMinutesRange = minutesRange(WELLNESS_SETTINGS_LIMITS.cooldownMs);
+type KumoStatus = {
+  serviceAvailable: boolean;
+  modelAvailable: boolean;
+  modelVerified: boolean;
+  modelRevision: string;
+  qualificationStatus: string;
+  inferenceEnabled: false;
+};
+const unavailableKumoStatus: KumoStatus = {
+  serviceAvailable: false,
+  modelAvailable: false,
+  modelVerified: false,
+  modelRevision: '5724bc9d0459c1cc8b114a67288925298ed380c8',
+  qualificationStatus: 'research_only_not_qualified',
+  inferenceEnabled: false,
+};
 
 export function WellnessDashboard({ initialDate }: { initialDate: string }) {
   // Follows the language chosen for the whole site (EN · FR · ع in the header).
@@ -36,6 +52,7 @@ export function WellnessDashboard({ initialDate }: { initialDate: string }) {
   const [weekly, setWeekly] = useState<WeeklyWellnessSummary | null>(null);
   const [device, setDevice] = useState<WellnessDeviceStatus | null>(null);
   const [settings, setSettings] = useState<WellnessSettings | null>(null);
+  const [kumoStatus, setKumoStatus] = useState<KumoStatus>(unavailableKumoStatus);
   const [devices, setDevices] = useState<WellnessDeviceItem[]>([]);
   const [reminderHistory, setReminderHistory] = useState<
     Array<{
@@ -79,7 +96,7 @@ export function WellnessDashboard({ initialDate }: { initialDate: string }) {
     setUnauthorized(false);
     setErrorMessage(null);
     try {
-      const [dailyRes, weeklyRes, deviceRes, settingsRes, devicesRes, remindersRes] =
+      const [dailyRes, weeklyRes, deviceRes, settingsRes, devicesRes, remindersRes, kumoRes] =
         await Promise.all([
           apiFetch<DailyWellnessSummary>(
             `/api/v1/wellness/me/daily?date=${encodeURIComponent(selectedDate)}`,
@@ -93,6 +110,9 @@ export function WellnessDashboard({ initialDate }: { initialDate: string }) {
           apiFetch<typeof reminderHistory>(
             `/api/v1/wellness/me/reminders?date=${encodeURIComponent(selectedDate)}`,
           ),
+          apiFetch<KumoStatus>('/api/v1/wellness/me/kumo/status').catch(
+            () => unavailableKumoStatus,
+          ),
         ]);
       setDaily(dailyRes);
       setWeekly(weeklyRes);
@@ -100,6 +120,7 @@ export function WellnessDashboard({ initialDate }: { initialDate: string }) {
       setSettings(settingsRes);
       setDevices(devicesRes);
       setReminderHistory(remindersRes);
+      setKumoStatus(kumoRes);
       setReminderMinutes(Math.max(5, Math.round(settingsRes.reminderIntervalMs / 60_000)));
       setRestResetMinutes(Math.max(1, Math.round(settingsRes.restResetMs / 60_000)));
       setCooldownMinutes(Math.max(1, Math.round(settingsRes.cooldownMs / 60_000)));
@@ -278,6 +299,24 @@ export function WellnessDashboard({ initialDate }: { initialDate: string }) {
           <p className="mt-1 text-amber-900">{copy.simulatedBannerBody}</p>
         </div>
       ) : null}
+
+      <Card className="border-slate-300 bg-slate-50 p-5">
+        <h2 className="text-base font-semibold">{copy.kumoSectionTitle}</h2>
+        <p className="mt-1 text-sm text-black/70">{copy.kumoResearchNotice}</p>
+        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-xs text-black/70">
+          <span>
+            {kumoStatus.serviceAvailable
+              ? kumoStatus.modelAvailable
+                ? copy.kumoModelAvailable
+                : copy.kumoModelUnavailable
+              : copy.kumoServiceUnavailable}
+          </span>
+          <span>
+            {kumoStatus.modelVerified ? copy.kumoModelVerified : copy.kumoModelUnverified}
+          </span>
+          <span>Revision: {kumoStatus.modelRevision.slice(0, 12)}</span>
+        </div>
+      </Card>
 
       {unauthorized ? (
         <Card className="border-red-200 bg-red-50 p-6">

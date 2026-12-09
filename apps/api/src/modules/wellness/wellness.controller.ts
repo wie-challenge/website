@@ -13,10 +13,20 @@ import {
 } from '@nestjs/common';
 import { CurrentUser, Public, type Actor } from '../../common/identity.js';
 import { WellnessService } from './wellness.service.js';
+import { KumoStatusService } from './kumo-status.service.js';
 
 @Controller('api/v1/wellness/me')
 export class WellnessController {
-  constructor(@Inject(WellnessService) private readonly wellness: WellnessService) {}
+  constructor(
+    @Inject(WellnessService) private readonly wellness: WellnessService,
+    @Inject(KumoStatusService) private readonly kumoStatus: KumoStatusService,
+  ) {}
+
+  @Get('kumo/status')
+  @Header('Cache-Control', 'private, no-store')
+  kumo() {
+    return this.kumoStatus.getStatus();
+  }
 
   @Get('daily')
   @Header('Cache-Control', 'private, no-store')

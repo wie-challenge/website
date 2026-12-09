@@ -241,6 +241,11 @@ The worker also needs `NASJ_CHAT_TOOLS_URL` pointing at the API's `/internal/mcp
 `NASJ_CHAT_ELEVENLABS_API_KEY` on the worker for Derja (Omni alone handles English well). See
 [setup, contracts, tests and limits](docs/03-engineering/nasouj-assistant.md).
 
+The wellness page reads the Kumo checkpoint status through the server-side API. Set
+`NASJ_AI_BASE_URL` and `NASJ_AI_SERVICE_API_KEY` together to the private AI service; the API
+requires HTTPS outside tests and never exposes the service key to the browser. This status is
+informational: Kumo remains research-only, unqualified, and disabled for inference.
+
 ### Production CI/CD
 
 `main` pushes and pull requests run all mandatory checks through `.github/workflows/ci.yml`.
