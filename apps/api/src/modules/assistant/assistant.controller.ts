@@ -1,15 +1,18 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Res } from '@nestjs/common';
 import {
   assistantChatSchema,
+  assistantSpeakSchema,
   assistantTranscribeSchema,
   assistantUploadSchema,
   type AssistantChat,
+  type AssistantSpeakInput,
   type AssistantTranscribeInput,
   type AssistantUploadInput,
 } from '@nasj/contracts';
 import type { Response } from 'express';
 import { CurrentUser, type Actor } from '../../common/identity.js';
 import { ZodValidationPipe } from '../../common/validation.pipe.js';
+import { AssistantSpeechService } from './assistant-speech.service.js';
 import { AssistantUploadService } from './assistant-upload.service.js';
 import { AssistantVoiceService } from './assistant-voice.service.js';
 import { AssistantService } from './assistant.service.js';
@@ -20,6 +23,7 @@ export class AssistantController {
     @Inject(AssistantService) private readonly assistant: AssistantService,
     @Inject(AssistantUploadService) private readonly uploads: AssistantUploadService,
     @Inject(AssistantVoiceService) private readonly voice: AssistantVoiceService,
+    @Inject(AssistantSpeechService) private readonly speech: AssistantSpeechService,
   ) {}
   @Get('status')
   status() {
@@ -61,5 +65,14 @@ export class AssistantController {
     @Body(new ZodValidationPipe(assistantTranscribeSchema)) input: AssistantTranscribeInput,
   ) {
     return this.voice.transcribe(actor, input);
+  }
+  // One of Nasouj's answers read aloud; the MP3 comes back as base64 and is not stored.
+  @Post('speak')
+  @HttpCode(200)
+  speak(
+    @CurrentUser() actor: Actor,
+    @Body(new ZodValidationPipe(assistantSpeakSchema)) input: AssistantSpeakInput,
+  ) {
+    return this.speech.speak(actor, input);
   }
 }

@@ -320,3 +320,42 @@ export const assistantTranscriptEventSchema = z.discriminatedUnion('type', [
     .strict(),
 ]);
 export type AssistantTranscriptEvent = z.infer<typeof assistantTranscriptEventSchema>;
+
+// Voice output: one of Nasouj's answers read aloud (ElevenLabs). The text and audio are not
+// stored; the worker keeps recent audio in memory only, so a replay costs no credits.
+export const ASSISTANT_MAX_SPEAK_CHARS = 1500;
+// 32 kbps MP3 in base64; must equal MAX_AUDIO_BYTES in ai-backend speech.py.
+export const ASSISTANT_MAX_SPEECH_BYTES = 1_000_000;
+export const assistantSpeakSchema = z
+  .object({ text: z.string().trim().min(1).max(ASSISTANT_MAX_SPEAK_CHARS) })
+  .strict();
+export type AssistantSpeakInput = z.infer<typeof assistantSpeakSchema>;
+export type AssistantSpeechView = { audio: string; mime: 'audio/mpeg' };
+// API -> broker (queue nasouj.speak.v1) -> worker.
+export const assistantSpeakRequestSchema = z
+  .object({
+    version: z.literal(1),
+    requestId: z.uuid(),
+    deadline: z.number().int().positive(),
+    text: z.string().min(1).max(ASSISTANT_MAX_SPEAK_CHARS),
+  })
+  .strict();
+// One reply per request. Must equal the speech events in ai-backend speech.py.
+export const assistantSpeechEventSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      ...base,
+      type: z.literal('speech'),
+      audio: base64Of(ASSISTANT_MAX_SPEECH_BYTES),
+      format: z.literal('mp3'),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('error'),
+      code: z.enum(['ASSISTANT_UNAVAILABLE', 'ASSISTANT_TIMEOUT']),
+    })
+    .strict(),
+]);
+export type AssistantSpeechEvent = z.infer<typeof assistantSpeechEventSchema>;

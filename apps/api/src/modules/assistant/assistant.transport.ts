@@ -4,6 +4,7 @@ import { assistantEventSchema, type AssistantEvent } from '@nasj/contracts';
 
 export const ASSISTANT_QUEUE = 'nasouj.chat.v1';
 export const TRANSCRIBE_QUEUE = 'nasouj.transcribe.v1';
+export const SPEAK_QUEUE = 'nasouj.speak.v1';
 export const queueOptions = {
   durable: false,
   arguments: { 'x-message-ttl': 60000, 'x-max-length': 100, 'x-overflow': 'reject-publish' },
@@ -14,17 +15,18 @@ export function decodeReply<E extends { requestId: string }>(
   body: Buffer,
   correlationId: unknown,
   requestId: string,
+  maxBytes = 20000,
 ): E | null {
   if (correlationId !== requestId) return null;
-  if (body.length > 20000) throw new Error('Oversized event');
+  if (body.length > maxBytes) throw new Error('Oversized event');
   const event = schema.parse(JSON.parse(body.toString('utf8')));
   return event.requestId === requestId ? event : null;
 }
 export const decodeAssistantEvent = (body: Buffer, correlationId: unknown, requestId: string) =>
   decodeReply(assistantEventSchema, body, correlationId, requestId);
 
-/** Which queue a request goes to and what its replies look like. */
-export type Route<E> = { queue: string; schema: z.ZodType<E> };
+/** Which queue a request goes to, what its replies look like, and their size limit. */
+export type Route<E> = { queue: string; schema: z.ZodType<E>; maxBytes?: number };
 const chatRoute: Route<AssistantEvent> = { queue: ASSISTANT_QUEUE, schema: assistantEventSchema };
 
 /** Whether a worker is listening on the chat queue right now. Never throws. */
@@ -106,6 +108,7 @@ export async function openBrokerTransport<E extends { requestId: string }>(
                 message.content,
                 message.properties.correlationId,
                 requestId,
+                route.maxBytes,
               );
               if (parsed) event(parsed);
             } catch {

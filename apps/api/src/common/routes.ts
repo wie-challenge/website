@@ -3,6 +3,7 @@ const exact = new Set([
   '/api/v1/assistant/status',
   '/api/v1/assistant/uploads',
   '/api/v1/assistant/transcribe',
+  '/api/v1/assistant/speak',
   '/internal/mcp',
   '/internal/gift-ideas',
   '/api/v1/me/context',

@@ -264,6 +264,12 @@ the chat automatically. It is limited to 30 per user per hour and one at a time,
 is not stored. It goes to the worker on the `nasouj.transcribe.v1` queue and waits up to 20 s
 for one `transcript` or `error` reply. It needs the same broker settings as chat, otherwise 503.
 
+`POST /api/v1/assistant/speak` (same protections) takes `{text}`, 1 to 1,500 characters, and
+returns `{audio, mime: "audio/mpeg"}`, the answer read aloud as base64 MP3. It is limited to 20
+per user per hour and one at a time; neither the text nor the audio is stored. It goes to the
+worker on the `nasouj.speak.v1` queue and waits up to 25 s for one `speech` or `error` reply.
+It needs the same broker settings as chat, otherwise 503.
+
 Three internal routes sit outside `/api`, so nginx and the Next.js rewrite never forward them.
 Both require the chat's 90-second HS256 tool token, re-check the session, account and MFA, and
 share a limit of 10 calls per chat request:
