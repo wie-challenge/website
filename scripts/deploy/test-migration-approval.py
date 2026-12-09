@@ -133,7 +133,7 @@ echo "Verified provenance, signed artifact binding and prerequisite CI for $2 (r
             hook.write_text("#!/bin/sh\n" + hook_bodies[opt["backup"]])
             hook.chmod(0o644 if opt["backup"] == "not-executable" else 0o755)
 
-        receipt = {"id": "B1", "release": NEW, "sha256": "d" * 64, "evidence": "1:2:" + "a" * 32 + ":" + "b" * 32}
+        receipt = {"id": "B1", "release": NEW, "sha256": "d" * 64, "evidence": "NASJ_EVIDENCE:1:2:" + "a" * 32 + ":" + "b" * 32}
         offsite = {**receipt, "neon_database": "nasj-production"}
         mode = opt["receipts"]
         if mode == "local-release":
@@ -144,6 +144,9 @@ echo "Verified provenance, signed artifact binding and prerequisite CI for $2 (r
             offsite["release"] = OLD
         if mode == "offsite-no-neon":
             del offsite["neon_database"]
+        if mode == "unprefixed-evidence":
+            # backup.sh writes NASJ_EVIDENCE:...; a bare evidence value is not a real receipt.
+            receipt["evidence"] = offsite["evidence"] = receipt["evidence"].removeprefix("NASJ_EVIDENCE:")
         for name, content, skip in (
             ("latest", receipt, mode == "missing"),
             ("latest-offsite", offsite, mode in {"missing", "offsite-missing"}),
@@ -339,6 +342,7 @@ for options, reason in (
     (dict(receipts="local-id"), "local_backup_receipt_mismatch"),
     (dict(receipts="offsite-release"), "offsite_backup_receipt_mismatch"),
     (dict(receipts="offsite-no-neon"), "offsite_backup_receipt_mismatch"),
+    (dict(receipts="unprefixed-evidence"), "local_backup_receipt_mismatch"),
     (dict(verifier="reject"), "artifact_verification_failed"),
     (dict(verifier="binding"), "artifact_binding_mismatch"),
     (dict(d5_pending=True), "recovery_required"),
