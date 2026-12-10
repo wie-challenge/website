@@ -213,6 +213,17 @@ export const orders: Table = {
     'Choisissez qui a accepté de la réaliser et quand elle sera prête.',
     'اختر من وافقن على صنعها وموعد جاهزيتها.',
   ],
+  'Choose someone else': ['Choisir une autre artisane', 'اختيار حرفية أخرى'],
+  'She gets the same pay, {amount}, and can say yes or no.': [
+    'Elle reçoit la même rémunération, {amount}, et peut accepter ou refuser.',
+    'تحصل على الأجر نفسه، {amount}، ويمكنها القبول أو الرفض.',
+  ],
+  'Send her the work': ['Lui envoyer le travail', 'إرسال العمل إليها'],
+  'Sent. We will tell you when she answers.': [
+    'Envoyé. Nous vous préviendrons dès sa réponse.',
+    'تم الإرسال. سنخبرك عندما تجيب.',
+  ],
+  'Her deadline': ['Son échéance', 'موعدها النهائي'],
   'Assign artisanes': ['Affecter les artisanes', 'تعيين الحرفيات'],
   'Only choose artisanes who have agreed to this work and its pay.': [
     'Ne choisissez que des artisanes qui ont accepté ce travail et sa rémunération.',

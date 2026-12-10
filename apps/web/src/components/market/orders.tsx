@@ -532,6 +532,59 @@ function AssociationSteps({ order, reload }: ActionProps) {
   return null;
 }
 
+/** She said she can't: the association gives her share, with the same pay, to someone else. */
+function ChooseSomeoneElse({
+  order,
+  declined,
+  reload,
+}: ActionProps & { declined: NonNullable<MarketOrderView['women']>[number] }) {
+  const t = useT();
+  const women = useResource<MarketWomanView[]>('/api/v1/market/women');
+  const free = women.data?.filter((w) => !order.women?.some((on) => on.id === w.id)) ?? [];
+  if (!women.data) return null;
+  if (!free.length)
+    return <Link href="/association/artisanes">{t('Add your artisanes first.')}</Link>;
+  return (
+    <ModalAction
+      label={t('Choose someone else')}
+      title={t('Choose someone else')}
+      description={t('She gets the same pay, {amount}, and can say yes or no.', {
+        amount: money(declined.pay, t),
+      })}
+      submitLabel={t('Send her the work')}
+      successMessage={t('Sent. We will tell you when she answers.')}
+      onSuccess={reload}
+      action={(data) =>
+        post(order.id, `artisanes/${declined.id}/replace`, {
+          artisanId: text(data, 'artisanId'),
+          dueDate: text(data, 'dueDate'),
+        })
+      }
+    >
+      <Select
+        name="artisanId"
+        label={t('Artisane')}
+        options={free.map((w) => ({
+          value: w.id,
+          label: [w.name, w.skills.join(', ')].filter(Boolean).join(' · '),
+        }))}
+      />
+      <Input
+        name="dueDate"
+        label={t('Her deadline')}
+        type="date"
+        value={
+          declined.dueDate && declined.dueDate >= todayIso()
+            ? declined.dueDate
+            : defaultDeadline(order.neededBy)
+        }
+        max={order.neededBy ? daysBefore(order.neededBy, 1) : undefined}
+        required
+      />
+    </ModalAction>
+  );
+}
+
 function FinanceSteps({ order, reload }: ActionProps) {
   const t = useT();
   if (order.priceStatus !== 'FINANCE_REVIEW') return null;
@@ -741,6 +794,18 @@ export function OrderDetail({ id }: { id: string }) {
                                     </p>
                                   )}
                                 </>
+                              ) : woman.answer === 'DECLINED' ? (
+                                audience === 'association' &&
+                                data.status === 'WORKING' &&
+                                !data.associationDelivery ? (
+                                  <ChooseSomeoneElse
+                                    order={data}
+                                    declined={woman}
+                                    reload={order.reload}
+                                  />
+                                ) : (
+                                  '–'
+                                )
                               ) : audience === 'association' ? (
                                 <ModalAction
                                   label={t('Record payment')}

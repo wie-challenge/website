@@ -9,7 +9,6 @@ import {
   Thermometer,
   Watch,
 } from 'lucide-react';
-import Link from 'next/link';
 import { useT } from '@/i18n/client';
 import { msg } from '@/i18n/config';
 import { usePolled } from '../market/notifications';
@@ -108,10 +107,6 @@ export function MyHealth() {
           <small>{t('Updated at {time}', { time: dates.time(data.bracelet.lastSync) })}</small>
         </div>
       </div>
-
-      <Link href="/wellness/more" className={styles.helpLink}>
-        {t('Reminders and activity')}
-      </Link>
     </div>
   );
 }

@@ -1265,6 +1265,7 @@ export class MarketService {
           select: {
             payMillimes: true,
             paidRecordedAt: true,
+            declinedAt: true,
             order: { select: { status: true } },
           },
         },
@@ -1273,7 +1274,9 @@ export class MarketService {
       take: 300,
     });
     return rows.map((row) => {
-      const live = row.marketOrders.filter((item) => item.order.status !== 'CANCELLED');
+      const live = row.marketOrders.filter(
+        (item) => item.order.status !== 'CANCELLED' && !item.declinedAt,
+      );
       const sum = (paid: boolean) =>
         live
           .filter((item) => Boolean(item.paidRecordedAt) === paid)
@@ -1482,7 +1485,9 @@ export class MarketService {
         },
       },
     });
-    const live = profile.marketOrders.filter((item) => item.order.status !== 'CANCELLED');
+    const live = profile.marketOrders.filter(
+      (item) => item.order.status !== 'CANCELLED' && !item.declinedAt,
+    );
     const sum = (paid: boolean) =>
       live
         .filter((item) => Boolean(item.paidRecordedAt) === paid)
@@ -1663,6 +1668,58 @@ export class MarketService {
     );
     await this.notifyWomen(ids, `New work for you: ${row.title}`);
     return view;
+  }
+  /** An artisane said she can't: her share, with its pay, goes to someone else who then answers. */
+  async replaceWoman(
+    actor: Actor,
+    id: string,
+    artisanId: string,
+    input: { artisanId: string; dueDate?: string },
+  ) {
+    const row = await this.associationOrder(actor, id);
+    const managed = await this.db.artisanManagement.count({
+      where: {
+        artisanProfileId: input.artisanId,
+        organizationId: row.associationId as string,
+        endedAt: null,
+      },
+    });
+    if (!managed)
+      fail(400, 'ARTISAN_NOT_MANAGED', 'Choose artisanes who work with your association.');
+    if (row.women.some((woman) => woman.artisanProfile.id === input.artisanId))
+      fail(409, 'ALREADY_ON_ORDER', 'She is already on this order.');
+    const dueAt = this.deadline(row.neededBy, input.dueDate);
+    await this.db.$transaction(async (tx) => {
+      const order = await tx.marketOrder.updateMany({
+        where: { id, status: 'WORKING', associationDelivery: { equals: Prisma.DbNull } },
+        data: { almostReadyAt: null },
+      });
+      const moved = await tx.marketOrderArtisan.updateMany({
+        where: { orderId: id, artisanProfileId: artisanId, declinedAt: { not: null } },
+        data: {
+          artisanProfileId: input.artisanId,
+          recordedById: actor.id,
+          dueAt,
+          declinedAt: null,
+          declineReason: null,
+          createdAt: new Date(),
+        },
+      });
+      if (order.count !== 1 || moved.count !== 1)
+        fail(
+          409,
+          'ORDER_STATE_CHANGED',
+          'This order has moved on. Refresh to see where it is now.',
+        );
+    });
+    await audit(this.db, actor, {
+      action: 'market.artisan.replace',
+      targetType: 'MarketOrder',
+      targetId: id,
+      organizationId: row.associationId ?? undefined,
+    });
+    await this.notifyWomen([input.artisanId], `New work for you: ${row.title}`);
+    return this.getOrder(actor, id);
   }
   /** Her deadline: before the company's date, never in the past. Default 7 days before. */
   private deadline(neededBy: Date | null, chosen?: string) {
@@ -1950,7 +2007,7 @@ export class MarketService {
     });
     if (!proof) fail(404, 'NOT_FOUND', 'Upload the payment proof again.');
     const moved = await this.db.marketOrderArtisan.updateMany({
-      where: { orderId: id, artisanProfileId: artisanId },
+      where: { orderId: id, artisanProfileId: artisanId, declinedAt: null },
       data: { paidRecordedAt: new Date(), paymentProofFileId: proofFileId },
     });
     if (moved.count !== 1) fail(404, 'NOT_FOUND', 'This artisane is not on this order.');

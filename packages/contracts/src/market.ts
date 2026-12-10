@@ -158,6 +158,10 @@ export const marketAssignSchema = z
     note,
   })
   .strict();
+/** Give a share that an artisane declined to someone else, with the same pay. */
+export const marketReplaceSchema = z
+  .object({ artisanId: resourceId, dueDate: z.string().date().optional() })
+  .strict();
 export const marketDeliverySchema = z
   .object({
     carrier: z.string().trim().min(2).max(120),

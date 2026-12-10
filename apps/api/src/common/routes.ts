@@ -133,7 +133,9 @@ export function routeLabel(path: string) {
     /^\/api\/v1\/market\/(products|cart|women)\/[^/]+(?:\/(archive|review))?$/.exec(path);
   if (marketItem)
     return `/api/v1/market/${marketItem[1]}/:id${marketItem[2] ? `/${marketItem[2]}` : ''}`;
-  if (/^\/api\/v1\/market\/orders\/[^/]+\/artisanes\/[^/]+\/(paid|payment-check)$/.test(path))
+  if (
+    /^\/api\/v1\/market\/orders\/[^/]+\/artisanes\/[^/]+\/(paid|payment-check|replace)$/.test(path)
+  )
     return `/api/v1/market/orders/:id/artisanes/:id/${path.split('/').at(-1)}`;
   if (
     /^\/api\/v1\/market\/orders\/[^/]+(?:\/(invoice\.pdf|qr\.png|cancel|route|accept|decline|price|finance-price|company-price|assign|almost-ready|send-to-nasj|arrived|quality|qr-code|pack|confirm|rate|invoice-check))?$/.test(

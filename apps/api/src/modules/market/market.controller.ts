@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import {
   marketAssignSchema,
+  marketReplaceSchema,
   marketBillingSchema,
   marketCartSetSchema,
   marketCheckoutSchema,
@@ -315,6 +316,14 @@ export class MarketController {
     @Param('id', rid) id: string,
   ) {
     return this.market.checkInvoice(a, id);
+  }
+  @Post('orders/:id/artisanes/:artisanId/replace') @HttpCode(200) replace(
+    @CurrentUser() a: Actor,
+    @Param('id', rid) id: string,
+    @Param('artisanId', rid) artisanId: string,
+    @Body(new ZodValidationPipe(marketReplaceSchema)) i: z.infer<typeof marketReplaceSchema>,
+  ) {
+    return this.market.replaceWoman(a, id, artisanId, i);
   }
   @Post('orders/:id/artisanes/:artisanId/paid') @HttpCode(200) paid(
     @CurrentUser() a: Actor,

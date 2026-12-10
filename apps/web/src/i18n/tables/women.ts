@@ -48,7 +48,6 @@ export const women: Table = {
   'Bracelet connected': ['Bracelet connecté', 'السوار متصل'],
   'Bracelet not connected': ['Bracelet non connecté', 'السوار غير متصل'],
   'Updated at {time}': ['Mis à jour à {time}', 'آخر تحديث {time}'],
-  'Reminders and activity': ['Rappels et activité', 'التذكيرات والنشاط'],
 
   // Help from NASJ
   'What is it about?': ['C’est à propos de quoi ?', 'ما الموضوع؟'],
