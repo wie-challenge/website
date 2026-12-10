@@ -665,9 +665,23 @@ test('a cart proposal is checked against the catalog and the minimum, and change
     { ok: true, data: { proposed: false, reason: 'BELOW_MINIMUM', minQuantity: 20 } },
   );
   assert.deepEqual(
-    await runTool(shop, actor, 'propose_cart_quantity', { product: 'nope', quantity: 30 }),
-    { ok: false, code: 'NOT_FOUND' },
+    await runTool(shop, actor, 'propose_cart_quantity', { product: 'Tasses', quantity: 30 }),
+    {
+      ok: true,
+      data: {
+        proposed: false,
+        reason: 'PRODUCT_NOT_FOUND',
+        products: [{ id: 'prod-cups', name: 'Nabeul cups' }],
+      },
+    },
   );
+  // The exact name works too: ids are not kept between chat messages.
+  const byName = await runTool(shop, actor, 'propose_cart_quantity', {
+    product: 'nabeul cups',
+    quantity: 30,
+  });
+  assert.ok(byName.ok);
+  assert.deepEqual(byName.action, outcome.action);
 });
 
 test('only a waiting order can be proposed for cancelling', async () => {

@@ -185,8 +185,9 @@ export const toolInputs = {
       product: z
         .string()
         .trim()
-        .regex(/^[A-Za-z0-9_-]{1,128}$/)
-        .describe('Product id from search_products'),
+        .min(1)
+        .max(128)
+        .describe('Product id from search_products, or its exact catalog name'),
       quantity: z
         .number()
         .int()
@@ -694,8 +695,22 @@ export async function runTool(
       // gets `data`, which says nothing has changed yet.
       case 'propose_cart_quantity': {
         const input = parsed.data as z.infer<typeof toolInputs.propose_cart_quantity>;
-        const found = (await market.listProducts(actor, {})).find((p) => p.id === input.product);
-        if (!found) return { ok: false, code: 'NOT_FOUND' };
+        const products = await market.listProducts(actor, {});
+        const wanted = input.product.toLowerCase();
+        const found =
+          products.find((p) => p.id === input.product) ??
+          products.find((p) => p.name.trim().toLowerCase() === wanted);
+        // Ids are not kept between chat messages, so the model may send a name in the buyer's
+        // language: give it the choices instead of a dead end.
+        if (!found)
+          return {
+            ok: true,
+            data: {
+              proposed: false,
+              reason: 'PRODUCT_NOT_FOUND',
+              products: products.slice(0, 20).map((p) => ({ id: p.id, name: cut(p.name, 80) })),
+            },
+          };
         // 0 removes the line; any other quantity must reach the product's minimum.
         if (input.quantity > 0 && input.quantity < found.minQuantity)
           return {

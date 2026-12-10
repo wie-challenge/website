@@ -18,6 +18,8 @@ const config: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? '.next',
   transpilePackages: ['@nasj/contracts'],
   poweredByHeader: false,
+  // Nasouj may take up to a minute (first model, then the fallback); the default is 30 seconds.
+  experimental: { proxyTimeout: 65_000 },
   devIndicators: false,
   logging: { incomingRequests: { ignore: [/\/api\/auth\//] } },
   async rewrites() {
