@@ -333,6 +333,8 @@ export const orders: Table = {
   'Package QR code': ['Code QR du colis', 'رمز QR للطرد'],
   'QR code for this package': ['Code QR de ce colis', 'رمز QR لهذا الطرد'],
   // Timeline titles written by the API
+  'Approved, work has started': ['Approuvée, le travail a commencé', 'تمت الموافقة وبدأ العمل'],
+  'NASJ is arranging your request': ['NASJ organise votre demande', 'تعمل NASJ على تجهيز طلبك'],
   'Accepted by the association': ['Acceptée par l’association', 'قبلتها الجمعية'],
   'Artisanes assigned, work started': [
     'Artisanes affectées, travail commencé',
