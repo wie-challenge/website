@@ -129,8 +129,15 @@ export class WellbeingService {
       let last = await this.lastReading(woman.id);
       // Never invent a health state for a real woman: readings are made only for a demonstration.
       if (!this.config.WELLBEING_DEMO_ENABLED) continue;
-      if (!last) await this.backfill(woman.id, woman.region);
       if (!last || Date.now() - last.recordedAt.getTime() > FRESH_MS) {
+        // The demo script may write her first reading before she ever opens her page.
+        const earlier = await this.db.artisaneVitals.count({
+          where: {
+            artisanProfileId: woman.id,
+            recordedAt: { lt: new Date(Date.now() - DAY_MS) },
+          },
+        });
+        if (!earlier) await this.backfill(woman.id, woman.region);
         const scenario = (last?.scenario as Scenario | undefined) ?? 'FINE';
         const vitals = reading(scenario);
         last = await this.db.artisaneVitals.create({

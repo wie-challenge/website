@@ -312,3 +312,18 @@ failure before that point offers the guide. Once text starts, failures
 leave an incomplete reply and discard the turn from conversation history.
 The request deadline begins before authorization and broker connection,
 and the published AMQP message expires after the remaining time.
+
+## Artisanes in agent mode
+
+With `ASSISTANT_AGENT_ENABLED` on, an artisane also gets `propose_my_work_step` (accept, decline
+or finish her part of an order) and `propose_help_request` (a support case for the NASJ team).
+Each one is a card she confirms. This replaces the decision of 8 December 2026 that she only
+reads her work. Deploy the worker first: an older worker does not know these tool names.
+
+## Women's wellbeing
+
+`/api/v1/wellbeing/*` serves her own readings to her, and only a state (fine, not ok, danger) to
+her association, with a location while an alert is open. No bracelet sends vital signs yet:
+readings are produced only when `WELLBEING_DEMO_ENABLED` is on, and stored with
+`source = 'SIMULATED'`. Keep it off wherever real artisanes have accounts.
+`pnpm wellbeing:set <email> <FINE|NOT_OK|DANGER>` changes one woman's state for a demonstration.
