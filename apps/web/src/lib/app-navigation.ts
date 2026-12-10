@@ -18,8 +18,16 @@ export type NavIcon =
   | 'finance'
   | 'profile'
   | 'delivery'
-  | 'tasks';
-export type NavCount = 'requests' | 'finance' | 'organizations' | 'orders' | 'cart';
+  | 'tasks'
+  | 'health';
+export type NavCount =
+  | 'requests'
+  | 'finance'
+  | 'organizations'
+  | 'orders'
+  | 'cart'
+  | 'work'
+  | 'alerts';
 export type NavItem = {
   href: string;
   label: string;
@@ -327,16 +335,24 @@ const personaNavigation: Record<OperationalPersona, NavSection[]> = {
         },
         { href: '/association/products', label: msg('Your products'), icon: 'products' },
         { href: '/association/artisanes', label: msg('Artisanes'), icon: 'artisan' },
+        {
+          href: '/association/wellbeing',
+          label: msg('Women’s wellbeing'),
+          icon: 'health',
+          count: 'alerts',
+        },
       ],
     },
   ],
   // She can reach NASJ directly (for example about her pay), not only through her association.
+  // Her health from her bracelet is hers alone; her association sees only fine / not ok / danger.
   ARTISAN: [
     {
       label: msg('Your work'),
       items: [
-        { href: '/my-work', label: msg('My work'), icon: 'tasks' },
-        { href: '/support/cases', label: msg('Help from NASJ'), icon: 'support' },
+        { href: '/my-work', label: msg('My work'), icon: 'tasks', count: 'work' },
+        { href: '/wellness', label: msg('My health'), icon: 'health' },
+        { href: '/support/help', label: msg('Help from NASJ'), icon: 'support' },
       ],
     },
   ],
@@ -356,9 +372,6 @@ export function workspaceNavigation(
       // An artisane belongs to her association but does not manage its team.
       ...(own && personas.some((p) => p !== 'ARTISAN')
         ? [{ href: '/team', label: msg('Your team'), icon: 'users' as const }]
-        : []),
-      ...(!personas.includes('PLATFORM_ADMIN')
-        ? [{ href: '/wellness', label: msg('Personal wellness'), icon: 'privacy' as const }]
         : []),
       { href: '/settings/profile', label: msg('Your profile'), icon: 'profile' },
     ],

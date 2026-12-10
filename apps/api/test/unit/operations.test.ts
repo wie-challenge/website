@@ -26,19 +26,6 @@ test('operational alert threshold reports failures and lag without payloads', ()
   );
 });
 
-test('wellness outbox and simulator-buffer alerts use aggregate safe thresholds', () => {
-  assert.deepEqual(
-    operationalAlerts({
-      ready: true,
-      oldestPendingAgeMs: 0,
-      failedCount: 0,
-      wellnessOutboxFailedCount: 1,
-      wellnessOutboxOldestPendingAgeMs: 300001,
-      wellnessBufferUtilizationPercent: 80,
-    }),
-    ['WELLNESS_OUTBOX_FAILED', 'WELLNESS_OUTBOX_LAG', 'WELLNESS_SIMULATOR_BUFFER_HIGH'],
-  );
-});
 test('database outage fails readiness with safe 503 while liveness remains healthy', async () => {
   const controller = new HealthController({
     $queryRaw: async () => {

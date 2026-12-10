@@ -1,19 +1,29 @@
 'use client';
 import { useI18n, useT } from '@/i18n/client';
-import { intlLocale } from '@/i18n/config';
+import { intlLocale, msg } from '@/i18n/config';
 import { Ban, Download, QrCode } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
+import { ARTISANE_DEADLINE_DAYS_BEFORE } from '@nasj/contracts';
 import type {
   IdentityContext,
   MarketAssociationOption,
+  MarketDeclineReason,
   MarketOrderView,
   MarketWomanView,
 } from '@nasj/contracts';
 import { apiFetch } from '@/lib/api';
 import { OrderEscrowPanel } from '../payment-escrow-panel';
 import { Button } from '../ui/button';
-import { Input, ResourceState, Select, Workspace, text, useResource } from '../workspace-ui';
+import {
+  Input,
+  ResourceState,
+  Select,
+  Workspace,
+  text,
+  todayIso,
+  useResource,
+} from '../workspace-ui';
 import {
   DeliveryCard,
   DeliveryFields,
@@ -32,6 +42,20 @@ import {
 } from './market-ui';
 import styles from './market.module.css';
 
+// Why a woman can't do her part (association only).
+const declineText: Record<MarketDeclineReason, string> = {
+  BUSY: msg('No time'),
+  SICK: msg('Sick'),
+  OTHER: msg('Other reason'),
+};
+const daysBefore = (day: string, days: number) =>
+  new Date(Date.parse(day) - days * 86_400_000).toISOString().slice(0, 10);
+/** The women's deadline: a week before the company's date, or today if that has passed. */
+function defaultDeadline(neededBy: string | null) {
+  if (!neededBy) return undefined;
+  const week = daysBefore(neededBy, ARTISANE_DEADLINE_DAYS_BEFORE);
+  return week < todayIso() ? todayIso() : week;
+}
 const openStatuses = ['SENT', 'AWAITING_APPROVAL', 'WORKING', 'AT_NASJ', 'ON_THE_WAY'];
 const starOptions = [5, 4, 3, 2, 1].map((value) => ({
   value: String(value),
@@ -322,18 +346,38 @@ function CoordinatorSteps({ order, reload }: ActionProps) {
         </ModalAction>
       </NextStep>
     );
+  if (order.status === 'AT_NASJ' && !order.hasQr)
+    return (
+      <NextStep
+        title={t('Create the package QR code')}
+        hint={t('Print it and stick it on the package before shipping.')}
+      >
+        <ModalAction
+          label={
+            <>
+              <QrCode size={16} aria-hidden="true" />
+              {t('Create QR code')}
+            </>
+          }
+          title={t('Create the package QR code')}
+          description={t('Anyone who scans it sees what is in the package and who made it.')}
+          submitLabel={t('Create QR code')}
+          successMessage={t('QR code created.')}
+          onSuccess={reload}
+          action={() => post(order.id, 'qr-code')}
+        />
+      </NextStep>
+    );
   if (order.status === 'AT_NASJ')
     return (
       <NextStep
         title={t('Pack and ship')}
-        hint={t(
-          'This creates the package QR code and shares the delivery details with the company.',
-        )}
+        hint={t('The company sees the delivery details once you ship.')}
       >
         <ModalAction
           label={t('Pack and ship')}
           title={t('Delivery details')}
-          submitLabel={t('Create QR code and ship')}
+          submitLabel={t('Pack and ship')}
           successMessage={t('On the way to the company.')}
           onSuccess={reload}
           action={(data) => post(order.id, 'pack', deliveryInput(data))}
@@ -417,6 +461,7 @@ function AssociationSteps({ order, reload }: ActionProps) {
           action={(data) =>
             post(order.id, 'assign', {
               artisanIds: data.getAll('artisanIds').map(String),
+              dueDate: text(data, 'dueDate'),
               estimatedFinish: text(data, 'estimatedFinish'),
               note: '',
             })
@@ -438,7 +483,21 @@ function AssociationSteps({ order, reload }: ActionProps) {
               </label>
             ))}
           </div>
-          <Input name="estimatedFinish" label={t('Estimated finish date')} type="date" required />
+          <Input
+            name="dueDate"
+            label={t('Their deadline')}
+            type="date"
+            value={defaultDeadline(order.neededBy)}
+            max={order.neededBy ? daysBefore(order.neededBy, 1) : undefined}
+            required
+          />
+          <Input
+            name="estimatedFinish"
+            label={t('Ready for the company on')}
+            type="date"
+            value={order.neededBy ?? undefined}
+            required
+          />
         </ModalAction>
       </NextStep>
     );
@@ -471,6 +530,59 @@ function AssociationSteps({ order, reload }: ActionProps) {
       </NextStep>
     );
   return null;
+}
+
+/** She said she can't: the association gives her share, with the same pay, to someone else. */
+function ChooseSomeoneElse({
+  order,
+  declined,
+  reload,
+}: ActionProps & { declined: NonNullable<MarketOrderView['women']>[number] }) {
+  const t = useT();
+  const women = useResource<MarketWomanView[]>('/api/v1/market/women');
+  const free = women.data?.filter((w) => !order.women?.some((on) => on.id === w.id)) ?? [];
+  if (!women.data) return null;
+  if (!free.length)
+    return <Link href="/association/artisanes">{t('Add your artisanes first.')}</Link>;
+  return (
+    <ModalAction
+      label={t('Choose someone else')}
+      title={t('Choose someone else')}
+      description={t('She gets the same pay, {amount}, and can say yes or no.', {
+        amount: money(declined.pay, t),
+      })}
+      submitLabel={t('Send her the work')}
+      successMessage={t('Sent. We will tell you when she answers.')}
+      onSuccess={reload}
+      action={(data) =>
+        post(order.id, `artisanes/${declined.id}/replace`, {
+          artisanId: text(data, 'artisanId'),
+          dueDate: text(data, 'dueDate'),
+        })
+      }
+    >
+      <Select
+        name="artisanId"
+        label={t('Artisane')}
+        options={free.map((w) => ({
+          value: w.id,
+          label: [w.name, w.skills.join(', ')].filter(Boolean).join(' · '),
+        }))}
+      />
+      <Input
+        name="dueDate"
+        label={t('Her deadline')}
+        type="date"
+        value={
+          declined.dueDate && declined.dueDate >= todayIso()
+            ? declined.dueDate
+            : defaultDeadline(order.neededBy)
+        }
+        max={order.neededBy ? daysBefore(order.neededBy, 1) : undefined}
+        required
+      />
+    </ModalAction>
+  );
 }
 
 function FinanceSteps({ order, reload }: ActionProps) {
@@ -640,6 +752,8 @@ export function OrderDetail({ id }: { id: string }) {
                       <thead>
                         <tr>
                           <th scope="col">{t('Name')}</th>
+                          <th scope="col">{t('Her answer')}</th>
+                          <th scope="col">{t('Deadline')}</th>
                           <th scope="col">{t('Pay')}</th>
                           <th scope="col">{t('Payment')}</th>
                         </tr>
@@ -648,6 +762,23 @@ export function OrderDetail({ id }: { id: string }) {
                         {data.women.map((woman) => (
                           <tr key={woman.id}>
                             <td>{woman.name}</td>
+                            <td>
+                              {woman.finished
+                                ? t('Finished')
+                                : woman.answer === 'DECLINED'
+                                  ? t('Can’t do it')
+                                  : woman.answer === 'ACCEPTED'
+                                    ? t('Accepted')
+                                    : t('Waiting for her')}
+                              {woman.declineReason && audience === 'association' && (
+                                <p className={styles.muted}>
+                                  {t(declineText[woman.declineReason])}
+                                </p>
+                              )}
+                            </td>
+                            <td>
+                              <span dir="ltr">{woman.dueDate ?? '–'}</span>
+                            </td>
                             <td>{money(woman.pay, t)}</td>
                             <td>
                               {woman.paidRecorded ? (
@@ -663,6 +794,18 @@ export function OrderDetail({ id }: { id: string }) {
                                     </p>
                                   )}
                                 </>
+                              ) : woman.answer === 'DECLINED' ? (
+                                audience === 'association' &&
+                                data.status === 'WORKING' &&
+                                !data.associationDelivery ? (
+                                  <ChooseSomeoneElse
+                                    order={data}
+                                    declined={woman}
+                                    reload={order.reload}
+                                  />
+                                ) : (
+                                  '–'
+                                )
                               ) : audience === 'association' ? (
                                 <ModalAction
                                   label={t('Record payment')}
@@ -807,7 +950,7 @@ export function OrderDetail({ id }: { id: string }) {
                   delivery={data.nasjDelivery}
                 />
               )}
-              {data.packed && audience !== 'association' && (
+              {(audience === 'nasj' ? data.hasQr : audience === 'company' && data.packed) && (
                 <section className="panel">
                   <h2>
                     <QrCode size={18} aria-hidden="true" /> {t('Package QR code')}
@@ -818,6 +961,14 @@ export function OrderDetail({ id }: { id: string }) {
                     src={`/api/v1/market/orders/${data.id}/qr.png`}
                     alt={t('QR code for this package')}
                   />
+                  {audience === 'nasj' && (
+                    <a
+                      href={`/api/v1/market/orders/${data.id}/qr.png`}
+                      download={`${data.code}-qr.png`}
+                    >
+                      <Download size={16} aria-hidden="true" /> {t('Download to print')}
+                    </a>
+                  )}
                 </section>
               )}
               {data.ratings.length > 0 && (

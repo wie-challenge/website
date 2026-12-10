@@ -1,7 +1,6 @@
 import type { Prisma, OutboxEvent } from '@prisma/client';
 import { deriveCommerceMetrics } from '@nasj/contracts';
 import type { LocalConsumer } from './outbox.js';
-import { consumeWellnessEvent } from '../modules/wellness/wellness.processor.js';
 
 const sourceInclude = { rfq: true, offers: true, batches: true, payments: true } as const;
 export async function rebuildOrder(tx: Prisma.TransactionClient, orderId: string) {
@@ -91,11 +90,6 @@ async function resolve(tx: Prisma.TransactionClient, event: OutboxEvent) {
 export const consumeLocalEvent: LocalConsumer = async (tx, event) => {
   if (event.version !== 1) throw Error('Unsupported event version.');
   if (await tx.eventReceipt.findUnique({ where: { eventId: event.id } })) return;
-  if (event.eventType.startsWith('wellness.')) {
-    await consumeWellnessEvent(tx, event);
-    await tx.eventReceipt.create({ data: { eventId: event.id } });
-    return;
-  }
   if (event.eventType.startsWith('commerce.')) {
     const { rfq, orderId, artisanId, buyerVisible } = await resolve(tx, event);
     if (orderId) await rebuildOrder(tx, orderId);

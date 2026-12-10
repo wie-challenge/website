@@ -29,6 +29,7 @@
     "demo:web": "tsx scripts/dev-demo-web.ts",
     "db:recover-organization-manager": "tsx --tsconfig apps/api/tsconfig.json --env-file=.env scripts/recover-organization-manager.ts",
     "db:seed": "tsx --tsconfig apps/api/tsconfig.json --env-file=.env scripts/seed-local.ts",
+    "wellbeing:set": "tsx --tsconfig apps/api/tsconfig.json --env-file=.env scripts/set-wellbeing.ts",
     "db:seed:market": "tsx --tsconfig apps/api/tsconfig.json --env-file=.env scripts/seed-market.ts",
     "db:reset:market": "tsx --tsconfig apps/api/tsconfig.json --env-file=.env scripts/seed-market.ts --reset",
     "worker": "tsx --tsconfig apps/api/tsconfig.json --env-file-if-exists=.env apps/api/src/jobs/main.ts",

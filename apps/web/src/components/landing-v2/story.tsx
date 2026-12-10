@@ -1,4 +1,6 @@
 'use client';
+import { useT } from '@/i18n/client';
+import { msg } from '@/i18n/config';
 import Image from 'next/image';
 import { useRef, useState } from 'react';
 import { STORY, STORY_INTRO } from './content';
@@ -11,27 +13,27 @@ import { StoryScenes } from './story-scenes';
 const CHAPTER_PHOTOS = [
   {
     src: '/landing/workshop.jpg',
-    alt: 'A workshop table with embroidered fabric laid out',
+    alt: msg('A workshop table with embroidered fabric laid out'),
     position: '50% 62%',
   },
   {
     src: '/brand/artisan-weaving.jpg',
-    alt: 'An artisane’s hands working a patterned textile',
+    alt: msg('An artisane’s hands working a patterned textile'),
     position: '50% 50%',
   },
   {
     src: '/marketplace/gift-basket.jpg',
-    alt: 'A palm-leaf basket, the chosen concept',
+    alt: msg('A palm-leaf basket, the chosen concept'),
     position: '50% 50%',
   },
   {
     src: '/landing/embroidery.jpg',
-    alt: 'A hand stitching gold thread onto fabric',
+    alt: msg('A hand stitching gold thread onto fabric'),
     position: '42% 50%',
   },
   {
     src: '/landing/nasj-gifting.jpg',
-    alt: 'A NASJ gift set: tote bag, palm basket with a tag and a printed card',
+    alt: msg('A NASJ gift set: tote bag, palm basket with a tag and a printed card'),
     position: '50% 45%',
   },
 ] as const;
@@ -43,6 +45,7 @@ const CHAPTER_PHOTOS = [
  * chapter carries its own photograph instead.
  */
 export function LandingStory() {
+  const t = useT();
   const section = useRef<HTMLElement>(null);
   const [active, setActive] = useState(0);
 
@@ -258,21 +261,21 @@ export function LandingStory() {
     <section ref={section} id="story" className={styles.story} aria-labelledby="story-title">
       <div className={`${styles.frame} ${styles.storyIntro}`}>
         <h2 id="story-title" className={styles.headingLight} data-reveal>
-          {STORY_INTRO.title}
+          {t(STORY_INTRO.title)}
         </h2>
         <p className={styles.leadLight} data-reveal>
-          {STORY_INTRO.text}
+          {t(STORY_INTRO.text)}
         </p>
       </div>
 
       <div className={`${styles.frame} ${styles.storyBody}`}>
         <div className={styles.storyStage}>
           <StoryScenes />
-          <ol className={styles.storyIndex} aria-label="Chapters">
+          <ol className={styles.storyIndex} aria-label={t('Chapters')}>
             {STORY.map((chapter, index) => (
               <li key={chapter.id} aria-current={index === active ? 'step' : undefined}>
                 <a href={`#chapter-${chapter.id}`}>
-                  <span>{chapter.number}</span> {chapter.kicker}
+                  <span>{chapter.number}</span> {t(chapter.kicker)}
                 </a>
               </li>
             ))}
@@ -289,16 +292,16 @@ export function LandingStory() {
               aria-labelledby={`chapter-${chapter.id}-title`}
             >
               <p className={styles.chapterKicker}>
-                <span>{chapter.number}</span> {chapter.kicker}
+                <span>{chapter.number}</span> {t(chapter.kicker)}
               </p>
               <h3 id={`chapter-${chapter.id}-title`} className={styles.chapterTitle}>
-                {chapter.title}
+                {t(chapter.title)}
               </h3>
-              <p className={styles.chapterText}>{chapter.text}</p>
+              <p className={styles.chapterText}>{t(chapter.text)}</p>
               <figure className={styles.chapterPhoto} data-chapter-photo>
                 <Image
                   src={CHAPTER_PHOTOS[index].src}
-                  alt={CHAPTER_PHOTOS[index].alt}
+                  alt={t(CHAPTER_PHOTOS[index].alt)}
                   fill
                   sizes="(max-width: 767px) 92vw, 70vw"
                   loading="lazy"
@@ -308,7 +311,7 @@ export function LandingStory() {
             </article>
           ))}
           <p className={styles.storyNote}>
-            Illustrative photography and sample brief. Not a real order or real artisan data.
+            {t('Illustrative photography and sample brief. Not a real order or real artisan data.')}
           </p>
         </div>
       </div>

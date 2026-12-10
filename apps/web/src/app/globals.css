@@ -2309,23 +2309,6 @@
   flex-wrap: wrap;
 }
 
-/* Long visitor-owned IDs must not force presentation cards wider than mobile screens. */
-.demo-showroom {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.demo-showroom > * {
-  min-width: 0;
-  max-width: 100%;
-}
-.demo-showroom .grid > * {
-  min-width: 0;
-}
-.demo-showroom [data-slot="badge"] {
-  white-space: normal;
-  max-width: 100%;
-}
-
 /* Approved instruction figures remain readable on mobile and in an offline PDF/print copy. */
 .instruction-figure img {
   max-width: 100%;
@@ -2676,6 +2659,42 @@
   align-items: center;
   gap: 0.25rem;
   color: var(--muted-foreground);
+}
+/* "Listen" under an answer: small and quiet, so it never competes with the answer. */
+.nasouj-listen {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.nasouj-listen:hover,
+.nasouj-listen[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--input);
+}
+.nasouj-listen:focus-visible {
+  outline: 2px solid var(--ring, var(--ink));
+  outline-offset: 2px;
+}
+.nasouj-spin {
+  animation: nasouj-spin 0.9s linear infinite;
+}
+@keyframes nasouj-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nasouj-spin {
+    animation: none;
+  }
 }
 .nasouj-idea {
   display: grid;
@@ -3188,7 +3207,7 @@
   color: var(--destructive);
 }
 .required-mark::before {
-  content: ' *';
+  content: " *";
 }
 /* Short confirmations at the bottom of the screen (components/ui/toast.tsx). */
 .toaster {

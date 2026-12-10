@@ -191,6 +191,28 @@ Recordings are not stored or logged. They go to ElevenLabs, or NVIDIA for the fa
 transcribed, and the privacy notice should name both. ElevenLabs' free plan does not allow
 commercial use, so production needs a paid plan.
 
+## Voice output (December 2026)
+
+Each finished answer has a small "Listen" button (never autoplay). The widget sends the answer's
+text (at most 1,500 characters, cut at a word) to `POST /api/v1/assistant/speak` and plays the
+MP3 it gets back. The same button stops it; closing the window, a new chat or opening an old one
+stops it too. The MP3 stays in the tab for replay (the last 20 answers) and is never saved with
+the conversation. The button is hidden for scripted answers and for Derja in Latin letters
+("3aslema"), which no voice reads well.
+
+The worker listens on `nasouj.speak.v1`, on its own channel: if the broker refuses that queue,
+only reading aloud is off. ElevenLabs is the only engine (the NVIDIA key has no text-to-speech
+model): Flash v2.5 (`NASJ_CHAT_ELEVENLABS_TTS_MODEL`), voice Sarah
+(`NASJ_CHAT_ELEVENLABS_VOICE_ID`), MP3 at 32 kbps. Arabic is spoken with a standard accent, not
+a Tunisian one. Flash costs 0.5 credit per character (checked 9 Dec 2026), so the worker keeps
+recent audio in memory (40 answers, 20 MB) and caps new text at
+`NASJ_CHAT_MAX_DAILY_SPEECH_CHARS` (default 8,000 a day for all users). The API allows 20 per
+user per hour, one at a time. A failure is logged by the worker with ElevenLabs' own reason, for
+example `NASJ_SPEAK_JOB outcome=error:quota_exceeded`; the user sees a generic message.
+
+The free plan can only use ElevenLabs' default voices through the API, and those end on
+31 Dec 2026: pick another voice before then.
+
 ## Gift idea images (December 2026)
 
 Buyers can ask Nasouj to draw a gift idea. The tool `draw_gift_idea` is listed by the MCP
@@ -290,3 +312,18 @@ failure before that point offers the guide. Once text starts, failures
 leave an incomplete reply and discard the turn from conversation history.
 The request deadline begins before authorization and broker connection,
 and the published AMQP message expires after the remaining time.
+
+## Artisanes in agent mode
+
+With `ASSISTANT_AGENT_ENABLED` on, an artisane also gets `propose_my_work_step` (accept, decline
+or finish her part of an order) and `propose_help_request` (a support case for the NASJ team).
+Each one is a card she confirms. This replaces the decision of 8 December 2026 that she only
+reads her work. Deploy the worker first: an older worker does not know these tool names.
+
+## Women's wellbeing
+
+`/api/v1/wellbeing/*` serves her own readings to her, and only a state (fine, not ok, danger) to
+her association, with a location while an alert is open. No bracelet sends vital signs yet:
+readings are produced only when `WELLBEING_DEMO_ENABLED` is on, and stored with
+`source = 'SIMULATED'`. Keep it off wherever real artisanes have accounts.
+`pnpm wellbeing:set <email> <FINE|NOT_OK|DANGER>` changes one woman's state for a demonstration.

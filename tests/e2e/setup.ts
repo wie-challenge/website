@@ -1,4 +1,5 @@
 import { seedBrowserProductFixture } from '../../apps/api/test/product-authority.fixture';
+import { seedBrowserArtisaneFixture } from '../../apps/api/test/artisane.fixture';
 import { seedBrowserCommercialFixture } from '../../apps/api/test/commercial.fixture';
 import { seedBrowserProductionFixture } from '../../apps/api/test/production.fixture';
 import { seedBrowserFeedbackFixture } from '../../apps/api/test/order-feedback.fixture';
@@ -9,7 +10,6 @@ import {
   seedBrowserCommerceFixture,
 } from '../../apps/api/test/commerce.fixture';
 import { promisify } from 'node:util';
-import { readFile } from 'node:fs/promises';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as netServer } from 'node:net';
@@ -39,7 +39,6 @@ export async function runBrowserSetup(options: { demo?: boolean; feedbackRateMax
   const database = await disposableDatabase({ demo: options.demo });
   const mail = await captureMail();
   const children: ChildProcess[] = [];
-  let apiProcessPid: number | undefined;
   let log = '';
   const nonce = randomBytes(24).toString('hex');
   const control = createServer(async (req, res) => {
@@ -70,6 +69,9 @@ export async function runBrowserSetup(options: { demo?: boolean; feedbackRateMax
         res.end('{}');
       } else if (url.pathname.endsWith('/promote') && req.method === 'POST') {
         await promoteDisposableAdmin(database.url, email);
+        res.end('{}');
+      } else if (url.pathname.endsWith('/artisane-fixture') && req.method === 'POST') {
+        await seedBrowserArtisaneFixture(database.url, email);
         res.end('{}');
       } else if (url.pathname.endsWith('/product-authority-fixture') && req.method === 'POST') {
         const fixture = await seedBrowserProductFixture(
@@ -143,46 +145,6 @@ export async function runBrowserSetup(options: { demo?: boolean; feedbackRateMax
         );
         res.setHeader('Content-Type', 'application/json');
         res.end('{}');
-      } else if (url.pathname.endsWith('/drain-worker') && req.method === 'POST') {
-        const { stdout } = await promisify(execFile)(
-          process.execPath,
-          [
-            `${root}node_modules/tsx/dist/cli.mjs`,
-            '--tsconfig',
-            `${root}apps/api/tsconfig.json`,
-            'tests/e2e/wellness-control.ts',
-            'drain',
-          ],
-          { cwd: root, env: { ...process.env, ...environment }, maxBuffer: 2 * 1024 * 1024 },
-        );
-        res.setHeader('Content-Type', 'application/json');
-        res.end(stdout);
-      } else if (url.pathname.endsWith('/wellness-evidence') && req.method === 'GET') {
-        const { stdout } = await promisify(execFile)(
-          process.execPath,
-          [
-            `${root}node_modules/tsx/dist/cli.mjs`,
-            '--tsconfig',
-            `${root}apps/api/tsconfig.json`,
-            'tests/e2e/wellness-control.ts',
-            'evidence',
-            url.searchParams.get('email') ?? '',
-          ],
-          { cwd: root, env: { ...process.env, ...environment }, maxBuffer: 2 * 1024 * 1024 },
-        );
-        const evidence = JSON.parse(stdout) as Record<string, unknown>;
-        let apiMemory: { currentRssKiB: number; peakRssKiB: number } | null = null;
-        if (process.platform === 'linux' && apiProcessPid) {
-          try {
-            const status = await readFile(`/proc/${apiProcessPid}/status`, 'utf8');
-            const current = status.match(/^VmRSS:\s+(\d+)\s+kB$/m);
-            const peak = status.match(/^VmHWM:\s+(\d+)\s+kB$/m);
-            if (current && peak)
-              apiMemory = { currentRssKiB: Number(current[1]), peakRssKiB: Number(peak[1]) };
-          } catch {}
-        }
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ ...evidence, apiMemory }));
       } else res.writeHead(404).end();
     } catch (error) {
       process.stderr.write(`Browser fixture failure: ${String(error)}\n`);
@@ -196,6 +158,8 @@ export async function runBrowserSetup(options: { demo?: boolean; feedbackRateMax
     DEMO_MODE: options.demo ? 'true' : 'false',
     API_PORT: 3101,
     LOG_LEVEL: 'silent',
+    // The artisane's health page shows readings the website makes itself.
+    WELLBEING_DEMO_ENABLED: 'true',
     REQUIRE_PRIVILEGED_MFA: process.env.E2E_REQUIRE_PRIVILEGED_MFA === '1' ? 'true' : 'false',
     // The browser suite shares one loopback client address, so the dedicated showroom-feedback
     // bucket is raised for the harness only. Production defaults stay conservative (env.ts).
@@ -257,7 +221,6 @@ export async function runBrowserSetup(options: { demo?: boolean; feedbackRateMax
       ],
       root,
     );
-    apiProcessPid = api.pid;
     await wait('http://127.0.0.1:3101/api/health/ready', api);
     const webEnv = {
       NODE_ENV: 'production',

@@ -4,7 +4,7 @@ import { msg } from '@/i18n/config';
 import { Minus, Plus, ShoppingCart } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useRef, useState, useEffect} from 'react';
+import { useMemo, useRef, useState, useEffect } from 'react';
 import type {
   IdentityContext,
   MarketBilling,

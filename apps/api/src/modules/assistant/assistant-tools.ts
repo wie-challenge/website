@@ -185,8 +185,9 @@ export const toolInputs = {
       product: z
         .string()
         .trim()
-        .regex(/^[A-Za-z0-9_-]{1,128}$/)
-        .describe('Product id from search_products'),
+        .min(1)
+        .max(128)
+        .describe('Product id from search_products, or its exact catalog name'),
       quantity: z
         .number()
         .int()
@@ -269,11 +270,36 @@ export const toolInputs = {
   list_products_to_review: z.object({}).strict(),
   list_organizations_to_review: z.object({}).strict(),
   get_my_artisane_work: z.object({}).strict(),
+  propose_my_work_step: z
+    .object({
+      order: orderRef.describe('Order code such as NSJ-12, or the order id'),
+      step: z.enum(['accept', 'decline', 'finish']),
+      reason: z
+        .enum(['BUSY', 'SICK', 'OTHER'])
+        .optional()
+        .describe('decline: BUSY (no time), SICK, or OTHER'),
+    })
+    .strict(),
+  propose_help_request: z
+    .object({
+      topic: z.enum(['PAY', 'ORDER', 'OTHER']),
+      summary: z
+        .string()
+        .trim()
+        .min(10)
+        .max(1000)
+        .describe('Her problem in one or two short sentences, in her own language'),
+    })
+    .strict(),
 } satisfies Record<AssistantToolName, z.ZodType>;
 
 export const toolDescriptions: Record<AssistantToolName, string> = {
   get_my_artisane_work:
     "This artisane's own work: the orders she works on (up to 10, newest first) with the step, quantity, dates and her pay for each, whether it was paid, and her totals paid and not yet paid. Use for any question about her work, her orders or her money.",
+  propose_my_work_step:
+    'Propose one step on one of this artisane\'s own orders. Changes nothing: she sees a card and confirms it. accept (a new order waiting for her answer), decline (she can\'t do it; reason BUSY, SICK or OTHER), finish (she finished her part of an accepted order). Call once per order: for "accept all my new orders", call it for each order waiting for her answer. Returns proposed:false with NOT_POSSIBLE_NOW and her current answer when the step does not apply.',
+  propose_help_request:
+    'Propose sending a help request to the NASJ team. Changes nothing: she sees a card and confirms it. Only after you tried to help and could not, or when she asks for a person. topic: PAY (her money), ORDER (an order or her work), OTHER.',
   get_my_work:
     'What is waiting for this user right now, as counts: requests to handle, finance checks, organizations to review, orders needing the buyer. Use for "what do I have to do?".',
   list_my_products:
@@ -341,7 +367,11 @@ const associationProposals: AssistantToolName[] = ['propose_order_step', 'propos
 /** Agent mode (ASSISTANT_AGENT_ENABLED) adds the proposal tools of companies and associations. */
 export function toolsFor(personas: readonly Persona[], agent = false): AssistantToolName[] {
   // A woman artisan reads only her own work: no catalog, company orders or notifications.
-  if (personas.length === 1 && personas[0] === 'ARTISAN') return ['get_my_artisane_work'];
+  // Agent mode lets her accept, decline or finish her part, and ask NASJ for help.
+  if (personas.length === 1 && personas[0] === 'ARTISAN')
+    return agent
+      ? ['get_my_artisane_work', 'propose_my_work_step', 'propose_help_request']
+      : ['get_my_artisane_work'];
   const tools = new Set<AssistantToolName>([...everyone, 'get_my_work']);
   for (const persona of personas) for (const tool of byPersona[persona] ?? []) tools.add(tool);
   if (personas.includes('BUYER_REPRESENTATIVE'))
@@ -569,6 +599,9 @@ export async function runTool(
               estimatedReadyDate: o.status === 'WORKING' ? o.estimatedFinish : null,
               herPayTnd: o.pay,
               paid: o.paidRecorded,
+              herDeadline: o.dueDate,
+              herAnswer: o.answer,
+              herPartFinished: o.finished,
             })),
             moreOrders: Math.max(0, work.orders.length - 10),
           },
@@ -662,8 +695,22 @@ export async function runTool(
       // gets `data`, which says nothing has changed yet.
       case 'propose_cart_quantity': {
         const input = parsed.data as z.infer<typeof toolInputs.propose_cart_quantity>;
-        const found = (await market.listProducts(actor, {})).find((p) => p.id === input.product);
-        if (!found) return { ok: false, code: 'NOT_FOUND' };
+        const products = await market.listProducts(actor, {});
+        const wanted = input.product.toLowerCase();
+        const found =
+          products.find((p) => p.id === input.product) ??
+          products.find((p) => p.name.trim().toLowerCase() === wanted);
+        // Ids are not kept between chat messages, so the model may send a name in the buyer's
+        // language: give it the choices instead of a dead end.
+        if (!found)
+          return {
+            ok: true,
+            data: {
+              proposed: false,
+              reason: 'PRODUCT_NOT_FOUND',
+              products: products.slice(0, 20).map((p) => ({ id: p.id, name: cut(p.name, 80) })),
+            },
+          };
         // 0 removes the line; any other quantity must reach the product's minimum.
         if (input.quantity > 0 && input.quantity < found.minQuantity)
           return {
@@ -765,6 +812,52 @@ export async function runTool(
           ok: true,
           data: { proposed: true, waitingForUser: true, page },
           action: { kind: 'open_page', page },
+        };
+      }
+      case 'propose_my_work_step': {
+        const input = parsed.data as z.infer<typeof toolInputs.propose_my_work_step>;
+        const work = await market.myWork(actor);
+        const ref = input.order.toUpperCase();
+        const found = work.orders.find((o) => o.id === input.order || o.code.toUpperCase() === ref);
+        if (!found) return { ok: false, code: 'NOT_FOUND' };
+        const possible =
+          found.status === 'WORKING' &&
+          (input.step === 'finish'
+            ? found.answer === 'ACCEPTED' && !found.finished
+            : found.answer === 'WAITING');
+        if (!possible)
+          return {
+            ok: true,
+            data: {
+              proposed: false,
+              reason: 'NOT_POSSIBLE_NOW',
+              code: found.code,
+              herAnswer: found.answer,
+              herPartFinished: found.finished,
+              step: artisaneStep[found.status],
+            },
+          };
+        if (input.step === 'decline' && !input.reason)
+          return { ok: true, data: { proposed: false, reason: 'REASON_NEEDED', code: found.code } };
+        return {
+          ok: true,
+          data: { proposed: true, waitingForUser: true, code: found.code, step: input.step },
+          action: {
+            kind: 'my_work_step',
+            step: input.step,
+            orderId: found.id,
+            title: cut(found.title, 120) ?? found.code,
+            ...(found.dueDate ? { dueDate: found.dueDate } : {}),
+            ...(input.step === 'decline' ? { reason: input.reason } : {}),
+          },
+        };
+      }
+      case 'propose_help_request': {
+        const input = parsed.data as z.infer<typeof toolInputs.propose_help_request>;
+        return {
+          ok: true,
+          data: { proposed: true, waitingForUser: true, topic: input.topic },
+          action: { kind: 'help_request', topic: input.topic, summary: input.summary },
         };
       }
       case 'list_my_notifications': {

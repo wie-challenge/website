@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 import { Inter, Manrope, Tajawal } from 'next/font/google';
 import './globals.css';
-import { DemoScenarioBanner, DemoSessionProvider } from '@/components/demo-showroom';
 import { Toaster } from '@/components/ui/toast';
 import { I18nProvider } from '@/i18n/client';
 import { dirOf, translate } from '@/i18n/config';
@@ -40,14 +39,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <a className="skip-link" href="#main-content">
             {t('Skip to content')}
           </a>
-          {process.env.DEMO_MODE === 'true' ? (
-            <DemoSessionProvider>
-              <DemoScenarioBanner />
-              {children}
-            </DemoSessionProvider>
-          ) : (
-            children
-          )}
+          {children}
           <Toaster />
         </I18nProvider>
       </body>

@@ -3,6 +3,7 @@ import { FoundationModule } from '../foundation/foundation.module.js';
 import { MarketModule } from '../market/market.module.js';
 import { AssistantMcpController } from './assistant-mcp.controller.js';
 import { AssistantMcpService } from './assistant-mcp.service.js';
+import { AssistantSpeechService } from './assistant-speech.service.js';
 import { AssistantUploadService } from './assistant-upload.service.js';
 import { AssistantVoiceService } from './assistant-voice.service.js';
 import {
@@ -20,6 +21,12 @@ import { AssistantService } from './assistant.service.js';
     AssistantFilesController,
     AssistantGiftIdeasController,
   ],
-  providers: [AssistantService, AssistantMcpService, AssistantUploadService, AssistantVoiceService],
+  providers: [
+    AssistantService,
+    AssistantMcpService,
+    AssistantUploadService,
+    AssistantVoiceService,
+    AssistantSpeechService,
+  ],
 })
 export class AssistantModule {}

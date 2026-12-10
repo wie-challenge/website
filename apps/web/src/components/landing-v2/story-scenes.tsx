@@ -1,3 +1,5 @@
+import { useT } from '@/i18n/client';
+import { msg } from '@/i18n/config';
 import { QrCode } from 'lucide-react';
 import Image from 'next/image';
 import styles from './landing-v2.module.css';
@@ -9,6 +11,7 @@ import styles from './landing-v2.module.css';
  * Everything shown is illustrative: the brief is a sample and no real order is depicted.
  */
 export function StoryScenes() {
+  const t = useT();
   return (
     <div className={styles.stage} aria-hidden="true">
       {/* 01 · Imagine — a worktable */}
@@ -27,14 +30,14 @@ export function StoryScenes() {
         </figure>
         <div className={styles.swatches} data-item>
           {[
-            ['Forest', 'var(--forest)'],
-            ['Gold thread', 'var(--gold-field)'],
-            ['Terracotta', 'var(--terracotta-field)'],
-            ['Cream', 'var(--ivory)'],
+            [msg('Forest'), 'var(--forest)'],
+            [msg('Gold thread'), 'var(--gold-field)'],
+            [msg('Terracotta'), 'var(--terracotta-field)'],
+            [msg('Cream'), 'var(--ivory)'],
           ].map(([name, color]) => (
             <span key={name} className={styles.swatch}>
               <span style={{ background: color }} />
-              {name}
+              {t(name)}
             </span>
           ))}
         </div>
@@ -42,7 +45,7 @@ export function StoryScenes() {
           <span className={styles.polaroidPhoto}>
             <Image src="/marketplace/gift-basket.jpg" alt="" fill sizes="16vw" loading="lazy" />
           </span>
-          <figcaption>Reference · palm basket</figcaption>
+          <figcaption>{t('Reference · palm basket')}</figcaption>
         </figure>
       </div>
 
@@ -69,8 +72,8 @@ export function StoryScenes() {
           />
         </figure>
         <p className={`${styles.sceneCaption} ${styles.captionOnLight}`} data-caption>
-          <span>Partner associations</span>
-          Artisanes who declared capacity for this craft.
+          <span>{t('Partner associations')}</span>
+          {t('Artisanes who declared capacity for this craft.')}
         </p>
       </div>
 
@@ -87,24 +90,24 @@ export function StoryScenes() {
                 loading="lazy"
               />
             </span>
-            <figcaption>Lidded palm box</figcaption>
+            <figcaption>{t('Lidded palm box')}</figcaption>
           </figure>
           <figure className={styles.concept} data-concept="chosen">
             <span className={styles.conceptPhoto}>
               <Image src="/marketplace/gift-basket.jpg" alt="" fill sizes="14vw" loading="lazy" />
             </span>
-            <figcaption>Palm basket + embroidered tote</figcaption>
+            <figcaption>{t('Palm basket + embroidered tote')}</figcaption>
           </figure>
           <figure className={styles.concept} data-concept="other">
             <span className={styles.conceptPhoto}>
               <Image src="/marketplace/kilim-runner.jpg" alt="" fill sizes="12vw" loading="lazy" />
             </span>
-            <figcaption>Woven runner</figcaption>
+            <figcaption>{t('Woven runner')}</figcaption>
           </figure>
         </div>
         <p className={`${styles.sceneCaption} ${styles.captionOnLight}`} data-caption>
-          <span>Materials</span>
-          Palm leaf · cotton canvas · gold thread
+          <span>{t('Materials')}</span>
+          {t('Palm leaf · cotton canvas · gold thread')}
         </p>
       </div>
 
@@ -131,8 +134,8 @@ export function StoryScenes() {
           />
         </figure>
         <p className={`${styles.sceneCaption} ${styles.captionOnPhoto}`} data-caption>
-          <span>Made by hand</span>
-          Each batch recorded and quality checked.
+          <span>{t('Made by hand')}</span>
+          {t('Each batch recorded and quality checked.')}
         </p>
       </div>
 
@@ -151,38 +154,38 @@ export function StoryScenes() {
         </figure>
         <div className={styles.storyTag} data-tag>
           <span className={styles.storyTagHole} />
-          <span className={styles.storyTagLabel}>The story behind this piece</span>
-          <strong>Made by hand in Tunisia</strong>
+          <span className={styles.storyTagLabel}>{t('The story behind this piece')}</span>
+          <strong>{t('Made by hand in Tunisia')}</strong>
           <span className={styles.storyTagQr} data-qr>
             <QrCode size={44} strokeWidth={1.5} />
-            <span>Scan to meet the makers</span>
+            <span>{t('Scan to meet the makers')}</span>
           </span>
         </div>
         <p
           className={`${styles.sceneCaption} ${styles.captionOnPhoto} ${styles.captionStart}`}
           data-caption
         >
-          <span>Delivered</span>
-          Receipt confirmed. The story travels with the gift.
+          <span>{t('Delivered')}</span>
+          {t('Receipt confirmed. The story travels with the gift.')}
         </p>
       </div>
 
       {/* The brief travels from the worktable into the next scenes as a small note. */}
       <div className={styles.brief} data-brief>
-        <span className={styles.briefLabel}>Design brief · sample</span>
-        <strong>Year-end gift set</strong>
+        <span className={styles.briefLabel}>{t('Design brief · sample')}</span>
+        <strong>{t('Year-end gift set')}</strong>
         <dl>
           <div>
-            <dt>Quantity</dt>
-            <dd>120 sets</dd>
+            <dt>{t('Quantity')}</dt>
+            <dd>{t('120 sets')}</dd>
           </div>
           <div>
-            <dt>Delivery</dt>
-            <dd>Tunis · 6 weeks</dd>
+            <dt>{t('Delivery')}</dt>
+            <dd>{t('Tunis · 6 weeks')}</dd>
           </div>
           <div>
-            <dt>Detail</dt>
-            <dd>Gold initials</dd>
+            <dt>{t('Detail')}</dt>
+            <dd>{t('Gold initials')}</dd>
           </div>
         </dl>
       </div>

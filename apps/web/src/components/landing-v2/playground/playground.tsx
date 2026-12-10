@@ -1,4 +1,6 @@
 'use client';
+import { useT } from '@/i18n/client';
+import { msg } from '@/i18n/config';
 import { Check, RotateCcw, X } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -26,12 +28,12 @@ import {
 } from './demo-state';
 
 const STEP_LABELS: Record<(typeof DEMO_STEPS)[number], string> = {
-  brief: 'Brief',
-  capacity: 'Capacity',
-  offers: 'Offers',
-  quote: 'Quotation',
-  production: 'Production',
-  delivered: 'Delivered',
+  brief: msg('Brief'),
+  capacity: msg('Capacity'),
+  offers: msg('Offers'),
+  quote: msg('Quotation'),
+  production: msg('Production'),
+  delivered: msg('Delivered'),
 };
 
 /**
@@ -39,6 +41,7 @@ const STEP_LABELS: Record<(typeof DEMO_STEPS)[number], string> = {
  * it never calls the API, never writes storage and never touches a real account.
  */
 export function LandingPlayground() {
+  const t = useT();
   const [state, dispatch] = useReducer(demoReducer, undefined, initialDemoState);
   const panel = useRef<HTMLDivElement>(null);
   const baseId = useId();
@@ -86,17 +89,17 @@ export function LandingPlayground() {
       <div className={styles.frame}>
         <div className={styles.sectionHead} data-reveal>
           <h2 id="playground-title" className={styles.heading}>
-            Follow an order, end to end.
+            {t('Follow an order, end to end.')}
           </h2>
           <p className={styles.lead}>
-            Plan a sample gift order and watch each step respond. It is a simulation that runs only
-            in your browser: nothing is sent to NASJ and no real account, offer or payment is
-            created.
+            {t(
+              'Plan a sample gift order and watch each step respond. It is a simulation that runs only in your browser: nothing is sent to NASJ and no real account, offer or payment is created.',
+            )}
           </p>
         </div>
 
         <div className={styles.playgroundShell} data-reveal>
-          <div className={styles.playgroundTabs} role="tablist" aria-label="Order steps">
+          <div className={styles.playgroundTabs} role="tablist" aria-label={t('Order steps')}>
             {DEMO_STEPS.map((item, index) => {
               const reachable = canReach(state, index);
               const selected = index === state.step;
@@ -115,7 +118,7 @@ export function LandingPlayground() {
                   onKeyDown={(event) => onTabKey(event, index)}
                 >
                   <span>{String(index + 1).padStart(2, '0')}</span>
-                  {STEP_LABELS[item]}
+                  {t(STEP_LABELS[item])}
                 </button>
               );
             })}
@@ -142,9 +145,11 @@ export function LandingPlayground() {
               className={styles.ghostButton}
               onClick={() => dispatch({ type: 'reset' })}
             >
-              <RotateCcw size={16} aria-hidden="true" /> Reset
+              <RotateCcw size={16} aria-hidden="true" /> {t('Reset')}
             </button>
-            <span className={styles.sampleTag}>Simulation · fictional people and values</span>
+            <span className={styles.sampleTag}>
+              {t('Simulation · fictional people and values')}
+            </span>
             <div className={styles.playgroundNav}>
               <button
                 type="button"
@@ -152,7 +157,7 @@ export function LandingPlayground() {
                 disabled={state.step === 0}
                 onClick={() => dispatch({ type: 'back' })}
               >
-                Back
+                {t('Back')}
               </button>
               {state.step < DEMO_STEPS.length - 1 ? (
                 <button
@@ -161,11 +166,11 @@ export function LandingPlayground() {
                   disabled={!canReach(state, state.step + 1)}
                   onClick={() => dispatch({ type: 'next' })}
                 >
-                  Next: {STEP_LABELS[DEMO_STEPS[state.step + 1]]}
+                  {t('Next: {step}', { step: t(STEP_LABELS[DEMO_STEPS[state.step + 1]]) })}
                 </button>
               ) : (
-                <Link className={styles.btn} href="/demo">
-                  Open the full showroom
+                <Link className={styles.btn} href="/catalog">
+                  {t('Browse the catalog')}
                 </Link>
               )}
             </div>
@@ -182,13 +187,14 @@ interface StepProps {
 }
 
 function BriefStep({ state, dispatch }: StepProps) {
+  const t = useT();
   const id = useId();
   const craft = getCraft(state.craftId);
   return (
     <div className={styles.panelGrid}>
       <div className={styles.panelForm}>
         <fieldset className={styles.craftChoice} data-panel-item>
-          <legend>Craft</legend>
+          <legend>{t('Craft')}</legend>
           {DEMO_CRAFTS.map((item) => (
             <label key={item.id} data-checked={item.id === state.craftId ? '' : undefined}>
               <input
@@ -199,12 +205,12 @@ function BriefStep({ state, dispatch }: StepProps) {
                 onChange={() => dispatch({ type: 'setCraft', craftId: item.id })}
               />
               <Image src={item.image} alt="" width={96} height={96} loading="lazy" />
-              <span>{item.name}</span>
+              <span>{t(item.name)}</span>
             </label>
           ))}
         </fieldset>
         <div className={styles.field} data-panel-item>
-          <label htmlFor={`${id}-name`}>Project name</label>
+          <label htmlFor={`${id}-name`}>{t('Project name')}</label>
           <input
             id={`${id}-name`}
             value={state.projectName}
@@ -214,12 +220,13 @@ function BriefStep({ state, dispatch }: StepProps) {
             onChange={(event) => dispatch({ type: 'setName', name: event.target.value })}
           />
           <span id={`${id}-name-hint`} className={styles.uiMeta}>
-            Required, up to {NAME_MAX} characters.
+            {t('Required, up to {count} characters.', { count: NAME_MAX })}
           </span>
         </div>
         <div className={styles.field} data-panel-item>
           <label htmlFor={`${id}-qty`}>
-            Quantity <output htmlFor={`${id}-qty`}>{state.quantity} pieces</output>
+            {t('Quantity')}{' '}
+            <output htmlFor={`${id}-qty`}>{t('{count} pieces', { count: state.quantity })}</output>
           </label>
           <input
             id={`${id}-qty`}
@@ -235,7 +242,10 @@ function BriefStep({ state, dispatch }: StepProps) {
         </div>
         <div className={styles.field} data-panel-item>
           <label htmlFor={`${id}-weeks`}>
-            Delivery in <output htmlFor={`${id}-weeks`}>{state.deliveryWeeks} weeks</output>
+            {t('Delivery in')}{' '}
+            <output htmlFor={`${id}-weeks`}>
+              {t('{count} weeks', { count: state.deliveryWeeks })}
+            </output>
           </label>
           <input
             id={`${id}-weeks`}
@@ -249,23 +259,23 @@ function BriefStep({ state, dispatch }: StepProps) {
       </div>
       <div className={styles.preview} data-panel-item>
         <div className={styles.previewBody}>
-          <p className={styles.uiLabel}>Request for quotation</p>
+          <p className={styles.uiLabel}>{t('Request for quotation')}</p>
           <dl className={styles.previewFields}>
             <div>
-              <dt>Project</dt>
+              <dt>{t('Project')}</dt>
               <dd>{state.projectName.trim() || '—'}</dd>
             </div>
             <div>
-              <dt>Product</dt>
-              <dd>{craft.product}</dd>
+              <dt>{t('Product')}</dt>
+              <dd>{t(craft.product)}</dd>
             </div>
             <div>
-              <dt>Quantity</dt>
-              <dd>{state.quantity} pieces</dd>
+              <dt>{t('Quantity')}</dt>
+              <dd>{t('{count} pieces', { count: state.quantity })}</dd>
             </div>
             <div>
-              <dt>Deadline</dt>
-              <dd>In {state.deliveryWeeks} weeks</dd>
+              <dt>{t('Deadline')}</dt>
+              <dd>{t('In {count} weeks', { count: state.deliveryWeeks })}</dd>
             </div>
           </dl>
         </div>
@@ -275,6 +285,7 @@ function BriefStep({ state, dispatch }: StepProps) {
 }
 
 function Coverage({ covered, needed, label }: { covered: number; needed: number; label: string }) {
+  const t = useT();
   const share = Math.min(1, covered / needed);
   return (
     <div className={styles.coverage} data-panel-item data-short={covered < needed ? '' : undefined}>
@@ -283,14 +294,15 @@ function Coverage({ covered, needed, label }: { covered: number; needed: number;
       </span>
       <p aria-live="polite">
         {covered >= needed
-          ? `${label}: all ${needed} pieces are covered.`
-          : `${label}: ${covered} of ${needed} pieces covered.`}
+          ? t('{label}: all {count} pieces are covered.', { label, count: needed })
+          : t('{label}: {covered} of {count} pieces covered.', { label, covered, count: needed })}
       </p>
     </div>
   );
 }
 
 function CapacityStep({ state, dispatch }: StepProps) {
+  const t = useT();
   const rows = allocate(state, false);
   const declared = declaredTotal(state.deliveryWeeks);
   const short = declared < state.quantity;
@@ -299,23 +311,25 @@ function CapacityStep({ state, dispatch }: StepProps) {
   return (
     <div>
       <p className={styles.panelIntro} data-panel-item>
-        NASJ plans against what artisanes declared for {getCraft(state.craftId).name.toLowerCase()}{' '}
-        in a {state.deliveryWeeks}-week window: {declared} pieces in total.
+        {t(
+          'NASJ plans against what artisanes declared. Craft: {craft}. Window: {weeks} weeks. Declared: {count} pieces in total.',
+          { craft: t(getCraft(state.craftId).name), weeks: state.deliveryWeeks, count: declared },
+        )}
       </p>
       <table className={styles.demoTable} data-panel-item>
         <thead>
           <tr>
-            <th scope="col">Artisane</th>
-            <th scope="col">Association</th>
-            <th scope="col">Declared</th>
-            <th scope="col">Planned</th>
+            <th scope="col">{t('Artisane')}</th>
+            <th scope="col">{t('Association')}</th>
+            <th scope="col">{t('Declared')}</th>
+            <th scope="col">{t('Planned')}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.artisane.id}>
-              <th scope="row">{row.artisane.name}</th>
-              <td>{row.artisane.association}</td>
+              <th scope="row">{t(row.artisane.name)}</th>
+              <td>{t(row.artisane.association)}</td>
               <td>{row.capacity}</td>
               <td>{row.pieces}</td>
             </tr>
@@ -325,18 +339,18 @@ function CapacityStep({ state, dispatch }: StepProps) {
       <Coverage
         covered={Math.min(declared, state.quantity)}
         needed={state.quantity}
-        label="Capacity"
+        label={t('Capacity')}
       />
       {short ? (
         <div className={styles.panelActions} data-panel-item>
-          <p>Not enough declared capacity. NASJ would never over-commit an artisane.</p>
+          <p>{t('Not enough declared capacity. NASJ would never over-commit an artisane.')}</p>
           <button
             type="button"
             className={styles.ghostButton}
             onClick={() => dispatch({ type: 'setWeeks', weeks: state.deliveryWeeks + 2 })}
             disabled={state.deliveryWeeks >= WEEKS.max}
           >
-            Allow 2 more weeks
+            {t('Allow 2 more weeks')}
           </button>
           <button
             type="button"
@@ -344,7 +358,7 @@ function CapacityStep({ state, dispatch }: StepProps) {
             onClick={() => dispatch({ type: 'setQuantity', quantity: fits })}
             disabled={fits < DEMO_QUANTITY.min}
           >
-            Order {fits} pieces instead
+            {t('Order {count} pieces instead', { count: fits })}
           </button>
         </div>
       ) : null}
@@ -353,11 +367,14 @@ function CapacityStep({ state, dispatch }: StepProps) {
 }
 
 function OffersStep({ state, dispatch }: StepProps) {
+  const t = useT();
   const rows = allocate(state, false);
   return (
     <div>
       <p className={styles.panelIntro} data-panel-item>
-        Each association brings the offer to its artisanes. Decide for each of them, as she would.
+        {t(
+          'Each association brings the offer to its artisanes. Decide for each of them, as she would.',
+        )}
       </p>
       <ul className={styles.offerList}>
         {rows.map((row) => {
@@ -365,43 +382,49 @@ function OffersStep({ state, dispatch }: StepProps) {
           return (
             <li key={row.artisane.id} data-panel-item data-decision={decision}>
               <span>
-                <strong>{row.artisane.name}</strong>
+                <strong>{t(row.artisane.name)}</strong>
                 <span className={styles.uiMeta}>
-                  {row.artisane.association} · up to {row.capacity} pieces
+                  {t(row.artisane.association)} ·{' '}
+                  {t('up to {count} pieces', { count: row.capacity })}
                 </span>
               </span>
               <span className={styles.offerButtons}>
                 <button
                   type="button"
                   aria-pressed={decision === 'accepted'}
-                  aria-label={`Accept for ${row.artisane.name}`}
+                  aria-label={t('Accept for {name}', { name: t(row.artisane.name) })}
                   onClick={() =>
                     dispatch({ type: 'decide', artisaneId: row.artisane.id, decision: 'accepted' })
                   }
                 >
-                  <Check size={14} aria-hidden="true" /> Accept
+                  <Check size={14} aria-hidden="true" /> {t('Accept')}
                 </button>
                 <button
                   type="button"
                   aria-pressed={decision === 'declined'}
-                  aria-label={`Decline for ${row.artisane.name}`}
+                  aria-label={t('Decline for {name}', { name: t(row.artisane.name) })}
                   onClick={() =>
                     dispatch({ type: 'decide', artisaneId: row.artisane.id, decision: 'declined' })
                   }
                 >
-                  <X size={14} aria-hidden="true" /> Decline
+                  <X size={14} aria-hidden="true" /> {t('Decline')}
                 </button>
               </span>
             </li>
           );
         })}
       </ul>
-      <Coverage covered={coveredPieces(state, true)} needed={state.quantity} label="Accepted" />
+      <Coverage
+        covered={coveredPieces(state, true)}
+        needed={state.quantity}
+        label={t('Accepted')}
+      />
     </div>
   );
 }
 
 function QuoteStep({ state }: { state: DemoState }) {
+  const t = useT();
   const q = quote(state);
   const craft = getCraft(state.craftId);
   return (
@@ -409,36 +432,38 @@ function QuoteStep({ state }: { state: DemoState }) {
       <dl className={styles.quoteLines} data-panel-item>
         <div>
           <dt>
-            Artisan work · {state.quantity} × {craft.product.toLowerCase()}
+            {t('Artisan work')} · {state.quantity} × {t(craft.product)}
           </dt>
           <dd>{formatTnd(q.labour)}</dd>
         </div>
         <div>
-          <dt>Materials</dt>
+          <dt>{t('Materials')}</dt>
           <dd>{formatTnd(q.materials)}</dd>
         </div>
         <div>
-          <dt>Coordination</dt>
+          <dt>{t('Coordination')}</dt>
           <dd>{formatTnd(q.coordination)}</dd>
         </div>
         <div className={styles.quoteTotal}>
-          <dt>Total</dt>
+          <dt>{t('Total')}</dt>
           <dd>{formatTnd(q.total)}</dd>
         </div>
         <div>
-          <dt>Per piece</dt>
+          <dt>{t('Per piece')}</dt>
           <dd>{formatTnd(q.perPiece)}</dd>
         </div>
       </dl>
       <p className={styles.panelIntro} data-panel-item>
-        Every amount here is illustrative and does not reflect NASJ pricing. In the product, the
-        company reviews the real quotation in dinars before committing.
+        {t(
+          'Every amount here is illustrative and does not reflect NASJ pricing. In the product, the company reviews the real quotation in dinars before committing.',
+        )}
       </p>
     </div>
   );
 }
 
 function Milestones({ state }: { state: DemoState }) {
+  const t = useT();
   return (
     <ol className={styles.milestones}>
       {DEMO_MILESTONES.map((label, index) => (
@@ -452,8 +477,10 @@ function Milestones({ state }: { state: DemoState }) {
           <span aria-hidden="true">
             {index <= state.milestone ? <Check size={14} /> : index + 1}
           </span>
-          {label}
-          <span className={styles.srOnly}>{index <= state.milestone ? ', done' : ', not yet'}</span>
+          {t(label)}{' '}
+          <span className={styles.srOnly}>
+            {index <= state.milestone ? t(', done') : t(', not yet')}
+          </span>
         </li>
       ))}
     </ol>
@@ -461,6 +488,7 @@ function Milestones({ state }: { state: DemoState }) {
 }
 
 function ProductionStep({ state, dispatch }: StepProps) {
+  const t = useT();
   const atShipped = state.milestone >= DEMO_MILESTONES.length - 2;
   return (
     <div className={styles.panelGrid}>
@@ -468,8 +496,8 @@ function ProductionStep({ state, dispatch }: StepProps) {
       <div className={styles.panelActions} data-panel-item>
         <p aria-live="polite">
           {state.milestone < 0
-            ? 'Production has not started.'
-            : `Latest update: ${DEMO_MILESTONES[state.milestone]}.`}
+            ? t('Production has not started.')
+            : t('Latest update: {step}.', { step: t(DEMO_MILESTONES[state.milestone]) })}
         </p>
         <button
           type="button"
@@ -477,7 +505,9 @@ function ProductionStep({ state, dispatch }: StepProps) {
           disabled={atShipped}
           onClick={() => dispatch({ type: 'advanceMilestone' })}
         >
-          Record: {DEMO_MILESTONES[Math.min(state.milestone + 1, DEMO_MILESTONES.length - 2)]}
+          {t('Record: {step}', {
+            step: t(DEMO_MILESTONES[Math.min(state.milestone + 1, DEMO_MILESTONES.length - 2)]),
+          })}
         </button>
       </div>
     </div>
@@ -485,6 +515,7 @@ function ProductionStep({ state, dispatch }: StepProps) {
 }
 
 function DeliveredStep({ state, dispatch }: StepProps) {
+  const t = useT();
   const received = state.milestone >= DEMO_MILESTONES.length - 1;
   const makers = allocate(state, true).filter((row) => row.pieces > 0);
   return (
@@ -494,22 +525,25 @@ function DeliveredStep({ state, dispatch }: StepProps) {
         {received ? (
           <div className={styles.previewTrace}>
             <p>
-              <strong>The story behind “{state.projectName.trim()}”</strong>
+              <strong>{t('The story behind “{name}”', { name: state.projectName.trim() })}</strong>
               <span>
-                {state.quantity} pieces made by hand by {makers.length} artisanes:{' '}
-                {makers.map((row) => `${row.artisane.name} (${row.pieces})`).join(', ')}.
+                {t('{count} pieces made by hand by {makers} artisanes: {names}.', {
+                  count: state.quantity,
+                  makers: makers.length,
+                  names: makers.map((row) => `${t(row.artisane.name)} (${row.pieces})`).join(', '),
+                })}
               </span>
             </p>
           </div>
         ) : (
           <>
-            <p>The shipment has arrived. Confirm what you received.</p>
+            <p>{t('The shipment has arrived. Confirm what you received.')}</p>
             <button
               type="button"
               className={styles.btn}
               onClick={() => dispatch({ type: 'advanceMilestone' })}
             >
-              Confirm receipt
+              {t('Confirm receipt')}
             </button>
           </>
         )}

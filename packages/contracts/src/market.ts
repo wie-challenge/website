@@ -153,8 +153,14 @@ export const marketAssignSchema = z
   .object({
     artisanIds: z.array(resourceId).min(1, 'Choose at least one artisane.').max(50),
     estimatedFinish: z.string().date(),
+    // The artisanes' own deadline, before the company's date. Default: 7 days before it.
+    dueDate: z.string().date().optional(),
     note,
   })
+  .strict();
+/** Give a share that an artisane declined to someone else, with the same pay. */
+export const marketReplaceSchema = z
+  .object({ artisanId: resourceId, dueDate: z.string().date().optional() })
   .strict();
 export const marketDeliverySchema = z
   .object({
@@ -257,6 +263,9 @@ export type MarketOrderView = {
   estimatedFinish: string | null;
   associationDelivery?: MarketDelivery | null;
   nasjDelivery: MarketDelivery | null;
+  /** The package QR code exists. NASJ creates it before shipping. */
+  hasQr: boolean;
+  /** Shipped to the company. */
   packed: boolean;
   items: {
     id: string;
@@ -269,6 +278,10 @@ export type MarketOrderView = {
   women?: {
     id: string;
     name: string;
+    dueDate: string | null;
+    answer: MarketWorkAnswer;
+    declineReason: MarketDeclineReason | null;
+    finished: boolean;
     pay: string;
     paidRecorded: boolean;
     paymentChecked: boolean;
@@ -319,10 +332,57 @@ export type MarketMyWorkView = {
     status: MarketOrderStatus;
     neededBy: string | null;
     estimatedFinish: string | null;
+    // Her own deadline and her part of the work.
+    dueDate: string | null;
+    answer: MarketWorkAnswer;
+    finished: boolean;
     pay: string;
     paidRecorded: boolean;
     paymentChecked: boolean;
   }[];
+};
+// Her answer when an order reaches her, and why she can't do it (no typing needed).
+export type MarketWorkAnswer = 'WAITING' | 'ACCEPTED' | 'DECLINED';
+export const marketDeclineReasons = ['BUSY', 'SICK', 'OTHER'] as const;
+export type MarketDeclineReason = (typeof marketDeclineReasons)[number];
+export const marketWorkDeclineSchema = z.object({ reason: z.enum(marketDeclineReasons) }).strict();
+/** Her deadline: at most this many days before the company's date by default. */
+export const ARTISANE_DEADLINE_DAYS_BEFORE = 7;
+
+// Wellbeing from her bracelet. She sees her own readings; her association sees only the state,
+// and her location while a danger alert is open.
+export type WellbeingState = 'FINE' | 'NOT_OK' | 'DANGER';
+export type MyWellbeingView = {
+  state: WellbeingState;
+  at: string;
+  heartRate: number;
+  pressure: string; // "118/76"
+  oxygen: number;
+  temperature: string; // "36.7"
+  week: { day: string; state: WellbeingState | null }[];
+  bracelet: { connected: boolean; lastSync: string };
+};
+export type WellbeingLocation = { latitude: number; longitude: number };
+export type AssociationWellbeingView = {
+  women: {
+    id: string;
+    name: string;
+    state: WellbeingState | null;
+    since: string | null;
+    alert: {
+      id: string;
+      openedAt: string;
+      acknowledged: boolean;
+      location: WellbeingLocation;
+    } | null;
+  }[];
+};
+export type WellbeingAlertView = {
+  id: string;
+  name: string;
+  openedAt: string;
+  acknowledged: boolean;
+  location: WellbeingLocation;
 };
 export type MarketPaymentView = {
   orderId: string;
@@ -371,6 +431,9 @@ export type MarketCounts = {
   organizations: number;
   orders: number;
   cart: number;
+  // An artisane: orders waiting for her answer. An association: open danger alerts.
+  work: number;
+  alerts: number;
 };
 export type MarketNotificationsView = {
   unread: number;
