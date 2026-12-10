@@ -94,6 +94,9 @@ export const envSchema = z.object({
   // Agent mode: Nasouj may propose cart, cancel and custom request actions for buyers to
   // confirm. Needs the tools; off by default.
   ASSISTANT_AGENT_ENABLED: bool.default(false),
+  // Demonstration only: produces bracelet readings (stored as SIMULATED). Off, a woman without
+  // a real reading sees no health state at all.
+  WELLBEING_DEMO_ENABLED: bool.default(false),
   LOG_LEVEL: z.enum(['silent', 'error', 'warn', 'info', 'debug']).default('info'),
   PAYMENTS_ENABLED: bool.default(false),
   PAYMENT_PROVIDER: z.enum(['mock', 'dhmad']).default('mock'),

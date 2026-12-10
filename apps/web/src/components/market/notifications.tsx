@@ -13,7 +13,7 @@ import styles from './market.module.css';
 const pollMs = 20000;
 
 // Keeps a small value from the API fresh while the page stays open.
-function usePolled<T>(path: string | null) {
+export function usePolled<T>(path: string | null) {
   const pathname = usePathname();
   const [data, setData] = useState<T | null>(null);
   const load = useCallback(async () => {

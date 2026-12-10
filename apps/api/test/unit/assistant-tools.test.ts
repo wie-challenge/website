@@ -228,6 +228,10 @@ const order = (code: string, status: MarketOrderView['status']): MarketOrderView
     {
       id: 'w',
       name: 'Fatma B.',
+      dueDate: null,
+      answer: 'ACCEPTED',
+      declineReason: null,
+      finished: false,
       pay: '150',
       paidRecorded: false,
       paymentChecked: false,
@@ -623,13 +627,17 @@ test('proposal tools exist for companies and associations, and only with agent m
   );
   assert.equal(association.includes('propose_checkout'), false);
   assert.equal(toolsFor(['ASSOCIATION_COORDINATOR']).includes('propose_order_step'), false);
-  // NASJ staff and women artisans never get proposals.
+  // NASJ staff never get proposals; a woman artisan gets only her own two.
   for (const persona of ['NASJ_FINANCE', 'NASJ_OPERATOR', 'NASJ_COORDINATOR', 'PLATFORM_ADMIN'])
     assert.ok(
       proposals.every((t) => !toolsFor([persona], true).includes(t as never)),
       persona,
     );
-  assert.deepEqual(toolsFor(['ARTISAN'], true), ['get_my_artisane_work']);
+  assert.deepEqual(toolsFor(['ARTISAN'], true), [
+    'get_my_artisane_work',
+    'propose_my_work_step',
+    'propose_help_request',
+  ]);
   assert.throws(
     () => config({ ASSISTANT_TOOLS_ENABLED: 'false', ASSISTANT_AGENT_ENABLED: 'true' }),
     /ASSISTANT_AGENT_ENABLED needs ASSISTANT_TOOLS_ENABLED/,
@@ -941,6 +949,9 @@ const herWork = {
         status: 'WORKING',
         neededBy: '2026-12-20',
         estimatedFinish: '2026-12-15',
+        dueDate: '2026-12-13',
+        answer: 'WAITING',
+        finished: false,
         pay: '150.000',
         paidRecorded: false,
         paymentChecked: false,
@@ -953,6 +964,9 @@ const herWork = {
         status: 'DELIVERED',
         neededBy: null,
         estimatedFinish: '2026-11-30',
+        dueDate: null,
+        answer: 'ACCEPTED',
+        finished: true,
         pay: '90.000',
         paidRecorded: true,
         paymentChecked: true,
@@ -961,9 +975,13 @@ const herWork = {
   }),
 } as unknown as MarketService;
 
-test('an artisane gets only her own work tool', () => {
+test('an artisane gets only tools about her own work', () => {
   assert.deepEqual(toolsFor(['ARTISAN']), ['get_my_artisane_work']);
-  assert.deepEqual(toolsFor(['ARTISAN'], true), ['get_my_artisane_work']);
+  assert.deepEqual(toolsFor(['ARTISAN'], true), [
+    'get_my_artisane_work',
+    'propose_my_work_step',
+    'propose_help_request',
+  ]);
   for (const persona of ['BUYER_REPRESENTATIVE', 'ASSOCIATION_COORDINATOR', 'NASJ_FINANCE'])
     assert.equal(toolsFor([persona]).includes('get_my_artisane_work'), false, persona);
 });
@@ -985,6 +1003,9 @@ test('her work tool gives plain steps and her pay, no internal codes', async () 
         estimatedReadyDate: '2026-12-15',
         herPayTnd: '150.000',
         paid: false,
+        herDeadline: '2026-12-13',
+        herAnswer: 'WAITING',
+        herPartFinished: false,
       },
       {
         code: 'NSJ-8',
@@ -995,9 +1016,38 @@ test('her work tool gives plain steps and her pay, no internal codes', async () 
         estimatedReadyDate: null,
         herPayTnd: '90.000',
         paid: true,
+        herDeadline: null,
+        herAnswer: 'ACCEPTED',
+        herPartFinished: true,
       },
     ],
     moreOrders: 0,
+  });
+});
+
+test('her proposals fit where the order is, and change nothing themselves', async () => {
+  const step = (input: unknown) => runTool(herWork, actor, 'propose_my_work_step', input);
+  const accept = await step({ order: 'nsj-7', step: 'accept' });
+  assert.ok(accept.ok);
+  assert.deepEqual(accept.action, {
+    kind: 'my_work_step',
+    step: 'accept',
+    orderId: 'o1',
+    title: 'Woven baskets',
+    dueDate: '2026-12-13',
+  });
+  for (const input of [
+    { order: 'NSJ-7', step: 'finish' }, // not accepted yet
+    { order: 'NSJ-7', step: 'decline' }, // no reason given
+    { order: 'NSJ-8', step: 'accept' }, // already delivered
+  ]) {
+    const outcome = await step(input);
+    assert.ok(outcome.ok);
+    assert.equal(outcome.action, undefined);
+  }
+  assert.deepEqual(await step({ order: 'NSJ-99', step: 'accept' }), {
+    ok: false,
+    code: 'NOT_FOUND',
   });
 });
 

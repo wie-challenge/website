@@ -35,6 +35,7 @@ import {
   marketRouteSchema,
   marketWomanLoginSchema,
   marketWomanSchema,
+  marketWorkDeclineSchema,
   resourceIdSchema,
 } from '@nasj/contracts';
 import type { Response } from 'express';
@@ -364,6 +365,27 @@ export class MarketController {
   }
   @Get('my-work') myWork(@CurrentUser() a: Actor) {
     return this.market.myWork(a);
+  }
+  // An artisane's own answer and progress on her part of an order.
+  @Post('my-work/:orderId/accept') @HttpCode(200) acceptWork(
+    @CurrentUser() a: Actor,
+    @Param('orderId', rid) id: string,
+  ) {
+    return this.market.answerWork(a, id, true);
+  }
+  @Post('my-work/:orderId/decline') @HttpCode(200) declineWork(
+    @CurrentUser() a: Actor,
+    @Param('orderId', rid) id: string,
+    @Body(new ZodValidationPipe(marketWorkDeclineSchema))
+    i: z.infer<typeof marketWorkDeclineSchema>,
+  ) {
+    return this.market.answerWork(a, id, false, i.reason);
+  }
+  @Post('my-work/:orderId/finish') @HttpCode(200) finishWork(
+    @CurrentUser() a: Actor,
+    @Param('orderId', rid) id: string,
+  ) {
+    return this.market.finishWork(a, id);
   }
   @Put('women/:id') updateWoman(
     @CurrentUser() a: Actor,

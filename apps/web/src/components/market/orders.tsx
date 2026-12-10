@@ -1,19 +1,29 @@
 'use client';
 import { useI18n, useT } from '@/i18n/client';
-import { intlLocale } from '@/i18n/config';
+import { intlLocale, msg } from '@/i18n/config';
 import { Ban, Download, QrCode } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
+import { ARTISANE_DEADLINE_DAYS_BEFORE } from '@nasj/contracts';
 import type {
   IdentityContext,
   MarketAssociationOption,
+  MarketDeclineReason,
   MarketOrderView,
   MarketWomanView,
 } from '@nasj/contracts';
 import { apiFetch } from '@/lib/api';
 import { OrderEscrowPanel } from '../payment-escrow-panel';
 import { Button } from '../ui/button';
-import { Input, ResourceState, Select, Workspace, text, useResource } from '../workspace-ui';
+import {
+  Input,
+  ResourceState,
+  Select,
+  Workspace,
+  text,
+  todayIso,
+  useResource,
+} from '../workspace-ui';
 import {
   DeliveryCard,
   DeliveryFields,
@@ -32,6 +42,20 @@ import {
 } from './market-ui';
 import styles from './market.module.css';
 
+// Why a woman can't do her part (association only).
+const declineText: Record<MarketDeclineReason, string> = {
+  BUSY: msg('No time'),
+  SICK: msg('Sick'),
+  OTHER: msg('Other reason'),
+};
+const daysBefore = (day: string, days: number) =>
+  new Date(Date.parse(day) - days * 86_400_000).toISOString().slice(0, 10);
+/** The women's deadline: a week before the company's date, or today if that has passed. */
+function defaultDeadline(neededBy: string | null) {
+  if (!neededBy) return undefined;
+  const week = daysBefore(neededBy, ARTISANE_DEADLINE_DAYS_BEFORE);
+  return week < todayIso() ? todayIso() : week;
+}
 const openStatuses = ['SENT', 'AWAITING_APPROVAL', 'WORKING', 'AT_NASJ', 'ON_THE_WAY'];
 const starOptions = [5, 4, 3, 2, 1].map((value) => ({
   value: String(value),
@@ -417,6 +441,7 @@ function AssociationSteps({ order, reload }: ActionProps) {
           action={(data) =>
             post(order.id, 'assign', {
               artisanIds: data.getAll('artisanIds').map(String),
+              dueDate: text(data, 'dueDate'),
               estimatedFinish: text(data, 'estimatedFinish'),
               note: '',
             })
@@ -438,7 +463,21 @@ function AssociationSteps({ order, reload }: ActionProps) {
               </label>
             ))}
           </div>
-          <Input name="estimatedFinish" label={t('Estimated finish date')} type="date" required />
+          <Input
+            name="dueDate"
+            label={t('Their deadline')}
+            type="date"
+            value={defaultDeadline(order.neededBy)}
+            max={order.neededBy ? daysBefore(order.neededBy, 1) : undefined}
+            required
+          />
+          <Input
+            name="estimatedFinish"
+            label={t('Ready for the company on')}
+            type="date"
+            value={order.neededBy ?? undefined}
+            required
+          />
         </ModalAction>
       </NextStep>
     );
@@ -640,6 +679,8 @@ export function OrderDetail({ id }: { id: string }) {
                       <thead>
                         <tr>
                           <th scope="col">{t('Name')}</th>
+                          <th scope="col">{t('Her answer')}</th>
+                          <th scope="col">{t('Deadline')}</th>
                           <th scope="col">{t('Pay')}</th>
                           <th scope="col">{t('Payment')}</th>
                         </tr>
@@ -648,6 +689,23 @@ export function OrderDetail({ id }: { id: string }) {
                         {data.women.map((woman) => (
                           <tr key={woman.id}>
                             <td>{woman.name}</td>
+                            <td>
+                              {woman.finished
+                                ? t('Finished')
+                                : woman.answer === 'DECLINED'
+                                  ? t('Can’t do it')
+                                  : woman.answer === 'ACCEPTED'
+                                    ? t('Accepted')
+                                    : t('Waiting for her')}
+                              {woman.declineReason && audience === 'association' && (
+                                <p className={styles.muted}>
+                                  {t(declineText[woman.declineReason])}
+                                </p>
+                              )}
+                            </td>
+                            <td>
+                              <span dir="ltr">{woman.dueDate ?? '–'}</span>
+                            </td>
                             <td>{money(woman.pay, t)}</td>
                             <td>
                               {woman.paidRecorded ? (

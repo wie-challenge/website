@@ -121,6 +121,8 @@ export const assistantToolNames = [
   'list_products_to_review',
   'list_organizations_to_review',
   'get_my_artisane_work',
+  'propose_my_work_step',
+  'propose_help_request',
 ] as const;
 export type AssistantToolName = (typeof assistantToolNames)[number];
 
@@ -223,6 +225,26 @@ export const assistantActionSchema = z.discriminatedUnion('kind', [
     .strict(),
   // A link to a form that needs files or personal details the AI must not handle.
   z.object({ kind: z.literal('open_page'), page: z.enum(assistantPages) }).strict(),
+  // An artisane's own step on her part of an order:
+  // POST /api/v1/market/my-work/:orderId/accept | decline {reason} | finish
+  z
+    .object({
+      kind: z.literal('my_work_step'),
+      step: z.enum(['accept', 'decline', 'finish']),
+      orderId: recordId,
+      title: orderTitle,
+      dueDate: z.string().date().optional(),
+      reason: z.enum(['BUSY', 'SICK', 'OTHER']).optional(),
+    })
+    .strict(),
+  // A help request to NASJ (POST /api/v1/support/cases), when Nasouj could not solve it.
+  z
+    .object({
+      kind: z.literal('help_request'),
+      topic: z.enum(['PAY', 'ORDER', 'OTHER']),
+      summary: z.string().trim().min(10).max(1000),
+    })
+    .strict(),
 ]);
 export type AssistantAction = z.infer<typeof assistantActionSchema>;
 export const ASSISTANT_MAX_ACTIONS_PER_ANSWER = 3;

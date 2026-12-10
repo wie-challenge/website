@@ -1,4 +1,5 @@
 'use client';
+import { useT } from '@/i18n/client';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -12,6 +13,7 @@ import styles from './landing-v2.module.css';
  * can also drag it. Craft status labels come from the existing landing copy.
  */
 export function LandingCrafts() {
+  const t = useT();
   const track = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
@@ -67,31 +69,31 @@ export function LandingCrafts() {
       <div className={`${styles.frame} ${styles.craftsHead}`}>
         <div data-reveal>
           <h2 id="crafts-title" className={styles.heading}>
-            Crafts your team will keep.
+            {t('Crafts your team will keep.')}
           </h2>
           <p className={styles.lead}>
-            Tunisian handwork, starting with embroidery and growing craft by craft.
+            {t('Tunisian handwork, starting with embroidery and growing craft by craft.')}
           </p>
         </div>
         <div className={styles.craftsControls}>
           <button type="button" className={styles.roundButton} onClick={() => scrollByCard(-1)}>
             <ArrowLeft size={20} aria-hidden="true" />
-            <span className={styles.srOnly}>Previous craft</span>
+            <span className={styles.srOnly}>{t('Previous craft')}</span>
           </button>
           <button type="button" className={styles.roundButton} onClick={() => scrollByCard(1)}>
             <ArrowRight size={20} aria-hidden="true" />
-            <span className={styles.srOnly}>Next craft</span>
+            <span className={styles.srOnly}>{t('Next craft')}</span>
           </button>
         </div>
       </div>
 
-      <ul ref={track} className={styles.craftsTrack} aria-label="Crafts">
+      <ul ref={track} className={styles.craftsTrack} aria-label={t('Crafts')}>
         {CRAFTS.map((craft) => (
           <li key={craft.name} className={styles.craftCard}>
             <div className={styles.craftImage}>
               <Image
                 src={craft.image}
-                alt={craft.alt}
+                alt={t(craft.alt)}
                 fill
                 sizes="(max-width: 767px) 78vw, (max-width: 1279px) 40vw, 28vw"
                 loading="lazy"
@@ -103,13 +105,13 @@ export function LandingCrafts() {
                 className={styles.chip}
                 data-tone={craft.status === 'Starting craft' ? 'green' : 'sand'}
               >
-                {craft.status}
+                {t(craft.status)}
               </span>
-              <h3>{craft.name}</h3>
-              <p>{craft.text}</p>
+              <h3>{t(craft.name)}</h3>
+              <p>{t(craft.text)}</p>
               {craft.status === 'Starting craft' ? (
                 <Link className={styles.textLink} href="/catalog">
-                  See catalog examples
+                  {t('See catalog examples')}
                 </Link>
               ) : null}
             </div>
@@ -117,7 +119,7 @@ export function LandingCrafts() {
         ))}
       </ul>
       <p className={`${styles.frame} ${styles.craftsCredit}`}>
-        Some photographs are illustrative and come from public-domain and CC0 collections.
+        {t('Some photographs are illustrative and come from public-domain and CC0 collections.')}
       </p>
     </section>
   );

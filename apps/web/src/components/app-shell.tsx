@@ -18,6 +18,7 @@ import {
   SheetTrigger,
 } from './ui/sheet';
 import { NasoujWidget } from './assistant/nasouj-widget';
+import { WellbeingBanner } from './women/association-wellbeing';
 import { NotificationBell, useMarketCounts } from './market/notifications';
 import type { NasoujRole } from './assistant/nasouj-demo-replies';
 type Capabilities = { buyer: boolean; artisan: boolean; operator: boolean; admin: boolean };
@@ -154,6 +155,7 @@ export function AppShell({
           </div>
         </header>
         <main className="workspace" id="main-content">
+          {context?.personas.includes('ASSOCIATION_COORDINATOR') && <WellbeingBanner />}
           {children}
         </main>
         <SiteFooter />

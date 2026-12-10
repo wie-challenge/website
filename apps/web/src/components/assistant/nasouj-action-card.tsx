@@ -9,6 +9,7 @@ import {
 } from '@nasj/contracts';
 import { apiFetch } from '@/lib/api';
 import { loadGiftIdea, sendCustomRequest } from '../market/market-ui';
+import { sendHelp } from '../women/help';
 import type { NasoujLocale } from './nasouj-demo-replies';
 
 // Agent mode: Nasouj only proposes. Nothing changes until the user presses Confirm, which calls
@@ -20,6 +21,8 @@ type Of<K extends AssistantAction['kind']> = Extract<AssistantAction, { kind: K 
 type Step = Of<'order_step'>;
 type Page = Of<'open_page'>['page'];
 type StepCopy = { title: (code: string) => string; done: string };
+type WorkStep = Of<'my_work_step'>['step'];
+type HelpTopic = Of<'help_request'>['topic'];
 
 type Copy = {
   note: string;
@@ -63,6 +66,16 @@ type Copy = {
   pageStep: string;
   openOrder: string;
   pages: Record<Page, { title: string; body: string; link: string }>;
+  // A woman artisan's own steps and her help request.
+  work: Record<WorkStep, { title: string; confirm: string; done: string }>;
+  workBy: string;
+  workReasons: Record<'BUSY' | 'SICK' | 'OTHER', string>;
+  workLink: string;
+  helpTitle: string;
+  helpTopics: Record<HelpTopic, string>;
+  helpSend: string;
+  helpDone: string;
+  helpLink: string;
 };
 
 const copy: Record<NasoujLocale, Copy> = {
@@ -170,6 +183,31 @@ const copy: Record<NasoujLocale, Copy> = {
         link: 'Open your cart',
       },
     },
+    work: {
+      accept: {
+        title: 'Accept this work',
+        confirm: 'Accept',
+        done: 'Accepted. Your association knows.',
+      },
+      decline: {
+        title: 'Say you can’t do it',
+        confirm: 'I can’t',
+        done: 'Your association has been told.',
+      },
+      finish: {
+        title: 'I finished my part',
+        confirm: 'I finished',
+        done: 'Well done! Your association knows.',
+      },
+    },
+    workBy: 'Finish by',
+    workReasons: { BUSY: 'No time', SICK: 'I am sick', OTHER: 'Other reason' },
+    workLink: 'See my work',
+    helpTitle: 'Ask NASJ for help',
+    helpTopics: { PAY: 'My money', ORDER: 'An order', OTHER: 'Something else' },
+    helpSend: 'Send to NASJ',
+    helpDone: 'Sent. NASJ will answer you soon.',
+    helpLink: 'See my requests',
   },
   fr: {
     note: 'Rien ne change tant que vous ne confirmez pas.',
@@ -276,6 +314,31 @@ const copy: Record<NasoujLocale, Copy> = {
         link: 'Ouvrir le panier',
       },
     },
+    work: {
+      accept: {
+        title: 'Accepter ce travail',
+        confirm: 'Accepter',
+        done: 'Accepté. Votre association est informée.',
+      },
+      decline: {
+        title: 'Dire que vous ne pouvez pas',
+        confirm: 'Je ne peux pas',
+        done: 'Votre association est informée.',
+      },
+      finish: {
+        title: 'J’ai fini ma part',
+        confirm: 'J’ai fini',
+        done: 'Bravo ! Votre association est informée.',
+      },
+    },
+    workBy: 'À finir avant le',
+    workReasons: { BUSY: 'Pas le temps', SICK: 'Je suis malade', OTHER: 'Autre raison' },
+    workLink: 'Voir mon travail',
+    helpTitle: 'Demander de l’aide à NASJ',
+    helpTopics: { PAY: 'Mon argent', ORDER: 'Une commande', OTHER: 'Autre chose' },
+    helpSend: 'Envoyer à NASJ',
+    helpDone: 'Envoyé. NASJ vous répondra bientôt.',
+    helpLink: 'Voir mes demandes',
   },
   ar: {
     note: 'حتى شي ما يتبدّل كان ما تأكّدش.',
@@ -374,6 +437,23 @@ const copy: Record<NasoujLocale, Copy> = {
         link: 'حلّ السلة',
       },
     },
+    work: {
+      accept: { title: 'اقبلي الخدمة هاذي', confirm: 'نقبل', done: 'تقبلت. الجمعية متاعك عرفت.' },
+      decline: { title: 'قولي اللي ما تنجميش', confirm: 'ما ننجمش', done: 'الجمعية متاعك عرفت.' },
+      finish: {
+        title: 'كمّلت الخدمة متاعي',
+        confirm: 'كمّلت',
+        done: 'يعطيك الصحة! الجمعية متاعك عرفت.',
+      },
+    },
+    workBy: 'تكمّل قبل',
+    workReasons: { BUSY: 'ما عنديش وقت', SICK: 'مريضة', OTHER: 'سبب آخر' },
+    workLink: 'شوفي خدمتي',
+    helpTitle: 'اطلبي المساعدة من NASJ',
+    helpTopics: { PAY: 'فلوسي', ORDER: 'طلبية', OTHER: 'حاجة أخرى' },
+    helpSend: 'ابعثي لـ NASJ',
+    helpDone: 'تبعث. NASJ باش تجاوبك قريب.',
+    helpLink: 'شوفي طلباتي',
   },
 };
 
@@ -478,6 +558,14 @@ export function NasoujActionCard({
           },
         });
       else if (action.kind === 'order_step') await runStep(action);
+      else if (action.kind === 'my_work_step') {
+        await apiFetch(
+          `/api/v1/market/my-work/${encodeURIComponent(action.orderId)}/${action.step}`,
+          { method: 'POST', body: action.step === 'decline' ? { reason: action.reason } : {} },
+        );
+        // My work listens for this, so her page shows the change at once.
+        window.dispatchEvent(new Event('nasj:work-changed'));
+      } else if (action.kind === 'help_request') await sendHelp(action.topic, action.summary);
       else if (action.kind === 'custom_request' && action.ideaId) {
         const context = await apiFetch<IdentityContext>('/api/v1/me/context');
         const company = context.organizations.find(
@@ -576,6 +664,26 @@ export function NasoujActionCard({
       };
       break;
     }
+    case 'my_work_step': {
+      const step = t.work[action.step];
+      title = step.title;
+      lines = [
+        action.title,
+        ...(action.dueDate && action.step !== 'decline' ? [`${t.workBy}: ${action.dueDate}`] : []),
+        ...(action.reason ? [t.workReasons[action.reason]] : []),
+      ];
+      confirmLabel = step.confirm;
+      done = step.done;
+      link = { href: '/my-work', label: t.workLink };
+      break;
+    }
+    case 'help_request':
+      title = t.helpTitle;
+      lines = [t.helpTopics[action.topic], action.summary];
+      confirmLabel = t.helpSend;
+      done = t.helpDone;
+      link = { href: '/support/help', label: t.helpLink };
+      break;
     case 'open_page':
       title = t.pages[action.page].title;
       lines = [t.pages[action.page].body];

@@ -115,6 +115,8 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_products_to_review: 'Checking products to review…',
     list_organizations_to_review: 'Checking organizations to review…',
     get_my_artisane_work: 'Looking at your work…',
+    propose_my_work_step: 'Preparing a card for you…',
+    propose_help_request: 'Preparing your request…',
     reading: 'Reading your file…',
   },
   fr: {
@@ -137,6 +139,8 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_products_to_review: 'Lecture des produits à valider…',
     list_organizations_to_review: 'Lecture des organisations à valider…',
     get_my_artisane_work: 'Lecture de votre travail…',
+    propose_my_work_step: 'Préparation d’une carte pour vous…',
+    propose_help_request: 'Préparation de votre demande…',
     reading: 'Lecture de votre fichier…',
   },
   ar: {
@@ -159,6 +163,8 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_products_to_review: 'قاعد نشوف في المنتوجات اللي تستنى المراجعة…',
     list_organizations_to_review: 'قاعد نشوف في المنظمات اللي تستنى المراجعة…',
     get_my_artisane_work: 'قاعد نشوف في الخدمة متاعك…',
+    propose_my_work_step: 'قاعد نحضّرلك في كارت…',
+    propose_help_request: 'قاعد نحضّر في الطلب متاعك…',
     reading: 'قاعد نقرا في الفيشي متاعك…',
   },
 };
@@ -636,6 +642,10 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
       .filter((m) => m.from === 'user')
       .slice(-3)
       .map((m) => m.text.replace(/\s+/g, ' ').slice(0, 300));
+    if (role === 'artisane')
+      return asked.length
+        ? `/support/help?${new URLSearchParams({ text: asked.join(' / ').slice(0, 1000) })}`
+        : '/support/help';
     if (!asked.length) return '/support/cases';
     const query = new URLSearchParams({
       subject: chatCopy[locale].support,

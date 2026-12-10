@@ -30,6 +30,9 @@ import {
   type MarketReview,
   type MarketTrackView,
   type MarketMyWorkView,
+  type MarketDeclineReason,
+  type MarketWorkAnswer,
+  ARTISANE_DEADLINE_DAYS_BEFORE,
   type MarketWoman,
   type MarketWomanView,
 } from '@nasj/contracts';
@@ -77,6 +80,16 @@ const imageOf = (row: {
   row.imageFileId ? fileUrl(row.imageFileId) : (row.imageUrl ?? row.imagePath ?? defaultImage);
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const isoDay = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
+const DAY_MS = 86_400_000;
+const today = () => day(new Date().toISOString().slice(0, 10));
+const answerOf = (row: { acceptedAt: Date | null; declinedAt: Date | null }): MarketWorkAnswer =>
+  row.acceptedAt ? 'ACCEPTED' : row.declinedAt ? 'DECLINED' : 'WAITING';
+/** Her deadline: the one set when assigning, or 7 days before the company's date. */
+const dueOf = (row: { dueAt: Date | null }, order: { neededBy: Date | null }) =>
+  row.dueAt ??
+  (order.neededBy
+    ? new Date(order.neededBy.getTime() - ARTISANE_DEADLINE_DAYS_BEFORE * DAY_MS)
+    : null);
 const totalsView = (subtotal: bigint) => {
   const totals = marketTotals(subtotal);
   return {
@@ -293,6 +306,10 @@ export class MarketService {
             women: row.women.map((woman) => ({
               id: woman.artisanProfile.id,
               name: woman.artisanProfile.displayName,
+              dueDate: isoDay(dueOf(woman, row)),
+              answer: answerOf(woman),
+              declineReason: (woman.declineReason as MarketDeclineReason | null) ?? null,
+              finished: Boolean(woman.finishedAt),
               pay: formatTnd(woman.payMillimes),
               paidRecorded: Boolean(woman.paidRecordedAt),
               paymentChecked: Boolean(woman.paymentCheckedAt),
@@ -1037,7 +1054,14 @@ export class MarketService {
     if (audience === 'company' || audience === 'association') {
       if (!organizationId) return [];
       const members = await db.organizationMember.findMany({
-        where: { organizationId, status: 'ACTIVE', user: { status: 'ACTIVE' } },
+        where: {
+          organizationId,
+          status: 'ACTIVE',
+          user: { status: 'ACTIVE' },
+          // An artisane with her own login belongs to the association but is not its staff:
+          // she gets only her own messages (notifyWomen).
+          roles: { some: { role: { not: 'ARTISAN' } } },
+        },
         select: { user: { select: { id: true, email: true } } },
       });
       return members.map((member) => member.user);
@@ -1134,7 +1158,28 @@ export class MarketService {
     const company = context.organizations.find(
       (org) => org.type === 'BUYER_BUSINESS' && org.approvalStatus === 'APPROVED',
     );
-    const result: MarketCounts = { requests: 0, finance: 0, organizations: 0, orders: 0, cart: 0 };
+    const result: MarketCounts = {
+      requests: 0,
+      finance: 0,
+      organizations: 0,
+      orders: 0,
+      cart: 0,
+      work: 0,
+      alerts: 0,
+    };
+    if (context.linkedArtisanProfileId && this.has(context, 'ARTISAN'))
+      result.work = await this.db.marketOrderArtisan.count({
+        where: {
+          artisanProfileId: context.linkedArtisanProfileId,
+          acceptedAt: null,
+          declinedAt: null,
+          order: { status: 'WORKING' },
+        },
+      });
+    if (context.coordinatorOrganizationId)
+      result.alerts = await this.db.artisaneWellbeingAlert.count({
+        where: { organizationId: context.coordinatorOrganizationId, closedAt: null },
+      });
     if (admin || this.has(context, 'NASJ_COORDINATOR'))
       result.requests = await this.db.marketOrder.count({
         where: {
@@ -1415,6 +1460,10 @@ export class MarketService {
             payMillimes: true,
             paidRecordedAt: true,
             paymentCheckedAt: true,
+            dueAt: true,
+            acceptedAt: true,
+            declinedAt: true,
+            finishedAt: true,
             order: {
               select: {
                 id: true,
@@ -1450,6 +1499,9 @@ export class MarketService {
         status: item.order.status as MarketOrderStatus,
         neededBy: isoDay(item.order.neededBy),
         estimatedFinish: isoDay(item.order.estimatedFinishAt),
+        dueDate: isoDay(dueOf(item, item.order)),
+        answer: answerOf(item),
+        finished: Boolean(item.finishedAt),
         pay: formatTnd(item.payMillimes),
         paidRecorded: Boolean(item.paidRecordedAt),
         paymentChecked: Boolean(item.paymentCheckedAt),
@@ -1571,7 +1623,7 @@ export class MarketService {
   async assign(
     actor: Actor,
     id: string,
-    input: { artisanIds: string[]; estimatedFinish: string; note: string },
+    input: { artisanIds: string[]; estimatedFinish: string; dueDate?: string; note: string },
     actorName: string,
   ) {
     const row = await this.associationOrder(actor, id);
@@ -1586,10 +1638,11 @@ export class MarketService {
     });
     if (managed !== ids.length)
       fail(400, 'ARTISAN_NOT_MANAGED', 'Choose artisanes who work with your association.');
+    const dueAt = this.deadline(row.neededBy, input.dueDate);
     const pay = row.artisanPayMillimes ?? 0n;
     const share = pay / BigInt(ids.length);
     const remainder = pay - share * BigInt(ids.length);
-    return this.transition(
+    const view = await this.transition(
       actor,
       actorName,
       id,
@@ -1602,10 +1655,120 @@ export class MarketService {
             orderId: id,
             artisanProfileId,
             recordedById: actor.id,
+            dueAt,
             payMillimes: share + (index === 0 ? remainder : 0n),
           })),
         }),
     );
+    await this.notifyWomen(ids, `New work for you: ${row.title}`);
+    return view;
+  }
+  /** Her deadline: before the company's date, never in the past. Default 7 days before. */
+  private deadline(neededBy: Date | null, chosen?: string) {
+    const start = today();
+    if (chosen) {
+      const due = day(chosen);
+      if (due < start) fail(400, 'DEADLINE_IN_PAST', 'Choose a deadline from today on.');
+      if (neededBy && due >= neededBy)
+        fail(400, 'DEADLINE_AFTER_DELIVERY', 'The deadline must be before the company’s date.');
+      return due;
+    }
+    if (!neededBy) return null;
+    const due = new Date(neededBy.getTime() - ARTISANE_DEADLINE_DAYS_BEFORE * DAY_MS);
+    if (due >= start) return due;
+    // Less than a week left: the day before the company's date, if that is still ahead.
+    const dayBefore = new Date(neededBy.getTime() - DAY_MS);
+    if (dayBefore < start)
+      fail(
+        400,
+        'DEADLINE_NEEDED',
+        "Choose the artisanes' deadline: the company's date is too close.",
+      );
+    return dayBefore;
+  }
+  /** Messages to the women themselves (those with their own login), linking to her page. */
+  private async notifyWomen(artisanProfileIds: string[], title: string) {
+    try {
+      const users = await this.db.artisanProfile.findMany({
+        where: { id: { in: artisanProfileIds }, userId: { not: null } },
+        select: { userId: true },
+      });
+      const data = users.flatMap((u) =>
+        u.userId ? [{ userId: u.userId, title, link: '/my-work' }] : [],
+      );
+      if (data.length) await this.db.marketNotification.createMany({ data });
+    } catch (error) {
+      logger.warn({ category: 'MARKET_NOTIFICATION', error: String(error) }, 'Notification failed');
+    }
+  }
+
+  // The artisane's own steps on her part of an order.
+  private async myPart(actor: Actor, orderId: string) {
+    const context = await this.access.context(actor);
+    const profileId = context.linkedArtisanProfileId;
+    if (!context.personas.includes('ARTISAN') || !profileId)
+      fail(403, 'FORBIDDEN', 'Only an artisane with her own login can do this.');
+    const part = await this.db.marketOrderArtisan.findUnique({
+      where: { orderId_artisanProfileId: { orderId, artisanProfileId: profileId } },
+      include: {
+        order: { select: { id: true, title: true, status: true, associationId: true } },
+        artisanProfile: { select: { displayName: true } },
+      },
+    });
+    if (!part) fail(404, 'NOT_FOUND', 'Order not found.');
+    return part;
+  }
+  async answerWork(actor: Actor, orderId: string, accept: boolean, reason?: MarketDeclineReason) {
+    const part = await this.myPart(actor, orderId);
+    if (part.order.status !== 'WORKING')
+      fail(409, 'ORDER_STATE_CHANGED', 'This order has moved on.');
+    const moved = await this.db.marketOrderArtisan.updateMany({
+      where: { id: part.id, acceptedAt: null, declinedAt: null },
+      data: accept
+        ? { acceptedAt: new Date() }
+        : { declinedAt: new Date(), declineReason: reason ?? 'OTHER' },
+    });
+    if (moved.count !== 1) fail(409, 'ALREADY_ANSWERED', 'You already answered this order.');
+    const name = part.artisanProfile.displayName;
+    await this.notify(
+      'association',
+      part.order.associationId,
+      accept
+        ? `An artisane accepted: ${name} · ${part.order.title}`
+        : `An artisane can’t do it: ${name} · ${part.order.title}`,
+      `/orders/${orderId}`,
+    );
+    return this.myWork(actor);
+  }
+  async finishWork(actor: Actor, orderId: string) {
+    const part = await this.myPart(actor, orderId);
+    if (part.order.status !== 'WORKING')
+      fail(409, 'ORDER_STATE_CHANGED', 'This order has moved on.');
+    const moved = await this.db.marketOrderArtisan.updateMany({
+      where: { id: part.id, acceptedAt: { not: null }, finishedAt: null },
+      data: { finishedAt: new Date() },
+    });
+    if (moved.count !== 1)
+      fail(409, 'NOT_ACCEPTED', 'Accept the order first, or it is already finished.');
+    const name = part.artisanProfile.displayName;
+    // When every artisane who accepted has finished, the order is almost ready.
+    const open = await this.db.marketOrderArtisan.count({
+      where: { orderId, declinedAt: null, finishedAt: null },
+    });
+    if (open === 0)
+      await this.db.marketOrder.updateMany({
+        where: { id: orderId, status: 'WORKING', almostReadyAt: null },
+        data: { almostReadyAt: new Date() },
+      });
+    await this.notify(
+      'association',
+      part.order.associationId,
+      open === 0
+        ? `All artisanes finished: ${part.order.title}`
+        : `An artisane finished her part: ${name} · ${part.order.title}`,
+      `/orders/${orderId}`,
+    );
+    return this.myWork(actor);
   }
   async almostReady(actor: Actor, id: string, actorName: string) {
     const row = await this.associationOrder(actor, id);
