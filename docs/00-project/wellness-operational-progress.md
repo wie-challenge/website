@@ -1,5 +1,8 @@
 # NASJ wellness operational progress
 
+> **Historical.** The device integration described here was removed on 10 December 2026. See the
+> [wearable boundary](../05-iot/wearable-overview.md).
+
 Updated 2026-12-07 from local feature-branch evidence. This tracker distinguishes implemented
 software from external qualification. No production migrations, physical collection, model
 activation, or deployment are authorized by these synthetic checks.

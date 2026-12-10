@@ -1,5 +1,8 @@
 # Wellness PR qualification and rollout readiness
 
+> **Historical.** The device integration described here was removed on 10 December 2026. See the
+> [wearable boundary](../05-iot/wearable-overview.md).
+
 This runbook records a safe review and merge sequence for website #307/#308, AI #10,
 and IoT #5. It does not authorize a merge, production migration, deployment, physical
 telemetry, or model activation.

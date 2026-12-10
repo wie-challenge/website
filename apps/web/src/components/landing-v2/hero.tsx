@@ -1,4 +1,5 @@
 'use client';
+import { useT } from '@/i18n/client';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRef } from 'react';
@@ -11,6 +12,7 @@ import { SplitWords } from './motion/split-words';
 import { Kilim } from './kilim';
 
 export function LandingHero() {
+  const t = useT();
   const section = useRef<HTMLElement>(null);
   const visual = useRef<HTMLDivElement>(null);
 
@@ -109,22 +111,22 @@ export function LandingHero() {
     <section ref={section} className={styles.hero} aria-labelledby="hero-title">
       <div className={styles.heroCopy}>
         <p className={styles.eyebrow} data-hero-fade>
-          {HERO.eyebrow}
+          {t(HERO.eyebrow)}
         </p>
         <h1 id="hero-title" className={styles.heroTitle}>
-          <SplitWords text={HERO.title} />
+          <SplitWords text={HERO.title.map((line) => t(line)).join('\n')} />
         </h1>
         <p className={styles.lead} data-hero-fade>
-          {HERO.lead}
+          {t(HERO.lead)}
         </p>
         <div className={styles.actions} data-hero-fade>
           <Magnetic>
             <Link className={styles.btn} href={HERO.primary.href}>
-              {HERO.primary.label}
+              {t(HERO.primary.label)}
             </Link>
           </Magnetic>
           <a className={styles.textLink} href={HERO.secondary.href}>
-            {HERO.secondary.label}
+            {t(HERO.secondary.label)}
           </a>
         </div>
       </div>
@@ -136,7 +138,7 @@ export function LandingHero() {
         <figure className={styles.heroPhoto} data-depth="0.7">
           <Image
             src="/brand/artisan-weaving.jpg"
-            alt="Hands weaving a patterned textile"
+            alt={t('Hands weaving a patterned textile')}
             width={685}
             height={753}
             fetchPriority="high"
@@ -144,26 +146,26 @@ export function LandingHero() {
           />
         </figure>
         <div className={`${styles.uiCard} ${styles.heroCardBrief}`} data-hero-card data-depth="1.1">
-          <span className={styles.uiLabel}>Request for quotation</span>
-          <strong>120 embroidered pouches</strong>
-          <span className={styles.uiMeta}>Tunis · in 6 weeks</span>
+          <span className={styles.uiLabel}>{t('Request for quotation')}</span>
+          <strong>{t('120 embroidered pouches')}</strong>
+          <span className={styles.uiMeta}>{t('Tunis · in 6 weeks')}</span>
         </div>
         <div className={`${styles.uiCard} ${styles.heroCardOffer}`} data-hero-card data-depth="0.9">
           <span className={styles.uiDot} data-tone="green" aria-hidden="true" />
           <span>
-            <strong>Offer accepted</strong>
-            <span className={styles.uiMeta}>Artisane B · 20 pieces</span>
+            <strong>{t('Offer accepted')}</strong>
+            <span className={styles.uiMeta}>{t('Artisane B · 20 pieces')}</span>
           </span>
         </div>
         <div className={`${styles.uiCard} ${styles.heroCardQa}`} data-hero-card data-depth="1.3">
-          <span className={styles.uiLabel}>Quality checked</span>
+          <span className={styles.uiLabel}>{t('Quality checked')}</span>
           <span className={styles.uiMeter} aria-hidden="true">
             <span style={{ inlineSize: '60%' }} />
           </span>
-          <span className={styles.uiMeta}>72 of 120 pieces</span>
+          <span className={styles.uiMeta}>{t('72 of 120 pieces')}</span>
         </div>
         <p className={styles.heroSample} data-hero-card>
-          Sample data
+          {t('Sample data')}
         </p>
       </div>
     </section>

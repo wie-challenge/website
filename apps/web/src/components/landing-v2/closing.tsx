@@ -1,3 +1,4 @@
+import { getT } from '@/i18n/server';
 import Image from 'next/image';
 import Link from 'next/link';
 import { nasoujArt } from '@/components/assistant/nasouj-assets';
@@ -7,29 +8,30 @@ import styles from './landing-v2.module.css';
 import { Magnetic } from './motion/magnetic';
 
 /** Closing call to action. No decorative thread drawing: the journey above carries the story. */
-export function LandingClosing() {
+export async function LandingClosing() {
+  const t = await getT();
   return (
     <section className={styles.closing} aria-labelledby="closing-title">
       <div className={`${styles.frame} ${styles.closingInner}`}>
         <div data-reveal>
           {/* Existing NASJ line, also used on the sign-in page. */}
           <h2 id="closing-title" className={styles.closingTitle}>
-            Every thread
+            {t('Every thread')}
             <br />
-            tells a story.
+            {t('tells a story.')}
           </h2>
           <p className={styles.leadLight}>
-            NASJ is a working prototype, shown with fictional organizations and sample data.
+            {t('NASJ is a working prototype, shown with fictional organizations and sample data.')}
           </p>
         </div>
         <div className={styles.actions} data-reveal>
           <Magnetic>
             <Link className={styles.btnGold} href="/auth/register">
-              Create an account
+              {t('Create an account')}
             </Link>
           </Magnetic>
           <Link className={styles.textLinkLight} href="/catalog">
-            Browse the catalog
+            {t('Browse the catalog')}
           </Link>
         </div>
       </div>
@@ -37,7 +39,8 @@ export function LandingClosing() {
   );
 }
 
-export function LandingFooter() {
+export async function LandingFooter() {
+  const t = await getT();
   return (
     <footer className={styles.footer}>
       <Weave />
@@ -45,19 +48,19 @@ export function LandingFooter() {
         <div className={styles.footerBrand}>
           <Image src={nasoujArt.avatar} alt="" width={64} height={64} loading="lazy" />
           <p>
-            Weaving Connections. Creating Impact. <span lang="ar">نسج</span>
+            {t('Weaving Connections. Creating Impact.')} <span lang="ar">نسج</span>
           </p>
         </div>
-        <nav aria-label="Footer">
+        <nav aria-label={t('Footer')}>
           {NAV_LINKS.map((link) => (
             <a key={link.id} href={`#${link.id}`}>
-              {link.label}
+              {t(link.label)}
             </a>
           ))}
-          <a href="#faq">FAQ</a>
-          <Link href="/catalog">Catalog</Link>
-          <Link href="/auth/login">Sign in</Link>
-          <Link href="/auth/register">Create an account</Link>
+          <a href="#faq">{t('FAQ')}</a>
+          <Link href="/catalog">{t('Catalog')}</Link>
+          <Link href="/auth/login">{t('Sign in')}</Link>
+          <Link href="/auth/register">{t('Create an account')}</Link>
         </nav>
       </div>
     </footer>

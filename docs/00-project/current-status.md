@@ -33,17 +33,13 @@ claim is made. See the [implementation mapping](../01-product/workspace-ui.md) a
 | Append-only audit trail | VERIFIED | `modules/foundation/audit.ts` | DB trigger `audit_append_only`; `test/unit/foundation.test.ts` |
 | Rate limiting (Arcjet, development limiter) | VERIFIED | `modules/foundation/` | `test/unit/security.test.ts` |
 
-## Wellness operational integration — feature branch in progress
+## Artisane wellbeing
 
-The `codex/wellness-w2-w5` branch adds additive PostgreSQL persistence for wearer-linked devices,
-pairing challenges, separate consent history, canonical events, conflicting-event quarantine,
-versioned daily summaries and privacy requests. Simulator telemetry is bearer-authenticated and
-processed through the existing transactional outbox and NestJS worker. Physical-device ingestion,
-production migrations and retention periods remain disabled or unapproved. The authenticated
-simulator-to-API-to-PostgreSQL-to-worker-to-summary path is covered by the disposable PostgreSQL
-integration suite and browser E2E using the real simulator process; latest evidence is recorded in
-the [wellness operational progress tracker](wellness-operational-progress.md). The feature branch
-still needs hosted CI and review. See the [wearable boundary](../05-iot/wearable-overview.md).
+The artisane health page and the association's wellbeing view use simulated readings made by the API
+(`modules/market/wellbeing.service.ts`), stored with source `SIMULATED` and only when
+`WELLBEING_DEMO_ENABLED=true`. The earlier device pairing and telemetry API was removed on
+10 December 2026. Its tables (`Wellness*`) stay in the schema, unused, so no data migration was
+needed. See the [wearable boundary](../05-iot/wearable-overview.md).
 
 ## Marketplace verification — 23 November 2026
 
@@ -105,8 +101,7 @@ These appear in product planning and are **not** implemented. Do not describe th
 - Independently verified payment settlement.
 - Comprehensive accounting or tax reporting.
 - Physical stock custody.
-- Physical wearable or physiological data collection. The simulator-only wellness integration is
-  separate from commercial workflows; physical device collection remains disabled.
+- Physical wearable or physiological data collection. Wellbeing readings are simulated.
 - Live pilot readiness.
 - Generated OpenAPI documentation. The TypeScript contracts are the API reference.
 

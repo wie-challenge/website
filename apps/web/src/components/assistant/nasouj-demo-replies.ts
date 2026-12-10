@@ -307,14 +307,29 @@ export const nasoujStarters: Record<NasoujRole, Localized[]> = {
   ],
   artisane: [
     {
+      en: 'Accept my new orders',
+      fr: 'Accepte mes nouvelles commandes',
+      ar: 'اقبللي الكوموندات الجدد',
+    },
+    {
+      en: 'What do I have to finish this week?',
+      fr: 'Que dois-je finir cette semaine ?',
+      ar: 'شنوّة لازم نكمّل الجمعة هاذي؟',
+    },
+    {
+      en: 'I finished my order',
+      fr: 'J’ai fini ma commande',
+      ar: 'كمّلت الكوموند متاعي',
+    },
+    {
       en: 'How much do I still have to be paid?',
       fr: 'Combien on me doit encore ?',
       ar: 'قدّاش باقيلي ما خلصتش؟',
     },
     {
-      en: 'When is my next order due?',
-      fr: 'Quand dois-je finir ma prochaine commande ?',
-      ar: 'وقتاش لازم نكمّل الكوموند الجاية؟',
+      en: 'I have a problem, help me',
+      fr: 'J’ai un problème, aide-moi',
+      ar: 'عندي مشكلة، عاوني',
     },
   ],
   association: [

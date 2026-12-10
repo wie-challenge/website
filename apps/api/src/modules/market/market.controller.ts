@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import {
   marketAssignSchema,
+  marketReplaceSchema,
   marketBillingSchema,
   marketCartSetSchema,
   marketCheckoutSchema,
@@ -35,6 +36,7 @@ import {
   marketRouteSchema,
   marketWomanLoginSchema,
   marketWomanSchema,
+  marketWorkDeclineSchema,
   resourceIdSchema,
 } from '@nasj/contracts';
 import type { Response } from 'express';
@@ -282,6 +284,12 @@ export class MarketController {
   ) {
     return this.market.quality(a, id, i.passed, i.note, await this.who(a));
   }
+  @Post('orders/:id/qr-code') @HttpCode(200) createQr(
+    @CurrentUser() a: Actor,
+    @Param('id', rid) id: string,
+  ) {
+    return this.market.createQr(a, id);
+  }
   @Post('orders/:id/pack') @HttpCode(200) async pack(
     @CurrentUser() a: Actor,
     @Param('id', rid) id: string,
@@ -308,6 +316,14 @@ export class MarketController {
     @Param('id', rid) id: string,
   ) {
     return this.market.checkInvoice(a, id);
+  }
+  @Post('orders/:id/artisanes/:artisanId/replace') @HttpCode(200) replace(
+    @CurrentUser() a: Actor,
+    @Param('id', rid) id: string,
+    @Param('artisanId', rid) artisanId: string,
+    @Body(new ZodValidationPipe(marketReplaceSchema)) i: z.infer<typeof marketReplaceSchema>,
+  ) {
+    return this.market.replaceWoman(a, id, artisanId, i);
   }
   @Post('orders/:id/artisanes/:artisanId/paid') @HttpCode(200) paid(
     @CurrentUser() a: Actor,
@@ -364,6 +380,27 @@ export class MarketController {
   }
   @Get('my-work') myWork(@CurrentUser() a: Actor) {
     return this.market.myWork(a);
+  }
+  // An artisane's own answer and progress on her part of an order.
+  @Post('my-work/:orderId/accept') @HttpCode(200) acceptWork(
+    @CurrentUser() a: Actor,
+    @Param('orderId', rid) id: string,
+  ) {
+    return this.market.answerWork(a, id, true);
+  }
+  @Post('my-work/:orderId/decline') @HttpCode(200) declineWork(
+    @CurrentUser() a: Actor,
+    @Param('orderId', rid) id: string,
+    @Body(new ZodValidationPipe(marketWorkDeclineSchema))
+    i: z.infer<typeof marketWorkDeclineSchema>,
+  ) {
+    return this.market.answerWork(a, id, false, i.reason);
+  }
+  @Post('my-work/:orderId/finish') @HttpCode(200) finishWork(
+    @CurrentUser() a: Actor,
+    @Param('orderId', rid) id: string,
+  ) {
+    return this.market.finishWork(a, id);
   }
   @Put('women/:id') updateWoman(
     @CurrentUser() a: Actor,

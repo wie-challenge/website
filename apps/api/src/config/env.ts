@@ -88,20 +88,15 @@ export const envSchema = z.object({
       .optional(),
   ),
   ASSISTANT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(60000),
-  NASJ_AI_BASE_URL: z.preprocess(
-    optional,
-    z
-      .url()
-      .refine((v) => /^https?:\/\//.test(v))
-      .optional(),
-  ),
-  NASJ_AI_SERVICE_API_KEY: z.preprocess(optional, z.string().min(32).optional()),
   // Nasouj read tools over the internal MCP endpoint (/internal/mcp, never proxied).
   ASSISTANT_TOOLS_ENABLED: bool.default(false),
   ASSISTANT_TOOL_TOKEN_SECRET: z.preprocess(optional, z.string().min(48).optional()),
   // Agent mode: Nasouj may propose cart, cancel and custom request actions for buyers to
   // confirm. Needs the tools; off by default.
   ASSISTANT_AGENT_ENABLED: bool.default(false),
+  // Demonstration only: produces bracelet readings (stored as SIMULATED). Off, a woman without
+  // a real reading sees no health state at all.
+  WELLBEING_DEMO_ENABLED: bool.default(false),
   LOG_LEVEL: z.enum(['silent', 'error', 'warn', 'info', 'debug']).default('info'),
   PAYMENTS_ENABLED: bool.default(false),
   PAYMENT_PROVIDER: z.enum(['mock', 'dhmad']).default('mock'),
@@ -172,15 +167,6 @@ export function validateEnvironment(values: Record<string, unknown>) {
     throw new Error('ASSISTANT_AGENT_ENABLED needs ASSISTANT_TOOLS_ENABLED=true.');
   if (config.ARCJET_ENABLED && !config.ARCJET_KEY)
     throw new Error('ARCJET_KEY is required when ARCJET_ENABLED=true.');
-  if (Boolean(config.NASJ_AI_BASE_URL) !== Boolean(config.NASJ_AI_SERVICE_API_KEY))
-    throw new Error('NASJ_AI_BASE_URL and NASJ_AI_SERVICE_API_KEY must be configured together.');
-  if (config.NASJ_AI_BASE_URL) {
-    const aiUrl = new URL(config.NASJ_AI_BASE_URL);
-    const isLocalTest =
-      config.NODE_ENV === 'test' && ['127.0.0.1', 'localhost', '[::1]'].includes(aiUrl.hostname);
-    if (aiUrl.protocol !== 'https:' && !isLocalTest)
-      throw new Error('NASJ_AI_BASE_URL requires HTTPS except for loopback in tests.');
-  }
   if (
     config.DEMO_MODE &&
     (new URL(config.DATABASE_URL).pathname !== '/nasj_demo' ||

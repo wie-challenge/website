@@ -1,4 +1,5 @@
 'use client';
+import { useT } from '@/i18n/client';
 import { Menu, X } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -13,6 +14,7 @@ import { Magnetic } from './motion/magnetic';
  * inert background come from the browser).
  */
 export function LandingNav() {
+  const t = useT();
   const [compact, setCompact] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -56,24 +58,24 @@ export function LandingNav() {
             loading="eager"
           />
         </Link>
-        <nav aria-label="Main" className={styles.navLinks}>
+        <nav aria-label={t('Main')} className={styles.navLinks}>
           {NAV_LINKS.map((link) => (
             <a
               key={link.id}
               href={`#${link.id}`}
               aria-current={active === link.id ? 'location' : undefined}
             >
-              {link.label}
+              {t(link.label)}
             </a>
           ))}
         </nav>
         <div className={styles.navActions}>
           <Link href="/auth/login" className={styles.navSignIn}>
-            Sign in
+            {t('Sign in')}
           </Link>
           <Magnetic className={styles.navCta}>
             <Link className={styles.btnSmall} href="/auth/register">
-              Get started
+              {t('Get started')}
             </Link>
           </Magnetic>
           <button
@@ -84,7 +86,7 @@ export function LandingNav() {
             onClick={() => dialog.current?.showModal()}
           >
             <Menu size={20} aria-hidden="true" />
-            <span className={styles.srOnly}>Open menu</span>
+            <span className={styles.srOnly}>{t('Open menu')}</span>
           </button>
         </div>
       </div>
@@ -92,29 +94,29 @@ export function LandingNav() {
       <dialog
         ref={dialog}
         className={styles.navDrawer}
-        aria-label="Menu"
+        aria-label={t('Menu')}
         onClose={() => menuButton.current?.focus()}
       >
         <div className={styles.navDrawerHead}>
           <Image src="/brand/nasj-logo.png" alt="NASJ | نسج" width={960} height={219} />
           <button type="button" className={styles.navMenuButton} onClick={closeMenu}>
             <X size={20} aria-hidden="true" />
-            <span className={styles.srOnly}>Close menu</span>
+            <span className={styles.srOnly}>{t('Close menu')}</span>
           </button>
         </div>
-        <nav aria-label="Mobile">
+        <nav aria-label={t('Mobile')}>
           {NAV_LINKS.map((link) => (
             <a key={link.id} href={`#${link.id}`} onClick={() => dialog.current?.close()}>
-              {link.label}
+              {t(link.label)}
             </a>
           ))}
         </nav>
         <div className={styles.navDrawerActions}>
           <Link className={styles.btn} href="/auth/register">
-            Get started
+            {t('Get started')}
           </Link>
           <Link className={styles.textLink} href="/auth/login">
-            Sign in
+            {t('Sign in')}
           </Link>
         </div>
       </dialog>

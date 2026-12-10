@@ -214,7 +214,7 @@ Run `pnpm verify:clean` for the full fresh-source quality pipeline. Local backup
 
 ## Competition showroom and evidence
 
-Batch 6 adds a visitor-owned isolated showroom at `/demo`, public `/evidence` methodology and `/presentation` views. Six fictional personas use real Better Auth sessions and existing scoped workspaces. Reset recreates only the visitor's generation, retains immutable history and does not affect other visitors. Global governance administration is not offered through visitor switching.
+Batch 6 added a visitor-owned isolated showroom. Its `/demo` page has been removed; its API remains and is off unless `DEMO_MODE=true`. The batch also adds public `/evidence` methodology and `/presentation` views. Six fictional personas use real Better Auth sessions and existing scoped workspaces. Reset recreates only the visitor's generation, retains immutable history and does not affect other visitors. Global governance administration is not offered through visitor switching.
 
 Read [the scenario guide](docs/99-archive/historical-audits/demo-scenario-guide.md), [reset runbook](docs/99-archive/historical-audits/demo-reset-runbook.md), [provenance policy](docs/99-archive/historical-audits/evidence-provenance-policy.md) and [migration readiness](docs/99-archive/historical-audits/migration-readiness.md). Existing `demo:setup` deploys migrations to the separate persistent local demo DB and needs separate owner authorization; automated verification uses new disposable containers instead. Do not run `pnpm dev` or `demo:setup` as a read-only migration check.
 
@@ -238,13 +238,14 @@ propose cart, cancel and custom request actions to buyers, each shown as a card 
 
 The worker also needs `NASJ_CHAT_TOOLS_URL` pointing at the API's `/internal/mcp`. Never expose
 `/internal/*` publicly. Uploaded files live in the `AssistantUpload` table for 24 hours. Voice input needs no website setting; set
-`NASJ_CHAT_ELEVENLABS_API_KEY` on the worker for Derja (Omni alone handles English well). See
+`NASJ_CHAT_ELEVENLABS_API_KEY` on the worker for Derja (Omni alone handles English well). The same key reads answers aloud
+(`POST /api/v1/assistant/speak`); without it the Listen button answers "not available". See
 [setup, contracts, tests and limits](docs/03-engineering/nasouj-assistant.md).
 
-The wellness page reads the Kumo checkpoint status through the server-side API. Set
-`NASJ_AI_BASE_URL` and `NASJ_AI_SERVICE_API_KEY` together to the private AI service; the API
-requires HTTPS outside tests and never exposes the service key to the browser. This status is
-informational: Kumo remains research-only, unqualified, and disabled for inference.
+The artisane health page (`/wellness`) and the association's view (`/association/wellbeing`) show
+simulated readings that the API makes itself; no device or other repository is involved. They are
+produced only when `WELLBEING_DEMO_ENABLED=true`, which is for demonstrations with fictional
+accounts.
 
 ### Production CI/CD
 

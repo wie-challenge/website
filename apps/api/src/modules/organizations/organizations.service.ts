@@ -365,6 +365,9 @@ export class OrganizationsService {
     await this.policy.requireOrganization(actor, id, 'organization.members.read');
     const where: Prisma.OrganizationMemberWhereInput = {
       organizationId: id,
+      // The team is the organization's staff. An artisane with her own login belongs to her
+      // association only to see her own work; she is listed on the Artisanes page instead.
+      roles: { some: { role: { not: 'ARTISAN' } } },
       ...(input.q ? { user: { name: { contains: input.q, mode: 'insensitive' } } } : {}),
     };
     const [items, total] = await this.db.$transaction([

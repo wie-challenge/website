@@ -1,6 +1,8 @@
 // Fictional, deterministic sample data for the landing-page playground.
 // Nothing here is read from or written to the NASJ API. Amounts are illustrative only.
 
+import { msg } from '@/i18n/config';
+
 export type DemoCraftId = 'embroidery' | 'weaving' | 'baskets' | 'pottery';
 
 export interface DemoCraft {
@@ -26,32 +28,32 @@ export interface DemoArtisane {
 export const DEMO_CRAFTS: readonly DemoCraft[] = [
   {
     id: 'embroidery',
-    name: 'Embroidery',
-    product: 'Embroidered pouch',
+    name: msg('Embroidery'),
+    product: msg('Embroidered pouch'),
     labourPerPiece: 28_000,
     materialsPerPiece: 9_500,
     image: '/landing/embroidery.jpg',
   },
   {
     id: 'weaving',
-    name: 'Textile weaving',
-    product: 'Woven table runner',
+    name: msg('Textile weaving'),
+    product: msg('Woven table runner'),
     labourPerPiece: 42_000,
     materialsPerPiece: 14_000,
     image: '/marketplace/kilim-runner.jpg',
   },
   {
     id: 'baskets',
-    name: 'Basket making',
-    product: 'Palm-fibre basket',
+    name: msg('Basket making'),
+    product: msg('Palm-fibre basket'),
     labourPerPiece: 24_000,
     materialsPerPiece: 6_000,
     image: '/marketplace/colour-baskets.jpg',
   },
   {
     id: 'pottery',
-    name: 'Pottery',
-    product: 'Glazed bowl',
+    name: msg('Pottery'),
+    product: msg('Glazed bowl'),
     labourPerPiece: 22_000,
     materialsPerPiece: 7_500,
     image: '/marketplace/blue-bowl.jpg',
@@ -62,29 +64,29 @@ export const DEMO_CRAFTS: readonly DemoCraft[] = [
 export const DEMO_ARTISANES: readonly DemoArtisane[] = [
   {
     id: 'a1',
-    name: 'Artisane A',
-    association: 'Association Al Amal (fictional)',
+    name: msg('Artisane A'),
+    association: msg('Association Al Amal (fictional)'),
     village: 'Village 1',
     declaredPieces: 30,
   },
   {
     id: 'a2',
-    name: 'Artisane B',
-    association: 'Association Al Amal (fictional)',
+    name: msg('Artisane B'),
+    association: msg('Association Al Amal (fictional)'),
     village: 'Village 1',
     declaredPieces: 20,
   },
   {
     id: 'a3',
-    name: 'Artisane C',
-    association: 'Coopérative Nour (fictional)',
+    name: msg('Artisane C'),
+    association: msg('Coopérative Nour (fictional)'),
     village: 'Village 2',
     declaredPieces: 25,
   },
   {
     id: 'a4',
-    name: 'Artisane D',
-    association: 'Coopérative Nour (fictional)',
+    name: msg('Artisane D'),
+    association: msg('Coopérative Nour (fictional)'),
     village: 'Village 2',
     declaredPieces: 15,
   },
@@ -96,9 +98,9 @@ export const DEMO_COORDINATION_BPS = 1500;
 export const DEMO_QUANTITY = { min: 10, max: 120, step: 10, initial: 50 } as const;
 
 export const DEMO_MILESTONES = [
-  'Materials handed over',
-  'In production',
-  'Quality checked',
-  'Shipped',
-  'Receipt confirmed',
+  msg('Materials handed over'),
+  msg('In production'),
+  msg('Quality checked'),
+  msg('Shipped'),
+  msg('Receipt confirmed'),
 ] as const;

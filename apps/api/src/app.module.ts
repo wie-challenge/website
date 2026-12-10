@@ -1,5 +1,4 @@
 import { AssistantModule } from './modules/assistant/assistant.module.js';
-import { WellnessModule } from './modules/wellness/wellness.module.js';
 import { MarketModule } from './modules/market/market.module.js';
 import { SalesModule } from './modules/sales/sales.module.js';
 import { DemoModule } from './modules/demo/demo.module.js';
@@ -49,7 +48,6 @@ export class AppModule {
         MarketModule,
         PaymentsModule,
         DemoModule,
-        WellnessModule,
       ],
       controllers: [HealthController],
     };

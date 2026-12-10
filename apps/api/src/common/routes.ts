@@ -3,6 +3,7 @@ const exact = new Set([
   '/api/v1/assistant/status',
   '/api/v1/assistant/uploads',
   '/api/v1/assistant/transcribe',
+  '/api/v1/assistant/speak',
   '/internal/mcp',
   '/internal/gift-ideas',
   '/api/v1/me/context',
@@ -63,6 +64,10 @@ const exact = new Set([
   '/api/v1/market/associations',
   '/api/v1/market/women',
   '/api/v1/market/crafts',
+  '/api/v1/market/my-work',
+  '/api/v1/wellbeing/me',
+  '/api/v1/wellbeing/association',
+  '/api/v1/wellbeing/alerts',
   '/api/v1/invitations/accept',
   '/api/v1/consents',
   '/api/v1/privacy/requests',
@@ -120,14 +125,20 @@ export function routeLabel(path: string) {
   if (/^\/api\/v1\/users\/[^/]+$/.test(path)) return '/api/v1/users/:id';
   if (/^\/api\/v1\/market\/files\/[^/]+$/.test(path)) return '/api/v1/market/files/:id';
   if (/^\/api\/v1\/market\/track\/[^/]+$/.test(path)) return '/api/v1/market/track/:token';
+  const workStep = /^\/api\/v1\/market\/my-work\/[^/]+\/(accept|decline|finish)$/.exec(path);
+  if (workStep) return `/api/v1/market/my-work/:id/${workStep[1]}`;
+  if (/^\/api\/v1\/wellbeing\/alerts\/[^/]+\/acknowledge$/.test(path))
+    return '/api/v1/wellbeing/alerts/:id/acknowledge';
   const marketItem =
     /^\/api\/v1\/market\/(products|cart|women)\/[^/]+(?:\/(archive|review))?$/.exec(path);
   if (marketItem)
     return `/api/v1/market/${marketItem[1]}/:id${marketItem[2] ? `/${marketItem[2]}` : ''}`;
-  if (/^\/api\/v1\/market\/orders\/[^/]+\/artisanes\/[^/]+\/(paid|payment-check)$/.test(path))
+  if (
+    /^\/api\/v1\/market\/orders\/[^/]+\/artisanes\/[^/]+\/(paid|payment-check|replace)$/.test(path)
+  )
     return `/api/v1/market/orders/:id/artisanes/:id/${path.split('/').at(-1)}`;
   if (
-    /^\/api\/v1\/market\/orders\/[^/]+(?:\/(invoice\.pdf|qr\.png|cancel|route|accept|decline|price|finance-price|company-price|assign|almost-ready|send-to-nasj|arrived|quality|pack|confirm|rate|invoice-check))?$/.test(
+    /^\/api\/v1\/market\/orders\/[^/]+(?:\/(invoice\.pdf|qr\.png|cancel|route|accept|decline|price|finance-price|company-price|assign|almost-ready|send-to-nasj|arrived|quality|qr-code|pack|confirm|rate|invoice-check))?$/.test(
       path,
     )
   ) {

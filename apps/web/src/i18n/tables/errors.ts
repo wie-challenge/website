@@ -250,6 +250,10 @@ export const errors: Table = {
     'Cette artisane ne travaille pas avec votre association.',
     'هذه الحرفية لا تعمل مع جمعيتك.',
   ],
+  'She is already on this order.': [
+    'Elle fait déjà partie de cette commande.',
+    'هي ضمن هذه الطلبية بالفعل.',
+  ],
   'This artisane is not on this order.': [
     'Cette artisane ne fait pas partie de cette commande.',
     'هذه الحرفية ليست ضمن هذه الطلبية.',

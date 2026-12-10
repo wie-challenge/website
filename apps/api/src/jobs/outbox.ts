@@ -2,7 +2,6 @@ import type { Prisma, OutboxEvent } from '@prisma/client';
 import type { PrismaService } from '../database/prisma.service.js';
 import { consumeLocalEvent } from './commerce-consumer.js';
 import { logger } from '../common/logging.js';
-import { wellnessOperationalStatus } from './wellness-monitoring.js';
 
 export const MAX_ATTEMPTS = 5;
 export type LocalConsumer = (tx: Prisma.TransactionClient, event: OutboxEvent) => Promise<void>;
@@ -75,7 +74,7 @@ export async function dispatchBatch(
   return processed;
 }
 export async function outboxStatus(db: PrismaService) {
-  const [counts, oldest, failed, quarantinedWebhooks, wellness] = await Promise.all([
+  const [counts, oldest, failed, quarantinedWebhooks] = await Promise.all([
     db.outboxEvent.groupBy({ by: ['status'], _count: true }),
     db.outboxEvent.findFirst({
       where: { status: { in: ['PENDING', 'RETRY'] } },
@@ -89,13 +88,11 @@ export async function outboxStatus(db: PrismaService) {
       select: { id: true, attempts: true, lastErrorCode: true },
     }),
     db.webhookInboxEvent.count({ where: { status: 'QUARANTINED' } }),
-    wellnessOperationalStatus(db),
   ]);
   return {
     counts,
     oldestPendingAgeMs: oldest ? Date.now() - oldest.createdAt.getTime() : 0,
     failed,
     quarantinedWebhooks,
-    wellness,
   };
 }

@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import {
   FileText,
+  LoaderCircle,
   Maximize2,
   MessageSquare,
   Mic,
@@ -13,6 +14,7 @@ import {
   Send,
   Square,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -52,6 +54,7 @@ import {
   voiceSupported,
   type VoiceProblem,
 } from '@/lib/voice-recorder';
+import { isLatinDerja, speakAnswer, speechSupported, type SpeakProblem } from '@/lib/nasouj-speech';
 import { NasoujActionCard } from './nasouj-action-card';
 import { nasoujArt } from './nasouj-assets';
 import { NasoujText } from './nasouj-text';
@@ -112,6 +115,8 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_products_to_review: 'Checking products to review…',
     list_organizations_to_review: 'Checking organizations to review…',
     get_my_artisane_work: 'Looking at your work…',
+    propose_my_work_step: 'Preparing a card for you…',
+    propose_help_request: 'Preparing your request…',
     reading: 'Reading your file…',
   },
   fr: {
@@ -134,6 +139,8 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_products_to_review: 'Lecture des produits à valider…',
     list_organizations_to_review: 'Lecture des organisations à valider…',
     get_my_artisane_work: 'Lecture de votre travail…',
+    propose_my_work_step: 'Préparation d’une carte pour vous…',
+    propose_help_request: 'Préparation de votre demande…',
     reading: 'Lecture de votre fichier…',
   },
   ar: {
@@ -156,6 +163,8 @@ const toolCopy: Record<NasoujLocale, Record<AssistantActivity, string>> = {
     list_products_to_review: 'قاعد نشوف في المنتوجات اللي تستنى المراجعة…',
     list_organizations_to_review: 'قاعد نشوف في المنظمات اللي تستنى المراجعة…',
     get_my_artisane_work: 'قاعد نشوف في الخدمة متاعك…',
+    propose_my_work_step: 'قاعد نحضّرلك في كارت…',
+    propose_help_request: 'قاعد نحضّر في الطلب متاعك…',
     reading: 'قاعد نقرا في الفيشي متاعك…',
   },
 };
@@ -254,6 +263,40 @@ const voiceCopy = {
   NasoujLocale,
   { problems: Record<VoiceProblem, string> } & Record<string, unknown>
 >;
+// Reading an answer aloud. The voice speaks standard Arabic, not a Tunisian accent.
+const speakCopy: Record<
+  NasoujLocale,
+  { listen: string; stop: string; loading: string; problems: Record<SpeakProblem, string> }
+> = {
+  en: {
+    listen: 'Listen',
+    stop: 'Stop',
+    loading: 'Preparing audio…',
+    problems: {
+      SPEAK_UNAVAILABLE: 'Listening is not available right now. Please try again later.',
+      SPEAK_LIMIT: 'You have listened to many answers. Try again in an hour.',
+    },
+  },
+  fr: {
+    listen: 'Écouter',
+    stop: 'Arrêter',
+    loading: 'Préparation de l’audio…',
+    problems: {
+      SPEAK_UNAVAILABLE: 'L’écoute n’est pas disponible pour le moment. Réessayez plus tard.',
+      SPEAK_LIMIT: 'Vous avez écouté beaucoup de réponses. Réessayez dans une heure.',
+    },
+  },
+  ar: {
+    listen: 'اسمع',
+    stop: 'وقّف',
+    loading: 'قاعد نحضّر الصوت…',
+    problems: {
+      SPEAK_UNAVAILABLE: 'السماع موش متوفر توا. عاود جرّب بعد شوية.',
+      SPEAK_LIMIT: 'سمعت برشا أجوبة. عاود جرّب بعد ساعة.',
+    },
+  },
+};
+const MAX_SPOKEN_KEPT = 20; // answers whose audio stays in this tab for replay
 const guideCopy = {
   en: 'Built-in guide',
   fr: 'Guide intégré',
@@ -334,6 +377,12 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
   const [voice, setVoice] = useState<'idle' | 'recording' | 'working'>('idle');
   const [seconds, setSeconds] = useState(0);
   const [canSpeak, setCanSpeak] = useState(false);
+  const [canListen, setCanListen] = useState(false);
+  // The answer being read aloud: its message id, and whether the audio is still loading.
+  const [speaking, setSpeaking] = useState<{ id: number; loading: boolean } | null>(null);
+  const player = useRef<HTMLAudioElement | null>(null);
+  const spoken = useRef(new Map<string, string>()); // answer text -> object URL of its MP3
+  const listenTurn = useRef(0); // a newer click cancels an older one still loading
   const recording = useRef<Awaited<ReturnType<typeof startRecording>> | null>(null);
   const nextId = useRef(1);
   const active = useRef<AbortController | null>(null);
@@ -356,11 +405,14 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
     () => () => {
       active.current?.abort();
       recording.current?.cancel();
+      player.current?.pause();
+      for (const url of spoken.current.values()) URL.revokeObjectURL(url);
     },
     [],
   );
   useEffect(() => {
     setCanSpeak(voiceSupported());
+    setCanListen(speechSupported());
     const saved = window.localStorage?.getItem(VOICE_KEY);
     if (saved && voiceLanguages.some((v) => v.id === saved))
       setVoiceLanguage(saved as VoiceLanguage);
@@ -368,7 +420,13 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
   // A click on the page outside the small window hides it (the conversation is kept), but
   // never while Nasouj answers, a recording runs, or something is typed or attached.
   const canHide =
-    !expanded && state === 'idle' && voice === 'idle' && !uploading && !file && !draft.trim();
+    !expanded &&
+    state === 'idle' &&
+    voice === 'idle' &&
+    !speaking &&
+    !uploading &&
+    !file &&
+    !draft.trim();
   useEffect(() => {
     if (!open || !canHide) return;
     const outside = (event: PointerEvent) => {
@@ -461,8 +519,62 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
       input.current?.focus();
     }
   }
+  function stopListening() {
+    listenTurn.current++;
+    player.current?.pause();
+    player.current = null;
+    setSpeaking(null);
+  }
+  // Reads one answer aloud; the same button stops it. Audio is fetched once per answer text.
+  async function listen(message: Message) {
+    if (speaking?.id === message.id) {
+      stopListening();
+      return;
+    }
+    stopListening();
+    const turn = listenTurn.current;
+    setError('');
+    let url = spoken.current.get(message.text);
+    if (!url) {
+      setSpeaking({ id: message.id, loading: true });
+      const result = await speakAnswer(message.text);
+      if (turn !== listenTurn.current) {
+        if ('url' in result) URL.revokeObjectURL(result.url);
+        return;
+      }
+      if ('problem' in result) {
+        setSpeaking(null);
+        setError(speakCopy[locale].problems[result.problem]);
+        return;
+      }
+      url = result.url;
+      spoken.current.set(message.text, url);
+      if (spoken.current.size > MAX_SPOKEN_KEPT) {
+        const [oldest, oldUrl] = spoken.current.entries().next().value as [string, string];
+        spoken.current.delete(oldest);
+        URL.revokeObjectURL(oldUrl);
+      }
+    }
+    const audio = new Audio(url);
+    player.current = audio;
+    const finished = () => {
+      if (player.current === audio) {
+        player.current = null;
+        setSpeaking(null);
+      }
+    };
+    audio.onended = finished;
+    audio.onerror = finished;
+    setSpeaking({ id: message.id, loading: false });
+    try {
+      await audio.play();
+    } catch {
+      finished();
+    }
+  }
   // Hides the window. Everything stays: the answer still arriving, the cards and their state.
   function close() {
+    stopListening(); // nothing keeps talking out of sight
     recording.current?.cancel(); // the microphone never stays on out of sight
     recording.current = null;
     setVoice('idle');
@@ -471,6 +583,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
   }
   function clear() {
     cancel();
+    stopListening();
     history.current = [];
     conversationId.current = newId();
     setFile(null);
@@ -504,6 +617,7 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
   }
   function reopen(conversation: Conversation) {
     cancel();
+    stopListening();
     conversationId.current = conversation.id;
     history.current = conversation.history;
     setMessages(conversation.messages.map((m) => ({ ...m, complete: true })));
@@ -528,6 +642,10 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
       .filter((m) => m.from === 'user')
       .slice(-3)
       .map((m) => m.text.replace(/\s+/g, ' ').slice(0, 300));
+    if (role === 'artisane')
+      return asked.length
+        ? `/support/help?${new URLSearchParams({ text: asked.join(' / ').slice(0, 1000) })}`
+        : '/support/help';
     if (!asked.length) return '/support/cases';
     const query = new URLSearchParams({
       subject: chatCopy[locale].support,
@@ -846,6 +964,34 @@ export function NasoujWidget({ role }: { role: NasoujRole }) {
                     {message.file}
                   </small>
                 )}
+                {canListen &&
+                  message.from === 'nasouj' &&
+                  message.complete === true &&
+                  !message.guide &&
+                  message.text.trim() &&
+                  !isLatinDerja(message.text) && (
+                    <button
+                      type="button"
+                      className="nasouj-listen"
+                      onClick={() => void listen(message)}
+                      aria-pressed={speaking?.id === message.id}
+                      dir={dir}
+                      lang={locale}
+                    >
+                      {speaking?.id === message.id && speaking.loading ? (
+                        <LoaderCircle aria-hidden="true" size={14} className="nasouj-spin" />
+                      ) : speaking?.id === message.id ? (
+                        <Square aria-hidden="true" size={12} />
+                      ) : (
+                        <Volume2 aria-hidden="true" size={14} />
+                      )}
+                      {speaking?.id === message.id
+                        ? speaking.loading
+                          ? speakCopy[locale].loading
+                          : speakCopy[locale].stop
+                        : speakCopy[locale].listen}
+                    </button>
+                  )}
                 {message.guide && <small>{guideCopy[locale]}</small>}
                 {message.complete === false && state === 'idle' && (
                   <small>{incompleteCopy[locale]}</small>
