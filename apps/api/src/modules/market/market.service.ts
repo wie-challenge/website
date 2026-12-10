@@ -292,7 +292,8 @@ export class MarketService {
       invoiceFinal: approvedStatuses.includes(row.status),
       estimatedFinish: isoDay(row.estimatedFinishAt),
       nasjDelivery: row.nasjDelivery as MarketDelivery | null,
-      packed: Boolean(row.qrToken),
+      hasQr: Boolean(row.qrToken),
+      packed: ['ON_THE_WAY', 'DELIVERED'].includes(row.status),
       ...(company
         ? {}
         : {
@@ -1833,6 +1834,18 @@ export class MarketService {
       { qualityStatus: 'FAILED', associationDelivery: Prisma.DbNull, almostReadyAt: null },
       { status: 'WORKING', title: 'Quality check failed, back to the association', note },
     );
+  }
+  /** The package gets its code before it ships, so it can be printed and stuck on. */
+  async createQr(actor: Actor, id: string) {
+    await this.require(actor, 'NASJ_COORDINATOR');
+    const created = await this.db.marketOrder.updateMany({
+      where: { id, status: 'AT_NASJ', qualityStatus: 'PASSED', qrToken: null },
+      data: { qrToken: randomBytes(16).toString('hex') },
+    });
+    const order = await this.getOrder(actor, id);
+    if (created.count === 0 && !order.hasQr)
+      fail(409, 'QUALITY_REQUIRED', 'Pass the quality check first.');
+    return order;
   }
   async pack(actor: Actor, id: string, delivery: MarketDelivery, actorName: string) {
     await this.require(actor, 'NASJ_COORDINATOR');

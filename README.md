@@ -214,7 +214,7 @@ Run `pnpm verify:clean` for the full fresh-source quality pipeline. Local backup
 
 ## Competition showroom and evidence
 
-Batch 6 adds a visitor-owned isolated showroom at `/demo`, public `/evidence` methodology and `/presentation` views. Six fictional personas use real Better Auth sessions and existing scoped workspaces. Reset recreates only the visitor's generation, retains immutable history and does not affect other visitors. Global governance administration is not offered through visitor switching.
+Batch 6 added a visitor-owned isolated showroom. Its `/demo` page has been removed; its API remains and is off unless `DEMO_MODE=true`. The batch also adds public `/evidence` methodology and `/presentation` views. Six fictional personas use real Better Auth sessions and existing scoped workspaces. Reset recreates only the visitor's generation, retains immutable history and does not affect other visitors. Global governance administration is not offered through visitor switching.
 
 Read [the scenario guide](docs/99-archive/historical-audits/demo-scenario-guide.md), [reset runbook](docs/99-archive/historical-audits/demo-reset-runbook.md), [provenance policy](docs/99-archive/historical-audits/evidence-provenance-policy.md) and [migration readiness](docs/99-archive/historical-audits/migration-readiness.md). Existing `demo:setup` deploys migrations to the separate persistent local demo DB and needs separate owner authorization; automated verification uses new disposable containers instead. Do not run `pnpm dev` or `demo:setup` as a read-only migration check.
 

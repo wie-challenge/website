@@ -346,18 +346,38 @@ function CoordinatorSteps({ order, reload }: ActionProps) {
         </ModalAction>
       </NextStep>
     );
+  if (order.status === 'AT_NASJ' && !order.hasQr)
+    return (
+      <NextStep
+        title={t('Create the package QR code')}
+        hint={t('Print it and stick it on the package before shipping.')}
+      >
+        <ModalAction
+          label={
+            <>
+              <QrCode size={16} aria-hidden="true" />
+              {t('Create QR code')}
+            </>
+          }
+          title={t('Create the package QR code')}
+          description={t('Anyone who scans it sees what is in the package and who made it.')}
+          submitLabel={t('Create QR code')}
+          successMessage={t('QR code created.')}
+          onSuccess={reload}
+          action={() => post(order.id, 'qr-code')}
+        />
+      </NextStep>
+    );
   if (order.status === 'AT_NASJ')
     return (
       <NextStep
         title={t('Pack and ship')}
-        hint={t(
-          'This creates the package QR code and shares the delivery details with the company.',
-        )}
+        hint={t('The company sees the delivery details once you ship.')}
       >
         <ModalAction
           label={t('Pack and ship')}
           title={t('Delivery details')}
-          submitLabel={t('Create QR code and ship')}
+          submitLabel={t('Pack and ship')}
           successMessage={t('On the way to the company.')}
           onSuccess={reload}
           action={(data) => post(order.id, 'pack', deliveryInput(data))}
@@ -865,7 +885,7 @@ export function OrderDetail({ id }: { id: string }) {
                   delivery={data.nasjDelivery}
                 />
               )}
-              {data.packed && audience !== 'association' && (
+              {(audience === 'nasj' ? data.hasQr : audience === 'company' && data.packed) && (
                 <section className="panel">
                   <h2>
                     <QrCode size={18} aria-hidden="true" /> {t('Package QR code')}
@@ -876,6 +896,14 @@ export function OrderDetail({ id }: { id: string }) {
                     src={`/api/v1/market/orders/${data.id}/qr.png`}
                     alt={t('QR code for this package')}
                   />
+                  {audience === 'nasj' && (
+                    <a
+                      href={`/api/v1/market/orders/${data.id}/qr.png`}
+                      download={`${data.code}-qr.png`}
+                    >
+                      <Download size={16} aria-hidden="true" /> {t('Download to print')}
+                    </a>
+                  )}
                 </section>
               )}
               {data.ratings.length > 0 && (

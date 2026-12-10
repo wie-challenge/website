@@ -136,7 +136,7 @@ export function routeLabel(path: string) {
   if (/^\/api\/v1\/market\/orders\/[^/]+\/artisanes\/[^/]+\/(paid|payment-check)$/.test(path))
     return `/api/v1/market/orders/:id/artisanes/:id/${path.split('/').at(-1)}`;
   if (
-    /^\/api\/v1\/market\/orders\/[^/]+(?:\/(invoice\.pdf|qr\.png|cancel|route|accept|decline|price|finance-price|company-price|assign|almost-ready|send-to-nasj|arrived|quality|pack|confirm|rate|invoice-check))?$/.test(
+    /^\/api\/v1\/market\/orders\/[^/]+(?:\/(invoice\.pdf|qr\.png|cancel|route|accept|decline|price|finance-price|company-price|assign|almost-ready|send-to-nasj|arrived|quality|qr-code|pack|confirm|rate|invoice-check))?$/.test(
       path,
     )
   ) {

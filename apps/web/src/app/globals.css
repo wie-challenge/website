@@ -2309,23 +2309,6 @@
   flex-wrap: wrap;
 }
 
-/* Long visitor-owned IDs must not force presentation cards wider than mobile screens. */
-.demo-showroom {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.demo-showroom > * {
-  min-width: 0;
-  max-width: 100%;
-}
-.demo-showroom .grid > * {
-  min-width: 0;
-}
-.demo-showroom [data-slot="badge"] {
-  white-space: normal;
-  max-width: 100%;
-}
-
 /* Approved instruction figures remain readable on mobile and in an offline PDF/print copy. */
 .instruction-figure img {
   max-width: 100%;

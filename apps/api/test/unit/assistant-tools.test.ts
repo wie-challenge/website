@@ -220,6 +220,7 @@ const order = (code: string, status: MarketOrderView['status']): MarketOrderView
   } as unknown as MarketOrderView['billing'],
   estimatedFinish: null,
   nasjDelivery: null,
+  hasQr: false,
   packed: false,
   items: [
     { id: 'i', name: 'Mug', imageUrl: '/x', quantity: 20, unitPrice: '28.000', unitPay: '15' },

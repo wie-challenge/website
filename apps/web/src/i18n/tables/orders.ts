@@ -149,12 +149,23 @@ export const orders: Table = {
     'ملاحظة (إلزامية إن لم ينجح)',
   ],
   'Pack and ship': ['Emballer et expédier', 'التغليف والشحن'],
-  'This creates the package QR code and shares the delivery details with the company.': [
-    'Cela crée le code QR du colis et transmet les informations de livraison à l’entreprise.',
-    'ينشئ هذا رمز QR للطرد ويشارك معلومات التسليم مع الشركة.',
+  'The company sees the delivery details once you ship.': [
+    'L’entreprise voit les informations de livraison dès l’expédition.',
+    'ترى الشركة معلومات التسليم بمجرد الشحن.',
   ],
+  'Create the package QR code': ['Créer le code QR du colis', 'إنشاء رمز QR للطرد'],
+  'Print it and stick it on the package before shipping.': [
+    'Imprimez-le et collez-le sur le colis avant l’expédition.',
+    'اطبعه وألصقه على الطرد قبل الشحن.',
+  ],
+  'Anyone who scans it sees what is in the package and who made it.': [
+    'En le scannant, chacun voit ce que contient le colis et qui l’a fabriqué.',
+    'كل من يمسحه يرى محتوى الطرد ومن صنعه.',
+  ],
+  'QR code created.': ['Code QR créé.', 'تم إنشاء رمز QR.'],
+  'Download to print': ['Télécharger pour imprimer', 'تنزيل للطباعة'],
   'Delivery details': ['Informations de livraison', 'معلومات التسليم'],
-  'Create QR code and ship': ['Créer le code QR et expédier', 'إنشاء رمز QR والشحن'],
+  'Create QR code': ['Créer le code QR', 'إنشاء رمز QR'],
   // Association steps
   'Can your association make this?': [
     'Votre association peut-elle la réaliser ?',

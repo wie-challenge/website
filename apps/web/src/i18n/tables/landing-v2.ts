@@ -287,7 +287,6 @@ export const landingV2: Table = {
     'محاكاة · أشخاص وقيم خيالية',
   ],
   'Next: {step}': ['Suivant : {step}', 'التالي: {step}'],
-  'Open the full showroom': ['Ouvrir la démonstration complète', 'فتح العرض الكامل'],
   'Project name': ['Nom du projet', 'اسم المشروع'],
   Project: ['Projet', 'المشروع'],
   'Required, up to {count} characters.': [

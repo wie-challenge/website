@@ -259,6 +259,9 @@ export type MarketOrderView = {
   estimatedFinish: string | null;
   associationDelivery?: MarketDelivery | null;
   nasjDelivery: MarketDelivery | null;
+  /** The package QR code exists. NASJ creates it before shipping. */
+  hasQr: boolean;
+  /** Shipped to the company. */
   packed: boolean;
   items: {
     id: string;

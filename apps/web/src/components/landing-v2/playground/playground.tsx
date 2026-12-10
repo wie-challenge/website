@@ -169,8 +169,8 @@ export function LandingPlayground() {
                   {t('Next: {step}', { step: t(STEP_LABELS[DEMO_STEPS[state.step + 1]]) })}
                 </button>
               ) : (
-                <Link className={styles.btn} href="/demo">
-                  {t('Open the full showroom')}
+                <Link className={styles.btn} href="/catalog">
+                  {t('Browse the catalog')}
                 </Link>
               )}
             </div>

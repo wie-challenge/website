@@ -283,6 +283,12 @@ export class MarketController {
   ) {
     return this.market.quality(a, id, i.passed, i.note, await this.who(a));
   }
+  @Post('orders/:id/qr-code') @HttpCode(200) createQr(
+    @CurrentUser() a: Actor,
+    @Param('id', rid) id: string,
+  ) {
+    return this.market.createQr(a, id);
+  }
   @Post('orders/:id/pack') @HttpCode(200) async pack(
     @CurrentUser() a: Actor,
     @Param('id', rid) id: string,
