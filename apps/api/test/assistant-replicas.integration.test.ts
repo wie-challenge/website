@@ -38,7 +38,7 @@ class MockOutput extends EventEmitter {
   }
 }
 
-test('PostgreSQL persistence: restarting nestjs-api preserves WellnessSettings and two replicas enforce per-user chat limit', {
+test('PostgreSQL persistence: two replicas enforce per-user chat limit', {
   timeout: 120_000,
 }, async () => {
   const database = await disposableDatabase();
@@ -48,7 +48,6 @@ test('PostgreSQL persistence: restarting nestjs-api preserves WellnessSettings a
   });
 
   const app1 = await createApp({ config });
-  let app2: Awaited<ReturnType<typeof createApp>> | undefined;
   try {
     await app1.listen(0, '127.0.0.1');
     const base1 = await app1.getUrl();
@@ -80,11 +79,16 @@ test('PostgreSQL persistence: restarting nestjs-api preserves WellnessSettings a
       return response;
     };
 
-    const email = 'wellness-replica-test@example.com';
+    const email = 'assistant-replica-test@example.com';
     const password = 'Nasj-test-only-password-2026!';
     assert.equal(
-      (await call(base1, '/api/auth/sign-up/email', 'POST', { email, password, name: 'Wearer' }))
-        .status,
+      (
+        await call(base1, '/api/auth/sign-up/email', 'POST', {
+          email,
+          password,
+          name: 'Replica user',
+        })
+      ).status,
       202,
     );
     await db1.user.update({ where: { email }, data: { emailVerified: true } });
@@ -94,46 +98,9 @@ test('PostgreSQL persistence: restarting nestjs-api preserves WellnessSettings a
     );
     const me = (await (await call(base1, '/api/v1/me')).json()) as {
       user: { id: string };
-      csrfToken: string;
     };
-    const csrfHeaders = { 'X-CSRF-Token': me.csrfToken };
 
-    // 1. Update WellnessSettings on app1
-    const patchRes = await call(
-      base1,
-      '/api/v1/wellness/me/settings',
-      'PATCH',
-      {
-        reminderIntervalMs: 300_000,
-        restResetMs: 1_800_000,
-        researchOptIn: true,
-      },
-      csrfHeaders,
-    );
-    assert.equal(patchRes.status, 200);
-    const patched = (await patchRes.json()) as {
-      reminderIntervalMs: number;
-      restResetMs: number;
-      consent: { researchOptIn: boolean };
-    };
-    assert.equal(patched.reminderIntervalMs, 300_000);
-    assert.equal(patched.restResetMs, 1_800_000);
-    assert.equal(patched.consent.researchOptIn, true);
-
-    // Restart nestjs-api: close app1, start app2 against the same PostgreSQL DB
-    await app1.close();
-    app2 = await createApp({ config });
-    await app2.listen(0, '127.0.0.1');
-    const base2 = await app2.getUrl();
-
-    const getRes = await call(base2, '/api/v1/wellness/me/settings');
-    assert.equal(getRes.status, 200);
-    const reloaded = (await getRes.json()) as typeof patched;
-    assert.equal(reloaded.reminderIntervalMs, 300_000);
-    assert.equal(reloaded.restResetMs, 1_800_000);
-    assert.equal(reloaded.consent.researchOptIn, true);
-
-    // 2. Two AssistantService replicas backed by two independent PrismaService pools
+    // Two AssistantService replicas backed by two independent PrismaService pools
     const dbPoolA = new PrismaService(config);
     const dbPoolB = new PrismaService(config);
     await dbPoolA.onModuleInit();
@@ -198,7 +165,6 @@ test('PostgreSQL persistence: restarting nestjs-api preserves WellnessSettings a
       await dbPoolB.onModuleDestroy();
     }
   } finally {
-    await app2?.close().catch(() => {});
     await app1.close().catch(() => {});
     await mail.stop();
     await database.stop();

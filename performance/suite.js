@@ -10,7 +10,6 @@ import { request } from './scenarios/http.js';
 import { marketplace } from './scenarios/marketplace.js';
 import { inventoryJourney } from './scenarios/inventory.js';
 import { nasouj } from './scenarios/nasouj.js';
-import { wellness } from './scenarios/wellness.js';
 
 const profile = __ENV.PERF_PROFILE;
 const { options: workload, maxVUs } = selectProfile(profile, __ENV);
@@ -52,7 +51,6 @@ export default function () {
         if (!finance) finance = signIn(web, fixture.actors.finance);
         if (finance) dhmad(web, finance);
         nasouj(web, buyer, fixture.assistant);
-        if (fixture.wellness) wellness(web, buyer, profile === 'smoke');
       }
       commercialReads(web);
     }
@@ -79,7 +77,6 @@ export function handleSummary(data) {
       {
         profile,
         assistant: fixture.assistant,
-        wellness: fixture.wellness,
         apiOnly: fixture.apiOnly,
         ...data,
       },

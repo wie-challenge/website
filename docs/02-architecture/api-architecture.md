@@ -34,14 +34,10 @@ Errors contain `code`, safe `message`, optional field issues and `requestId`; th
 
 Checkout processes only currently approved cart lines. If some lines become ineligible, it creates orders for the remaining approved lines and consumes the buyer's entire cart, including ineligible lines; it does not reject the whole checkout. Order requests, their initial events, coordinator in-app notifications and cart consumption commit together. A successful idempotent replay returns its persisted order IDs even if a product was archived after the original checkout.
 
-Personal wellness is served under `/api/v1/wellness/me`; all responses are private and no-store.
-Wearer-owned device pairing, list/unpair, and data export/deletion routes live under the same
-boundary. Simulator devices use the bearer-authenticated
-`POST /api/v1/wellness/devices/telemetry` endpoint. Accepted events and processing work commit
-atomically to PostgreSQL and the existing NestJS worker persists TypeScript-owned daily summaries;
-weekly summaries are computed on demand from indexed event history. The public pairing route
-currently permits simulator-source devices only. Physical telemetry submission remains disabled
-and returns `503 PHYSICAL_INGESTION_DISABLED`.
+Artisane wellbeing is served under `/api/v1/wellbeing`: `me` for her own readings, `association` and
+`alerts` for her association, which sees her state and, during an open danger alert, her location.
+Readings are simulated by the API and produced only when `WELLBEING_DEMO_ENABLED=true`. There is no
+device pairing or telemetry route.
 
 ## Marketplace organization verification
 

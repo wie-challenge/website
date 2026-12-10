@@ -59,7 +59,7 @@ operate or audit it.
 | [Logistics and traceability](01-product/logistics-and-traceability.md) | Quantities, custody and shipment gates |
 | [Public traceability](01-product/public-traceability.md) | The read-only `/trace/:token` provenance page |
 | [UI verification](09-verification-and-quality/ui-verification.md) | What was checked |
-| [Wearable overview](05-iot/wearable-overview.md) | The IoT simulator and its separation |
+| [Wearable overview](05-iot/wearable-overview.md) | Simulated wellbeing readings; no device connection |
 
 ## Evidence and history
 

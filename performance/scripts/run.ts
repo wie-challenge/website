@@ -218,21 +218,6 @@ try {
       2,
     ),
   );
-  const wellnessProbe = await fetch(`${api}/api/v1/wellness/me/settings`, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(3000),
-  });
-  assert.ok(
-    [401, 404].includes(wellnessProbe.status),
-    'Wellness route must require a session when available',
-  );
-  const wellness = wellnessProbe.status === 401;
-  await wellnessProbe.body?.cancel();
-  if (!wellness) console.log('Wellness routes are absent from this revision');
-  assert.ok(
-    wellness || process.env.PERF_REQUIRE_WELLNESS !== 'yes',
-    'Wellness route is unavailable',
-  );
   await writeFile(
     join(scratch, 'session.json'),
     JSON.stringify({
@@ -241,7 +226,6 @@ try {
       accounts,
       actors: seeded.actors,
       resources: seeded.resources,
-      wellness,
       assistant,
       apiOnly,
     }),

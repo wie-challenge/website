@@ -20,9 +20,9 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-export async function startWellnessProxy(apiPort: number) {
+export async function startNginxProxy(apiPort: number) {
   const port = await freePort();
-  const directory = await mkdtemp(join(tmpdir(), 'nasj-wellness-nginx-'));
+  const directory = await mkdtemp(join(tmpdir(), 'nasj-nginx-'));
   const config = join(directory, 'default.conf');
   await writeFile(
     config,
