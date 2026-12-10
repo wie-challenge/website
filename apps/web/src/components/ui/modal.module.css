@@ -7,7 +7,7 @@
 .content {
   position: fixed;
   inset-block-start: 50%;
-  inset-inline-start: 50%;
+  left: 50%;
   z-index: 81;
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
@@ -39,13 +39,16 @@
 .close {
   display: grid;
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   place-items: center;
   border: 0;
   border-radius: 8px;
   background: transparent;
   cursor: pointer;
+}
+.body {
+  min-width: 0;
 }
 .close:hover {
   background: #ede5d4;

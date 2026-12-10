@@ -19,6 +19,7 @@ import {
 } from './ui/sheet';
 import { NasoujWidget } from './assistant/nasouj-widget';
 import { NotificationBell, useMarketCounts } from './market/notifications';
+import { OnboardingStepper } from './onboarding-stepper';
 import type { NasoujRole } from './assistant/nasouj-demo-replies';
 type Capabilities = { buyer: boolean; artisan: boolean; operator: boolean; admin: boolean };
 function nasoujRole(context?: IdentityContext | null): NasoujRole {
@@ -103,7 +104,11 @@ export function AppShell({
     );
   }
   return (
-    <div className="app-shell" data-bare={bare || undefined}>
+    <div
+      className="app-shell"
+      data-bare={bare || undefined}
+      data-onboarding={pathname === '/welcome' || undefined}
+    >
       {!bare && <aside className="sidebar">{navigation()}</aside>}
       <div className="app-main">
         <header className="topbar shell-header">
@@ -136,6 +141,13 @@ export function AppShell({
           ) : (
             <div className="workspace-identity">
               <strong>{roleLabel}</strong>
+            </div>
+          )}
+          {pathname === '/welcome' && bare && (
+            <div className="onboarding-header-progress">
+              <OnboardingStepper
+                step={context?.organizations.some((org) => org.type !== 'INTERNAL') ? 3 : 1}
+              />
             </div>
           )}
           <div className="shell-profile">

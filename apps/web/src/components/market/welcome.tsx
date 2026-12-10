@@ -5,11 +5,30 @@ import type {
   OrganizationApplicationView,
   OrganizationDocumentPurpose,
 } from '@nasj/contracts';
-import { Building2, HandHeart } from 'lucide-react';
+import {
+  ArrowRight,
+  Building2,
+  HandHeart,
+  Mail,
+  UserRound,
+  MapPin,
+  Phone,
+  FileText,
+  Tag,
+  Save,
+  Info,
+  UsersRound,
+  ShoppingBag,
+  ChartNoAxesCombined,
+  Clock3,
+  CircleCheck,
+  CircleAlert,
+} from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Button } from '../ui/button';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { nasoujArt } from '../assistant/nasouj-assets';
 import { MfaSettings } from '../mfa-settings';
@@ -26,6 +45,9 @@ import {
 } from '../workspace-ui';
 import { FileField, chosenFile, pdfPayload } from './market-ui';
 import styles from './market.module.css';
+import design from '../onboarding.module.css';
+import { OnboardingStepper } from '../onboarding-stepper';
+import { Weave } from '../brand';
 
 type ApplicantType = 'BUYER_BUSINESS' | 'ASSOCIATION';
 
@@ -40,7 +62,7 @@ function ApplicationFields({
   const descriptionId = useId();
   const errors = useFieldError('description');
   return (
-    <>
+    <div className={design.formGrid}>
       <Input
         name="name"
         label={t('Legal organization name')}
@@ -48,6 +70,10 @@ function ApplicationFields({
         minLength={2}
         maxLength={160}
         required
+        placeholder={
+          company ? t('e.g., Artisan Gifts Tunisia SARL') : t('e.g., Association El Amal')
+        }
+        icon={<Building2 size={21} />}
       />
       <Input
         name="registrationNumber"
@@ -56,6 +82,8 @@ function ApplicationFields({
         minLength={2}
         maxLength={80}
         required
+        placeholder={company ? t('e.g., 1234567A') : t('e.g., AR-2026-0145')}
+        icon={<FileText size={21} />}
       />
       <Input
         name="representativeName"
@@ -64,8 +92,20 @@ function ApplicationFields({
         minLength={2}
         maxLength={120}
         required
+        placeholder={company ? t('e.g., Amine Ben Youssef') : t('e.g., Fatma Ben Salem')}
+        icon={<UserRound size={21} />}
+        autoComplete="name"
       />
-      <Input name="region" label={t('Region')} value={org?.region} maxLength={120} required />
+      <Input
+        name="region"
+        label={t('Region')}
+        value={org?.region}
+        maxLength={120}
+        required
+        placeholder={t('e.g., Tunis')}
+        icon={<MapPin size={21} />}
+        autoComplete="address-level1"
+      />
       <Input
         name="contactEmail"
         label={t('Contact email')}
@@ -73,6 +113,9 @@ function ApplicationFields({
         value={org?.contactEmail}
         maxLength={254}
         required
+        placeholder={t('e.g., contact@organization.tn')}
+        icon={<Mail size={21} />}
+        autoComplete="email"
       />
       <Input
         name="contactPhone"
@@ -80,29 +123,46 @@ function ApplicationFields({
         type="tel"
         value={org?.contactPhone}
         maxLength={40}
+        placeholder="+216 98 123 456"
+        icon={<Phone size={21} />}
+        autoComplete="tel"
       />
-      <div className="field">
+      <div className={`field ${design.descriptionField}`}>
         <Label htmlFor={descriptionId}>
-          {t('What does the organization do? (at least 10 characters)')}
+          {t('What does the organization do?')}{' '}
+          <span className="required-mark" aria-hidden="true" />
         </Label>
-        <Textarea
-          id={descriptionId}
-          name="description"
-          rows={3}
-          defaultValue={org?.description}
-          minLength={10}
-          maxLength={3000}
-          aria-invalid={errors.length > 0}
-          aria-describedby={errors.length ? `${descriptionId}-error` : undefined}
-          required
-        />
+        <div className="input-wrap has-icon">
+          <Tag className="field-icon" size={21} aria-hidden="true" />
+          <Textarea
+            id={descriptionId}
+            name="description"
+            rows={3}
+            defaultValue={org?.description}
+            minLength={10}
+            maxLength={3000}
+            placeholder={
+              company
+                ? t('Briefly describe your company’s activity (at least 10 characters).')
+                : t(
+                    'Briefly describe your association’s mission and activities (at least 10 characters).',
+                  )
+            }
+            aria-invalid={errors.length > 0}
+            aria-describedby={`${descriptionId}-hint${errors.length ? ` ${descriptionId}-error` : ''}`}
+            required
+          />
+        </div>
+        <span className="hint" id={`${descriptionId}-hint`}>
+          {t('At least 10 characters.')} {t('Fields marked * are required.')}
+        </span>
         {errors.length > 0 && (
           <p id={`${descriptionId}-error`} className="field-error">
             {errors.join(' ')}
           </p>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -198,7 +258,7 @@ function Application({
     );
   }
   return (
-    <>
+    <div className={design.application}>
       <ResourceState {...application} retry={application.reload} />
       {org && documents && (
         <>
@@ -292,49 +352,126 @@ function Application({
           </section>
         </>
       )}
-    </>
+    </div>
   );
 }
 
 export function Welcome({ csrfToken }: { csrfToken: string }) {
   const t = useT();
+  const router = useRouter();
   const context = useResource<IdentityContext>('/api/v1/me/context');
   const [choice, setChoice] = useState<ApplicantType | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
   const others = context.data?.organizations.filter((org) => org.type !== 'INTERNAL') ?? [];
   const own = others.find((org) => org.approvalStatus !== 'REJECTED') ?? others[0];
   return (
-    <div className={styles.welcome}>
-      {!own && (
-        <Image
-          src={nasoujArt.poses.wave}
-          alt={t('Nasouj, the NASJ assistant, waving')}
-          width={220}
-          height={294}
-          priority
-        />
-      )}
+    <div className={design.page}>
       <ResourceState {...context} retry={context.reload} />
       {context.data && !own && (
         <>
-          <h1>{t('Welcome to NASJ')}</h1>
-          <p>{t('Who are you joining us as?')}</p>
-          <div className={styles.welcomeChoices}>
-            <button type="button" onClick={() => setChoice('BUYER_BUSINESS')}>
-              <Building2 size={28} aria-hidden="true" />
+          <div className={design.hero}>
+            <Image
+              className={design.mascot}
+              src={nasoujArt.poses.wave}
+              alt={t('Nasouj, the NASJ assistant, waving')}
+              width={250}
+              height={335}
+              preload
+            />
+            <h1>{t('Welcome to NASJ')}</h1>
+            <p>
+              {t(
+                'A digital platform that connects Tunisian women artisans, their creations, and new opportunities.',
+              )}
+            </p>
+            <div className={design.benefits}>
+              <div>
+                <UsersRound aria-hidden="true" />
+                <div>
+                  <strong>{t('Connect')}</strong>
+                  <span>{t('with artisans')}</span>
+                </div>
+              </div>
+              <div>
+                <ShoppingBag aria-hidden="true" />
+                <div>
+                  <strong>{t('Showcase')}</strong>
+                  <span>{t('your craftsmanship')}</span>
+                </div>
+              </div>
+              <div>
+                <ChartNoAxesCombined aria-hidden="true" />
+                <div>
+                  <strong>{t('Grow')}</strong>
+                  <span>{t('your impact')}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <h2 className="sr-only">{t('Who are you joining us as?')}</h2>
+          <div className={design.choices}>
+            <button
+              className={design.choice}
+              type="button"
+              onClick={(event) => {
+                trigger.current = event.currentTarget;
+                setChoice('BUYER_BUSINESS');
+              }}
+            >
+              <span className={design.choicePhoto}>
+                <Image
+                  src="/brand/artisan-weaving.jpg"
+                  alt=""
+                  fill
+                  sizes="(max-width: 650px) 45vw, 420px"
+                />
+              </span>
+              <span className={design.choiceIcon}>
+                <Building2 aria-hidden="true" />
+              </span>
               <strong>{t('Create a company')}</strong>
               <span>{t('Order handmade gifts and products')}</span>
+              <span className={design.cta}>
+                {t('I’m a Company')}
+                <ArrowRight className="flip-rtl" aria-hidden="true" />
+              </span>
             </button>
-            <button type="button" onClick={() => setChoice('ASSOCIATION')}>
-              <HandHeart size={28} aria-hidden="true" />
+            <button
+              className={design.choice}
+              type="button"
+              onClick={(event) => {
+                trigger.current = event.currentTarget;
+                setChoice('ASSOCIATION');
+              }}
+            >
+              <span className={design.choicePhoto}>
+                <Image
+                  src="/landing/embroidery.jpg"
+                  alt=""
+                  fill
+                  sizes="(max-width: 650px) 45vw, 420px"
+                />
+              </span>
+              <span className={design.choiceIcon}>
+                <HandHeart aria-hidden="true" />
+              </span>
               <strong>{t('Create an association')}</strong>
-              <span>{t('Offer the crafts of the artisanes you work with')}</span>
+              <span>{t('Support and promote the work of women artisans.')}</span>
+              <span className={design.cta}>
+                {t('I’m an Association')}
+                <ArrowRight className="flip-rtl" aria-hidden="true" />
+              </span>
             </button>
           </div>
+          <p className={design.footnote}>
+            <Info size={22} aria-hidden="true" />
+            {t('Choose the organization you represent to get started.')}
+          </p>
         </>
       )}
       {own && (own.approvalStatus === 'DRAFT' || own.approvalStatus === 'REJECTED') && (
         <>
-          <h1>
+          <h1 className="onboarding-heading" tabIndex={-1}>
             {own.approvalStatus === 'DRAFT'
               ? t('Finish your application')
               : t('Update your application')}
@@ -343,7 +480,8 @@ export function Welcome({ csrfToken }: { csrfToken: string }) {
         </>
       )}
       {own?.approvalStatus === 'PENDING_REVIEW' && (
-        <>
+        <section className={design.status}>
+          <Clock3 aria-hidden="true" />
           <h1>{t('Your application is in review')}</h1>
           <p>
             {t(
@@ -353,21 +491,68 @@ export function Welcome({ csrfToken }: { csrfToken: string }) {
               },
             )}
           </p>
-        </>
+        </section>
       )}
       {own?.approvalStatus === 'APPROVED' && (
-        <>
+        <section className={design.status}>
+          <CircleCheck aria-hidden="true" />
           <h1>{t('{name} is approved', { name: own.name })}</h1>
           <Link href={context.data?.landingPath ?? '/dashboard'}>{t('Open your workspace')}</Link>
-        </>
+        </section>
       )}
       {own?.approvalStatus === 'SUSPENDED' && (
-        <>
+        <section className={design.status}>
+          <CircleAlert aria-hidden="true" />
           <h1>{t('{name} is suspended', { name: own.name })}</h1>
           <p>{t('Please contact the NASJ team.')}</p>
-        </>
+        </section>
       )}
       <Modal
+        className={design.dialog}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (trigger.current?.isConnected) trigger.current.focus();
+          else document.querySelector<HTMLElement>('.onboarding-heading')?.focus();
+        }}
+        headingIcon={
+          <span className={design.headingIcon}>
+            {choice === 'ASSOCIATION' ? (
+              <HandHeart aria-hidden="true" />
+            ) : (
+              <Building2 aria-hidden="true" />
+            )}
+          </span>
+        }
+        progress={
+          <div className={design.progress}>
+            <span>{t('Step 2 of 3')}</span>
+            <OnboardingStepper step={2} compact />
+          </div>
+        }
+        sidePanel={
+          <aside className={design.sidePanel} aria-hidden="true">
+            <div className={design.sidePhoto}>
+              <Image
+                src={
+                  choice === 'ASSOCIATION'
+                    ? '/landing/embroidery.jpg'
+                    : '/brand/artisan-weaving.jpg'
+                }
+                alt=""
+                fill
+                sizes="260px"
+              />
+            </div>
+            <Image
+              className={design.sideMark}
+              src="/brand/nasj-mark.png"
+              alt=""
+              width={160}
+              height={160}
+            />
+            <Weave />
+          </aside>
+        }
         open={choice !== null}
         onOpenChange={(open) => !open && setChoice(null)}
         title={
@@ -377,12 +562,22 @@ export function Welcome({ csrfToken }: { csrfToken: string }) {
           'Save your organization details first. Add your verification documents when the draft is ready.',
         )}
       >
+        <p className={design.draftNotice}>
+          <Save size={22} aria-hidden="true" />
+          {t('Your details are saved as a draft when you choose Save and continue.')}
+        </p>
         <ActionForm
+          secondaryAction={
+            <Button type="button" variant="outline" onClick={() => setChoice(null)}>
+              {t('Cancel')}
+            </Button>
+          }
           label={t('Save and continue')}
           successMessage={t('Application draft saved.')}
           onSuccess={async () => {
             setChoice(null);
             await context.reload();
+            router.refresh();
           }}
           action={async (data) => {
             const details = applicationDetails(data);
@@ -418,6 +613,7 @@ export function Welcome({ csrfToken }: { csrfToken: string }) {
           <ApplicationFields company={choice === 'BUYER_BUSINESS'} />
         </ActionForm>
       </Modal>
+      <Weave className={design.border} />
     </div>
   );
 }

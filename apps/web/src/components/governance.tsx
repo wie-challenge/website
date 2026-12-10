@@ -5,6 +5,7 @@ import { NativeSelect } from './ui/native-select';
 import { Label } from './ui/label';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { Languages, Bell } from 'lucide-react';
 import type { Page, OrganizationView, MeView } from '@nasj/contracts';
 import { apiFetch } from '@/lib/api';
 import {
@@ -247,7 +248,10 @@ export function Notifications({ embedded = false }: { embedded?: boolean }) {
     >
       <div className="settings-grid">
         <section className="panel">
-          <h2>{t('Preferred language')}</h2>
+          <h2>
+            {embedded && <Languages aria-hidden="true" />}
+            {t('Preferred language')}
+          </h2>
           <ResourceState {...language} retry={language.reload} />
           {language.data && (
             <ActionForm
@@ -277,7 +281,10 @@ export function Notifications({ embedded = false }: { embedded?: boolean }) {
           )}
         </section>
         <section className="panel">
-          <h2>{t('Optional email notifications')}</h2>
+          <h2>
+            {embedded && <Bell aria-hidden="true" />}
+            {t('Optional email notifications')}
+          </h2>
           <ResourceState {...resource} retry={resource.reload} />
           {resource.data && (
             <ActionForm

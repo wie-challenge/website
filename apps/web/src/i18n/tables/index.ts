@@ -8,6 +8,7 @@ import { orders } from './orders';
 import { shell } from './shell';
 import type { Table } from './types';
 import { ui } from './ui';
+import { identity } from './identity';
 
 /** Every translation table; add a new area's table here. */
 export const tables: Record<string, Table> = {
@@ -20,4 +21,5 @@ export const tables: Record<string, Table> = {
   market,
   errors,
   account,
+  identity,
 };

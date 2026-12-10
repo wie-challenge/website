@@ -14,11 +14,13 @@ import { ApiError, apiFetch } from '@/lib/api';
 import { useT } from '@/i18n/client';
 import { msg } from '@/i18n/config';
 import { Field } from './field';
+import { CircleCheck, MailCheck, MailQuestion, MailWarning, KeyRound } from 'lucide-react';
+import styles from './auth.module.css';
 export type AuthMode = 'login' | 'register' | 'forgot-password' | 'reset-password' | 'verify-email';
 const titles: Record<AuthMode, string> = {
   login: msg('Welcome back.'),
   register: msg('Make yourself at home.'),
-  'forgot-password': msg('Forgot your password?'),
+  'forgot-password': msg('Reset Password'),
   'reset-password': msg('Choose a new password.'),
   'verify-email': msg('Verify your email.'),
 };
@@ -50,6 +52,7 @@ export function AuthForm({
   const [useBackupCode, setUseBackupCode] = useState(false);
   const [message, setMessage] = useState('');
   const [success, setSuccess] = useState(false);
+  const [verified, setVerified] = useState(false);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [pending, start] = useTransition();
   const autoVerified = useRef(false);
@@ -147,6 +150,7 @@ export function AuthForm({
         await apiFetch(`/api/auth/verify-email?token=${encodeURIComponent(token)}`);
         setToken('');
         setSuccess(true);
+        setVerified(true);
         setMessage(t('Your email is verified. You can sign in now.'));
       } catch (error) {
         handleError(error);
@@ -154,9 +158,38 @@ export function AuthForm({
     });
   }
   return (
-    <section className="auth-card">
-      {embedded ? <h2>{t(titles[mode])}</h2> : <h1>{t(titles[mode])}</h1>}
-      <p className="lead">{t(descriptions[mode])}</p>
+    <section className={`auth-card ${styles.form}`} aria-busy={pending}>
+      {mode !== 'login' && mode !== 'register' && (
+        <div className={styles.statusIcon} aria-hidden="true">
+          {verified || (success && mode === 'reset-password') ? (
+            <CircleCheck />
+          ) : success ? (
+            <MailCheck />
+          ) : mode === 'reset-password' ? (
+            <KeyRound />
+          ) : message ? (
+            <MailWarning />
+          ) : (
+            <MailQuestion />
+          )}
+        </div>
+      )}
+      {embedded ? (
+        <h2>{t(titles[mode])}</h2>
+      ) : (
+        <h1>
+          {t(
+            verified
+              ? 'Email verified'
+              : mode === 'verify-email' && message && !success
+                ? 'Unable to verify email'
+                : success && mode !== 'reset-password'
+                  ? 'Check your inbox'
+                  : titles[mode],
+          )}
+        </h1>
+      )}
+      {(!success || mode === 'reset-password') && <p className="lead">{t(descriptions[mode])}</p>}
       {message && (
         <p className={success ? 'notice success' : 'notice'} role={success ? 'status' : 'alert'}>
           {message}
@@ -213,9 +246,24 @@ export function AuthForm({
           {t('Continue to sign in')}
         </Link>
       ) : mode === 'verify-email' && token ? (
-        <button type="button" className="button" disabled={pending || !ready} onClick={verify}>
-          {pending ? t('Verifying…') : t('Verify email address')}
-        </button>
+        <>
+          <button type="button" className="button" disabled={pending || !ready} onClick={verify}>
+            {pending ? t('Verifying…') : t('Verify email address')}
+          </button>
+          {message && (
+            <button
+              type="button"
+              className="text-button"
+              disabled={pending || !ready}
+              onClick={() => {
+                setToken('');
+                setMessage('');
+              }}
+            >
+              {t('Request a new link')}
+            </button>
+          )}
+        </>
       ) : mode === 'reset-password' && !token ? (
         <p className="notice">
           {t('Open the password reset link from your email.')}{' '}
@@ -225,7 +273,13 @@ export function AuthForm({
         <form method="post" onSubmit={submit} noValidate>
           <fieldset disabled={pending || !ready} aria-busy={pending}>
             {mode === 'register' && (
-              <Field name="name" label={t('Your name')} autoComplete="name" error={errors.name} />
+              <Field
+                name="name"
+                label={t('Your name')}
+                autoComplete="name"
+                error={errors.name}
+                placeholder={t('Enter your full name')}
+              />
             )}
             {mode !== 'reset-password' && (
               <Field
@@ -234,6 +288,7 @@ export function AuthForm({
                 type="email"
                 autoComplete="email"
                 error={errors.email}
+                placeholder={t('Enter your email address')}
               />
             )}
             {(mode === 'login' || mode === 'register') && (
@@ -244,6 +299,7 @@ export function AuthForm({
                   type="password"
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   error={errors.password}
+                  placeholder={t('Enter your password')}
                   hint={mode === 'register' ? t('At least 12 characters.') : undefined}
                 />
                 {mode === 'login' && !embedded && (
@@ -260,6 +316,8 @@ export function AuthForm({
                 type="password"
                 autoComplete="new-password"
                 error={errors.newPassword}
+                placeholder={t('Enter your new password')}
+                hint={t('At least 12 characters.')}
               />
             )}
             <button className="button" type="submit">

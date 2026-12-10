@@ -206,6 +206,7 @@ export function ActionForm({
   onSuccess,
   className,
   successMessage = 'Saved successfully.',
+  secondaryAction,
 }: {
   children?: ReactNode;
   action: (data: FormData) => Promise<unknown>;
@@ -214,6 +215,7 @@ export function ActionForm({
   onSuccess?: () => unknown;
   className?: string;
   successMessage?: string;
+  secondaryAction?: ReactNode;
 }) {
   // Labels and messages arrive in English or already translated; t() leaves the latter as they are.
   const t = useT();
@@ -279,9 +281,18 @@ export function ActionForm({
       <FieldErrors.Provider value={fieldErrors}>
         <fieldset disabled={pending || !ready} aria-busy={pending}>
           {children}
-          <Button type="submit" className="action-submit">
-            {pending ? t('Saving…') : t(label)}
-          </Button>
+          {secondaryAction ? (
+            <div className="action-footer">
+              {secondaryAction}
+              <Button type="submit" className="action-submit">
+                {pending ? t('Saving…') : t(label)}
+              </Button>
+            </div>
+          ) : (
+            <Button type="submit" className="action-submit">
+              {pending ? t('Saving…') : t(label)}
+            </Button>
+          )}
         </fieldset>
       </FieldErrors.Provider>
       {message && (
@@ -315,6 +326,8 @@ export function Input({
   minLength,
   maxLength,
   autoComplete,
+  placeholder,
+  icon,
 }: {
   name: string;
   label: string;
@@ -327,6 +340,8 @@ export function Input({
   minLength?: number;
   maxLength?: number;
   autoComplete?: string;
+  placeholder?: string;
+  icon?: ReactNode;
 }) {
   const t = useT();
   const id = useId();
@@ -339,7 +354,12 @@ export function Input({
         {label}
         {required && <RequiredMark />}
       </Label>
-      <div className="input-wrap">
+      <div className={`input-wrap${icon ? ' has-icon' : ''}`}>
+        {icon && (
+          <span className="field-icon" aria-hidden="true">
+            {icon}
+          </span>
+        )}
         <ShadcnInput
           id={id}
           // The name without the required star, as Select below does.
@@ -357,6 +377,7 @@ export function Input({
           minLength={minLength}
           maxLength={maxLength}
           autoComplete={autoComplete}
+          placeholder={placeholder}
         />
         {password && (
           <button

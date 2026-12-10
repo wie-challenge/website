@@ -99,7 +99,7 @@ export class AuthService {
             title: 'Reset your password',
             intro: 'Choose a new password for your NASJ account.',
             label: 'Reset my password',
-            url: `${config.PUBLIC_APP_URL}/auth/reset-password#token=${encodeURIComponent(token)}\nIf you did not request this, ignore this email.`,
+            url: `${config.PUBLIC_APP_URL}/auth/reset-password#token=${encodeURIComponent(token)}`,
             note: 'This link works for one hour. If you did not ask for this, you can ignore this email.',
           });
         },

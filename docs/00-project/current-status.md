@@ -12,6 +12,16 @@ no test establishes the behaviour. **PARTIAL** — some of the described behavio
 
 ## Platform foundation
 
+### Identity interface refresh — 10 December 2026
+
+**PARTIAL** visual fidelity: authentication, organization selection/registration/verification,
+account settings and transactional emails use the shared NASJ ivory/forest design system.
+The targeted browser, accessibility, responsive and RTL checks have run locally. Exact reference
+photography and decorative illustrations are missing; full Windows unit/integration runs also
+have unrelated platform failures. No pixel-perfect, field-performance or full WCAG conformance
+claim is made. See the [implementation mapping](../01-product/workspace-ui.md) and
+[dated verification evidence](../engineering/evidence/nasj-identity-redesign/verification-2026-12-10.md).
+
 | Capability | Status | Code | Test evidence |
 |---|---|---|---|
 | Better Auth accounts, password recovery, session management | VERIFIED | `apps/api/src/modules/auth/` | `test/unit/foundation.test.ts` |
