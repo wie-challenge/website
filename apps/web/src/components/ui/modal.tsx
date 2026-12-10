@@ -11,12 +11,22 @@ export function Modal({
   title,
   description,
   children,
+  className,
+  sidePanel,
+  headingIcon,
+  progress,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
   children: ReactNode;
+  className?: string;
+  sidePanel?: ReactNode;
+  headingIcon?: ReactNode;
+  progress?: ReactNode;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const t = useT();
   return (
@@ -24,19 +34,27 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} />
         <Dialog.Content
-          className={styles.content}
+          className={`${styles.content} ${className ?? ''}`}
+          onCloseAutoFocus={onCloseAutoFocus}
           {...(description ? {} : { 'aria-describedby': undefined })}
         >
-          <div className={styles.head}>
-            <Dialog.Title className={styles.title}>{t(title)}</Dialog.Title>
-            <Dialog.Close className={styles.close} aria-label={t('Close')}>
-              <X size={20} aria-hidden="true" />
-            </Dialog.Close>
+          {sidePanel}
+          <div className={styles.body}>
+            <div className={styles.head}>
+              {headingIcon}
+              <Dialog.Title className={styles.title}>{t(title)}</Dialog.Title>
+              {progress}
+              <Dialog.Close className={styles.close} aria-label={t('Close')}>
+                <X size={20} aria-hidden="true" />
+              </Dialog.Close>
+            </div>
+            {description && (
+              <Dialog.Description className={styles.description}>
+                {t(description)}
+              </Dialog.Description>
+            )}
+            {children}
           </div>
-          {description && (
-            <Dialog.Description className={styles.description}>{t(description)}</Dialog.Description>
-          )}
-          {children}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

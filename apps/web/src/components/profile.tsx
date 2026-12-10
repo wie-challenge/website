@@ -20,6 +20,16 @@ import { Field } from './field';
 import { Notifications } from './governance';
 import { MfaSettings } from './mfa-settings';
 import { Card } from './ui/card';
+import {
+  UserRound,
+  Mail,
+  LockKeyhole,
+  MonitorSmartphone,
+  Building2,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
+import styles from './account.module.css';
 const organizationTypes: Record<string, string> = {
   BUYER_BUSINESS: msg('Company'),
   ASSOCIATION: msg('Association'),
@@ -128,10 +138,13 @@ export function Profile({ initial }: { initial: MeView }) {
           {error}
         </p>
       )}
-      <div className="profile-page">
+      <div className={`profile-page ${styles.page}`}>
         {organization && (
-          <Card className="panel block gap-0 p-5">
-            <h2>{t('Your organization')}</h2>
+          <Card className={`panel block gap-0 p-5 ${styles.organization}`}>
+            <h2>
+              <Building2 aria-hidden="true" />
+              {t('Your organization')}
+            </h2>
             <p>
               <strong>{organization.name}</strong>
             </p>
@@ -149,7 +162,10 @@ export function Profile({ initial }: { initial: MeView }) {
         <Card className="panel block gap-0 p-5">
           <div className="panel-heading">
             <div>
-              <h2>{t('Personal details')}</h2>
+              <h2>
+                <UserRound aria-hidden="true" />
+                {t('Personal details')}
+              </h2>
               <p>{t('Your name is how we’ll address you.')}</p>
             </div>
           </div>
@@ -172,7 +188,10 @@ export function Profile({ initial }: { initial: MeView }) {
           </form>
         </Card>
         <Card className="panel wide block gap-0 p-5">
-          <h2>{t('Change email address')}</h2>
+          <h2>
+            <Mail aria-hidden="true" />
+            {t('Change email address')}
+          </h2>
           <p>
             {t(
               'Confirm the change through your current email, then verify the new address. Your login email stays unchanged until verification completes. A recent sign-in is required.',
@@ -193,7 +212,10 @@ export function Profile({ initial }: { initial: MeView }) {
         <Card className="panel block gap-0 p-5">
           <div className="panel-heading">
             <div>
-              <h2>{t('Password')}</h2>
+              <h2>
+                <LockKeyhole aria-hidden="true" />
+                {t('Password')}
+              </h2>
               <p>{t('A new password signs out your other devices.')}</p>
             </div>
           </div>
@@ -221,7 +243,10 @@ export function Profile({ initial }: { initial: MeView }) {
         <Card className="panel wide block gap-0 p-5">
           <div className="panel-heading">
             <div>
-              <h2>{t('Signed-in devices')}</h2>
+              <h2>
+                <MonitorSmartphone aria-hidden="true" />
+                {t('Signed-in devices')}
+              </h2>
               <p>{t('Sign out everywhere except on this device.')}</p>
             </div>
           </div>
@@ -242,9 +267,12 @@ export function Profile({ initial }: { initial: MeView }) {
         </Card>
         <MfaSettings embedded />
         <Notifications embedded />
-        <Card className="panel wide block gap-0 p-5">
+        <Card className={`panel wide block gap-0 p-5 ${styles.danger}`}>
           <details>
-            <summary>{t('Deactivate account')}</summary>
+            <summary>
+              <ShieldAlert size={22} aria-hidden="true" />
+              {t('Deactivate account')}
+            </summary>
             <p>
               {t(
                 'Deactivation prevents sign-in and ends all your sessions. Your records are retained. Contact an administrator if you need to restore access.',
@@ -278,8 +306,11 @@ export function Profile({ initial }: { initial: MeView }) {
             </form>
           </details>
         </Card>
-        <p>
-          <Link href="/support/privacy">{t('Your data and privacy')}</Link>
+        <p className={styles.privacy}>
+          <Link href="/support/privacy">
+            <ShieldCheck size={18} className="inline-block" aria-hidden="true" />{' '}
+            {t('Your data and privacy')}
+          </Link>
         </p>
       </div>
     </>

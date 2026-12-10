@@ -2,6 +2,7 @@
 import { useT } from '@/i18n/client';
 import { msg } from '@/i18n/config';
 import { useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
 import { traceModules } from '@/lib/trace-qr';
@@ -108,7 +109,10 @@ export function MfaSettings({
       <ResourceState {...resource} retry={resource.reload} />
       {resource.data && (
         <section className="panel">
-          <h2>{t('Two-factor authentication')}</h2>
+          <h2>
+            {embedded && <ShieldCheck aria-hidden="true" />}
+            {t('Two-factor authentication')}
+          </h2>
           <p>
             {resource.data.twoFactorEnabled
               ? t('Two-factor authentication is enabled.')

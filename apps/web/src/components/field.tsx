@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-react';
 import { useT } from '@/i18n/client';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -11,6 +12,7 @@ export function Field({
   error,
   hint,
   defaultValue,
+  placeholder,
 }: {
   name: string;
   label: string;
@@ -19,24 +21,35 @@ export function Field({
   error?: string[];
   hint?: string;
   defaultValue?: string;
+  placeholder?: string;
 }) {
   const t = useT();
+  const id = useId();
   const [visible, setVisible] = useState(false);
   const password = type === 'password';
+  const Icon = password
+    ? LockKeyhole
+    : type === 'email'
+      ? Mail
+      : name === 'name'
+        ? UserRound
+        : null;
   return (
     <div className="field">
-      <Label htmlFor={name}>{label}</Label>
-      <div className="input-wrap">
+      <Label htmlFor={id}>{label}</Label>
+      <div className={`input-wrap${Icon ? ' has-icon' : ''}`}>
+        {Icon && <Icon className="field-icon" size={22} aria-hidden="true" />}
         <Input
-          id={name}
+          id={id}
           name={name}
           type={password && visible ? 'text' : type}
           autoComplete={autoComplete}
           defaultValue={defaultValue}
+          placeholder={placeholder}
           required
           aria-invalid={Boolean(error?.length)}
           aria-describedby={
-            [hint ? `${name}-hint` : '', error?.length ? `${name}-error` : '']
+            [hint ? `${id}-hint` : '', error?.length ? `${id}-error` : '']
               .filter(Boolean)
               .join(' ') || undefined
           }
@@ -45,6 +58,7 @@ export function Field({
           <button
             type="button"
             className="reveal"
+            aria-pressed={visible}
             aria-label={
               visible
                 ? t('Hide {label}', { label: label.toLowerCase() })
@@ -52,17 +66,21 @@ export function Field({
             }
             onClick={() => setVisible((value) => !value)}
           >
-            {visible ? t('Hide') : t('Show')}
+            {visible ? (
+              <Eye size={22} aria-hidden="true" />
+            ) : (
+              <EyeOff size={22} aria-hidden="true" />
+            )}
           </button>
         )}
       </div>
       {hint && (
-        <span className="hint" id={`${name}-hint`}>
+        <span className="hint" id={`${id}-hint`}>
           {hint}
         </span>
       )}
       {error?.length ? (
-        <span className="field-error" id={`${name}-error`}>
+        <span className="field-error" id={`${id}-error`}>
           {error.map((text) => t(text)).join(' ')}
         </span>
       ) : null}

@@ -196,31 +196,41 @@
 
 @layer base {
   :root {
-    --background: #f5f0e6;
-    --foreground: #292d29;
-    --card: #fbf8f1;
-    --card-foreground: #292d29;
-    --primary: #244c3a;
+    --background: #f4efe5;
+    --foreground: #202923;
+    --card: #faf5ec;
+    --card-foreground: #202923;
+    --primary: #214838;
     --primary-foreground: #ffffff;
     --secondary: #e7eee9;
     --secondary-foreground: #244c3a;
     --accent: #e7eee9;
     --accent-foreground: #244c3a;
     --muted: #ede5d4;
-    --muted-foreground: #5c615c;
-    --border: #d9cfbd;
-    --input: #b9af9e;
+    --muted-foreground: #626862;
+    --border: #d8d1c5;
+    --input: #a49c8f;
     --ring: #974b34;
     --sidebar: #fbf8f1;
     --paper: var(--background);
     --paper-deep: #ede5d4;
     --ink: var(--foreground);
     --green: var(--primary);
-    --green-deep: #1a3a2c;
+    --green-deep: #103d30;
+    --primary-hover: #183b2d;
+    --ivory: #faf5ec;
+    --input-surface: #f1ede5;
+    --navy: #0e2d42;
+    --gold-tint: #f6dfbf;
+    --gold-ink: #855b19;
+    --success-foreground: #166534;
+    --success-background: #e7f1e8;
+    --destructive-background: #fdf0ed;
+    --shadow-warm: 0 18px 45px rgb(69 46 25 / 18%);
     --green-tint: #e7eee9;
     --terracotta: #c66b4e;
     --terracotta-ink: #974b34;
-    --gold: #d6b77a;
+    --gold: #c99a50;
     --line: var(--border);
     --line-strong: #cfc3ae;
     --white: #fff;
@@ -3356,4 +3366,113 @@
 .order-feedback-panel > article > button,
 .order-feedback-support > ul > li > button {
   margin-block: 8px;
+}
+
+/* Shared identity controls; page composition is scoped in CSS modules. */
+.input-wrap.has-icon {
+  position: relative;
+}
+.input-wrap.has-icon > input {
+  padding-inline-start: 48px;
+}
+.field-icon {
+  position: absolute;
+  inset-inline-start: 17px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted-foreground);
+  pointer-events: none;
+  z-index: 1;
+}
+.field-icon > svg {
+  display: block;
+}
+.input-wrap .reveal {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  inset-inline-end: 4px;
+  padding: 4px;
+}
+.input-wrap:has(.reveal) input {
+  padding-inline-end: 54px;
+}
+.app-shell[data-onboarding] {
+  background: var(--ivory);
+}
+.app-shell[data-onboarding] .workspace {
+  max-width: none;
+  padding: 0;
+}
+.app-shell[data-onboarding] .shell-header {
+  height: 94px;
+  background: var(--ivory);
+  padding-inline: clamp(20px, 6.4vw, 108px);
+}
+.app-shell[data-onboarding] .shell-header > .wordmark {
+  width: 250px;
+  margin-inline-end: 0;
+}
+.app-shell[data-onboarding] .shell-header > .wordmark img {
+  width: 100%;
+  height: auto;
+}
+.app-shell[data-onboarding] .shell-profile {
+  margin-inline-start: 0;
+}
+.app-shell[data-onboarding] .app-footer {
+  display: none;
+}
+.app-shell[data-onboarding] .avatar {
+  background: var(--green-deep);
+  color: var(--white);
+  width: 52px;
+  height: 52px;
+}
+.onboarding-header-progress {
+  margin-inline: auto;
+}
+.onboarding-heading {
+  text-align: center;
+  color: var(--green-deep);
+  margin-bottom: 32px;
+}
+@media (max-width: 1150px) {
+  .onboarding-header-progress {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .app-shell[data-onboarding] .shell-header {
+    padding-inline: 16px;
+    height: 80px;
+    gap: 8px;
+  }
+  .app-shell[data-onboarding] .shell-header > .wordmark {
+    width: 140px;
+  }
+  .app-shell[data-onboarding] .shell-header > .wordmark img {
+    width: 100%;
+  }
+  .app-shell[data-onboarding] .shell-profile {
+    gap: 6px;
+  }
+  .app-shell[data-onboarding] .avatar {
+    width: 36px;
+    height: 36px;
+  }
+  .app-shell[data-onboarding][data-bare] .mobile-menu-button {
+    display: none;
+  }
+  .app-shell[data-onboarding] .language-trigger {
+    padding-inline: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto;
+  }
 }
